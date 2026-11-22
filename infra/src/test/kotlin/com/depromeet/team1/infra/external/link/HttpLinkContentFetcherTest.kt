@@ -10,10 +10,12 @@ import org.apache.hc.client5.http.DnsResolver
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import java.net.Inet6Address
 import java.net.InetAddress
 import java.nio.charset.Charset
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
@@ -29,6 +31,7 @@ class HttpLinkContentFetcherTest {
         fetcher = HttpLinkContentFetcher(
             LinkFetchProperties(youtubeOembedUrl = youtube.url("/oembed").toString()),
             dnsResolver = AllHostsToLoopback,
+            allowLocalServer = true,
         )
     }
 
@@ -437,6 +440,102 @@ class HttpLinkContentFetcherTest {
         assertNull(assertNotNull(web.takeRequest(1, TimeUnit.SECONDS)).headers["Cookie"])
     }
 
+    @Test
+    fun `호스트가 사설망 IP로 해석되면 요청하지 않고 위험한 주소 누락을 돌려준다`() {
+        val guarded = HttpLinkContentFetcher(LinkFetchProperties(), dnsResolver = ResolvesTo("10.0.0.1"))
+
+        val result = guarded.fetch("http://blog.example/post")
+
+        assertEquals(FetchMiss.UNSAFE_ADDRESS, result.miss)
+        assertEquals(Platform.OTHER, result.platform)
+        assertEquals(CollectLevel.AUTO, result.collectLevel)
+        assertEquals("http://blog.example/post", result.finalUrl)
+        assertNull(result.title)
+    }
+
+    @Test
+    fun `루프백·링크로컬·CGNAT·IPv6 내부 주소로 해석돼도 요청하지 않는다`() {
+        val ips = listOf(
+            "127.0.0.1", "172.16.0.1", "192.168.0.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "224.0.0.1",
+            // 특수 용도 IPv4: 예약(240/4, 브로드캐스트 포함), 성능 시험(198.18/15), IETF 프로토콜(192.0.0/24)
+            "240.0.0.1", "255.255.255.255", "198.18.0.10", "198.19.255.1", "192.0.0.1",
+            // "::ffff:10.0.0.1" 은 문자열에서 만들면 JDK 가 IPv4 로 바꾼다. IPv6 객체로 온 경우는 따로 테스트한다.
+            "::1", "fd00::1", "fe80::1", "::ffff:10.0.0.1", "::",
+            // IPv4 를 품은 IPv6: NAT64(안이 내부 IPv4), IPv4-translated, NAT64 지역용, 6to4, Teredo, IPv4-compatible
+            "64:ff9b::a9fe:a9fe", "64:ff9b::a00:1", "::ffff:0:a9fe:a9fe", "64:ff9b:1::1",
+            "2002:a9fe:a9fe::1", "2001:0:4136:e378::1", "::127.0.0.1",
+        )
+
+        for (ip in ips) {
+            val guarded = HttpLinkContentFetcher(LinkFetchProperties(), dnsResolver = ResolvesTo(ip))
+
+            val result = guarded.fetch("http://blog.example/post")
+
+            assertEquals(FetchMiss.UNSAFE_ADDRESS, result.miss, ip)
+        }
+    }
+
+    @Test
+    fun `http·https가 아니거나 80·443이 아닌 포트이거나 사용자 정보가 든 주소는 요청하지 않는다`() {
+        val guarded = HttpLinkContentFetcher(LinkFetchProperties(), dnsResolver = NeverResolves)
+        val urls = listOf(
+            "ftp://blog.example/post",
+            "file:///etc/passwd",
+            "http://blog.example:8080/post",
+            "https://blog.example:22/post",
+            "http://user:pw@blog.example/post",
+            // `_` 가 든 호스트는 JDK URI 가 호스트·포트를 비워 두고, Apache 는 그대로 연결한다.
+            "http://a_b.example:8080/post",
+            "http://user:pw@a_b.example/post",
+        )
+
+        for (url in urls) {
+            val result = guarded.fetch(url)
+
+            assertEquals(FetchMiss.UNSAFE_ADDRESS, result.miss, url)
+        }
+    }
+
+    @Test
+    fun `주소에 내부 IP를 직접 써도 기본 해석기에서 막는다`() {
+        val guarded = HttpLinkContentFetcher(LinkFetchProperties())
+        val urls =
+            listOf(
+                "http://169.254.169.254/latest/meta-data/",
+                "http://127.0.0.1/",
+                "http://[::1]/",
+                "http://10.0.0.1/admin",
+            )
+
+        for (url in urls) {
+            val result = guarded.fetch(url)
+
+            assertEquals(FetchMiss.UNSAFE_ADDRESS, result.miss, url)
+        }
+    }
+
+    @Test
+    fun `NAT64로 감싼 공인 IPv4는 위험한 주소로 보지 않는다`() {
+        // IPv6 전용 망의 DNS64 는 IPv4 전용 사이트를 64:ff9b::/96 주소로 돌려준다. 안의 IPv4 는 203.0.113.10(문서용)이다.
+        val guarded = HttpLinkContentFetcher(LinkFetchProperties(), dnsResolver = ResolvesTo("64:ff9b::cb00:710a"))
+
+        // 막히지 않으면 연결을 시도하다 실패한다. 연결 실패를 누락으로 바꾸는 것은 11번이라 예외도 받아 준다.
+        val miss = runCatching { guarded.fetch("http://news.example/a").miss }.getOrNull()
+
+        assertNotEquals(FetchMiss.UNSAFE_ADDRESS, miss)
+    }
+
+    @Test
+    fun `IPv6 객체로 온 IPv4-mapped 주소도 안의 IPv4로 검사한다`() {
+        // 문자열이 아닌 바이트로 만들면 JDK 가 IPv4 로 바꾸지 않는다. ::ffff:169.254.169.254
+        val mapped = Inet6Address.getByAddress(null, ByteArray(10) + byteArrayOf(-1, -1, -87, -2, -87, -2), null)
+        val guarded = HttpLinkContentFetcher(LinkFetchProperties(), dnsResolver = ResolvesTo(mapped))
+
+        val result = guarded.fetch("http://blog.example/post")
+
+        assertEquals(FetchMiss.UNSAFE_ADDRESS, result.miss)
+    }
+
     /** `호스트/경로` 를 가짜 서버 포트의 주소로 만든다. 호스트는 [AllHostsToLoopback] 이 가짜 서버로 보낸다. */
     private fun localUrl(hostAndPath: String): String =
         "http://${hostAndPath.substringBefore('/')}:${web.port}/${hostAndPath.substringAfter('/', "")}"
@@ -505,6 +604,22 @@ class HttpLinkContentFetcherTest {
               </body>
             </html>
         """.trimIndent()
+    }
+
+    /** 주소 형태 검사에서 막혀 DNS 까지 오지 않아야 하는 테스트에 쓴다. 불리면 테스트가 실패한다. */
+    private object NeverResolves : DnsResolver {
+        override fun resolve(host: String): Array<InetAddress> = throw AssertionError("DNS 를 해석하면 안 된다: $host")
+
+        override fun resolveCanonicalHostname(host: String): String = throw AssertionError("DNS 를 해석하면 안 된다: $host")
+    }
+
+    /** 모든 호스트를 [address] 로 해석한다. 차단되지 않으면 그 IP 로 연결을 시도한다. */
+    private class ResolvesTo(private val address: InetAddress) : DnsResolver {
+        constructor(ip: String) : this(InetAddress.getByName(ip))
+
+        override fun resolve(host: String): Array<InetAddress> = arrayOf(address)
+
+        override fun resolveCanonicalHostname(host: String): String = host
     }
 
     /** 모든 호스트를 가짜 서버가 있는 127.0.0.1 로 보낸다. 실제 사이트로는 요청이 나가지 않는다. */

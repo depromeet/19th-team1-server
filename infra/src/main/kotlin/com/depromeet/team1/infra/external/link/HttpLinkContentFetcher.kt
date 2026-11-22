@@ -20,6 +20,7 @@ import org.springframework.http.InvalidMediaTypeException
 import org.springframework.http.MediaType
 import org.springframework.http.client.HttpComponentsClientHttpRequestFactory
 import org.springframework.http.client.JdkClientHttpRequestFactory
+import org.springframework.web.client.ResourceAccessException
 import org.springframework.web.client.RestClient
 import org.springframework.web.client.RestClientResponseException
 import org.springframework.web.util.UriComponents
@@ -31,17 +32,23 @@ import tools.jackson.databind.DeserializationFeature
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import java.io.ByteArrayInputStream
+import java.net.Inet4Address
+import java.net.InetAddress
 import java.net.URI
+import java.net.UnknownHostException
 import java.net.http.HttpClient
 
 /**
  * 링크 수집기. 유튜브는 oEmbed(유튜브 공식 미리보기 API)로, 그 외는 웹 페이지 HTML 로 받는다. oEmbed 응답 DTO 는 이 파일 밖으로 내보내지 않는다.
  *
  * 웹 페이지는 [dnsResolver] 가 정한 IP 로 연결한다. 테스트는 모든 호스트를 가짜 서버로 보내는 해석기를 넣는다.
+ * [allowLocalServer] 는 루프백의 가짜 서버로 보내는 테스트만 켠다. 켜면 루프백 IP 와 포트 검사만 풀린다(스킴·사용자 정보·다른 내부 IP 는 그대로).
+ * 설정 파일로는 켤 수 없게 생성자 인자로만 둔다.
  */
 class HttpLinkContentFetcher(
     private val properties: LinkFetchProperties,
     dnsResolver: DnsResolver = SystemDefaultDnsResolver.INSTANCE,
+    private val allowLocalServer: Boolean = false,
 ) : LinkContentFetcher {
     private val oembedClient: RestClient = RestClient.builder()
         .requestFactory(
@@ -57,7 +64,7 @@ class HttpLinkContentFetcher(
                 HttpClients.custom()
                     .setConnectionManager(
                         PoolingHttpClientConnectionManagerBuilder.create()
-                            .setDnsResolver(dnsResolver)
+                            .setDnsResolver(PublicAddressOnly(dnsResolver, allowLoopback = allowLocalServer))
                             .setDefaultConnectionConfig(
                                 ConnectionConfig.custom()
                                     .setConnectTimeout(Timeout.of(properties.connectTimeout))
@@ -113,8 +120,30 @@ class HttpLinkContentFetcher(
     }
 
     private fun fetchWebPage(url: String, platform: Platform): FetchedLink {
+        // 검사한 주소 객체를 그대로 요청에 쓴다. 다시 해석하면 검사한 것과 다른 주소가 될 수 있다.
+        val uri = URI.create(url)
+        if (!uri.isAllowedForm()) return unsafeAddress(url, platform)
+        return try {
+            fetchHtml(uri, platform)
+        } catch (e: ResourceAccessException) {
+            if (e.cause !is UnsafeAddressException) throw e
+            unsafeAddress(url, platform)
+        }
+    }
+
+    /**
+     * http·https 이고 포트가 80·443(생략 포함)이며 사용자 정보(`user:pw@`)가 없는 주소만 받는다. 가짜 서버 테스트는 포트를 묻지 않는다.
+     * 호스트를 읽지 못한 주소(`a_b.example:8080` 처럼 `_` 가 든 호스트)는 JDK 가 포트·사용자 정보를 비워 두지만 Apache 는 그대로 연결하므로 받지 않는다.
+     */
+    private fun URI.isAllowedForm(): Boolean = host != null &&
+        scheme?.lowercase() in WEB_SCHEMES &&
+        rawUserInfo == null &&
+        (allowLocalServer || port in WEB_PORTS)
+
+    private fun fetchHtml(uri: URI, platform: Platform): FetchedLink {
+        val url = uri.toString()
         // 응답 변환기를 거치지 않고 바이트로 받는다. 변환기는 Content-Type 의 모르는 charset 에서 예외를 던진다.
-        val page = webClient.get().uri(URI.create(url)).exchange { _, response ->
+        val page = webClient.get().uri(uri).exchange { _, response ->
             when {
                 // 노션은 봇 UA 로 요청한 비공개 페이지에 404 를 준다. 없는 페이지와 구분되지 않아 둘 다 비공개로 본다.
                 platform == Platform.NOTION && response.statusCode.value() == 404 -> null
@@ -205,6 +234,85 @@ private fun notionTitleFragment(url: String): String? {
 }
 
 private val NOTION_PAGE_ID_SUFFIX = Regex("-?[0-9a-f]{32}$")
+
+/** 서버 안쪽을 가리키거나 허용하지 않는 형태의 주소라 요청하지 않았다. 수집 수준은 경로로 정한 그대로다. */
+private fun unsafeAddress(url: String, platform: Platform) = FetchedLink(
+    finalUrl = url,
+    platform = platform,
+    collectLevel = CollectLevel.AUTO,
+    title = null,
+    author = null,
+    description = null,
+    body = null,
+    ogImageUrl = null,
+    miss = FetchMiss.UNSAFE_ADDRESS,
+)
+
+/** 연결 직전에 해석한 IP 가 서버 안쪽을 가리키면 연결하지 않는다. 리다이렉트된 주소와 다시 해석한 DNS 도 여기를 지난다. */
+private class PublicAddressOnly(private val delegate: DnsResolver, private val allowLoopback: Boolean) : DnsResolver {
+    override fun resolve(host: String): Array<InetAddress> {
+        val addresses = delegate.resolve(host)
+        val blocked = addresses.filter { it.isInternal() && !(allowLoopback && it.isLoopbackAddress) }
+        if (blocked.isNotEmpty()) throw UnsafeAddressException(host)
+        return addresses
+    }
+
+    override fun resolveCanonicalHostname(host: String): String = delegate.resolveCanonicalHostname(host)
+}
+
+/**
+ * 서버 안쪽을 가리키는 IP 인지. 루프백, 사설망, 링크로컬(클라우드 메타데이터 169.254.169.254 포함), 0.0.0.0/8, 멀티캐스트,
+ * CGNAT(100.64.0.0/10), 특수 용도 IPv4(192.0.0.0/24, 198.18.0.0/15, 240.0.0.0/4 와 브로드캐스트), IPv6 ULA(fc00::/7)다.
+ * IPv4 를 그대로 품는 IPv6(IPv4-mapped, IPv4-translated, NAT64 `64:ff9b::/96`)는 안의 IPv4 로 검사한다.
+ * NAT64 는 IPv6 전용 망의 DNS64 가 IPv4 전용 사이트에 주는 주소라 공인 IPv4 면 받는다.
+ * 그 밖에 IPv4 를 품는 IPv6(NAT64 지역용, 6to4, Teredo, IPv4-compatible)는 통째로 막는다.
+ */
+private fun InetAddress.isInternal(): Boolean {
+    if (isAnyLocalAddress ||
+        isLoopbackAddress ||
+        isLinkLocalAddress ||
+        isSiteLocalAddress ||
+        isMulticastAddress
+    ) {
+        return true
+    }
+    val bytes = address.map { it.toInt() and 0xFF }
+    return when {
+        this is Inet4Address -> bytes[0] == 0 ||
+            bytes[0] >= 240 ||
+            (bytes[0] == 100 && bytes[1] in 64..127) ||
+            (bytes[0] == 198 && bytes[1] in 18..19) ||
+            (bytes[0] == 192 && bytes[1] == 0 && bytes[2] == 0)
+        // JDK 는 mapped 를 문자열에서 만들 때만 IPv4 로 바꾼다. 바이트나 다른 해석기에서 온 주소는 IPv6 객체 그대로다.
+        IPV6_WRAPPING_IPV4.any { prefix -> bytes.startsWith(prefix) } ->
+            InetAddress.getByAddress(address.copyOfRange(12, 16)).isInternal()
+        bytes[0] and 0xFE == 0xFC -> true
+        else -> IPV6_EMBEDDING_IPV4.any { prefix -> bytes.startsWith(prefix) }
+    }
+}
+
+private fun List<Int>.startsWith(prefix: List<Int>): Boolean = prefix.indices.all { this[it] == prefix[it] }
+
+/** 뒤 4바이트에 IPv4 를 그대로 품는 IPv6 대역의 앞 12바이트. IPv4-mapped(::ffff:0:0/96), IPv4-translated(::ffff:0:0:0/96), NAT64(64:ff9b::/96). */
+private val IPV6_WRAPPING_IPV4 = listOf(
+    List(10) { 0 } + listOf(0xFF, 0xFF),
+    List(8) { 0 } + listOf(0xFF, 0xFF, 0, 0),
+    listOf(0x00, 0x64, 0xFF, 0x9B) + List(8) { 0 },
+)
+
+/**
+ * 통째로 막는, IPv4 를 품는 IPv6 대역의 앞 바이트. NAT64 의 나머지(64:ff9b::/32, 지역용 `64:ff9b:1::/48` 포함. `/96` 은 위에서 안의 IPv4 로 본다),
+ * 6to4(2002::/16), Teredo(2001::/32), IPv4-compatible(::/96, `::` 와 `::1` 은 위에서 걸린다).
+ */
+private val IPV6_EMBEDDING_IPV4 = listOf(
+    listOf(0x00, 0x64, 0xFF, 0x9B),
+    listOf(0x20, 0x02),
+    listOf(0x20, 0x01, 0x00, 0x00),
+    List(12) { 0 },
+)
+
+/** 요청하면 안 되는 주소. 해석기가 던질 수 있는 [UnknownHostException] 으로 둔다. */
+private class UnsafeAddressException(host: String) : UnknownHostException("요청하지 않는 주소: $host")
 
 /** 요청하지 않은 링크의 결과. 수집 수준은 경로로 정하므로 LINK_MEMO 다. */
 private fun notRequested(url: String, platform: Platform) = FetchedLink(
@@ -357,6 +465,11 @@ private const val NAVER_BLOG_MOBILE_HOST = "m.blog.naver.com"
 
 /** 쿼리의 `logNo` 로 글 하나를 가리키는 네이버 블로그 화면. 확장자(`.naver`, 옛 공유 링크의 `.nhn`)는 뗀 이름이다. */
 private val NAVER_BLOG_POST_PAGES = setOf("PostView", "PostList")
+
+private val WEB_SCHEMES = setOf("http", "https")
+
+/** 생략한 포트(-1)는 스킴의 기본 포트다. */
+private val WEB_PORTS = setOf(-1, 80, 443)
 
 /** 네이버 블로그 아이디. 쿼리에서 온 값은 `/`·`?` 가 섞일 수 있어 이 형태일 때만 주소에 넣는다. */
 private val NAVER_BLOG_ID = Regex("[A-Za-z0-9_-]+")

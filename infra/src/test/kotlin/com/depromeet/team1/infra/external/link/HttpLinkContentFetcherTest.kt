@@ -1,10 +1,13 @@
 package com.depromeet.team1.infra.external.link
 
+import com.depromeet.team1.core.common.FixedClock
 import com.depromeet.team1.core.item.CollectLevel
 import com.depromeet.team1.core.item.FetchMiss
 import com.depromeet.team1.core.item.Platform
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import mockwebserver3.QueueDispatcher
+import mockwebserver3.RecordedRequest
 import okio.Buffer
 import org.apache.hc.client5.http.DnsResolver
 import org.junit.jupiter.api.AfterEach
@@ -13,8 +16,11 @@ import org.junit.jupiter.api.Test
 import java.net.Inet6Address
 import java.net.InetAddress
 import java.nio.charset.Charset
+import java.time.Duration
+import java.time.Instant
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -22,16 +28,20 @@ import kotlin.test.assertNull
 class HttpLinkContentFetcherTest {
     private val youtube = MockWebServer()
     private val web = MockWebServer()
+    private val pages = RobotsThenQueue()
+    private val clock = FixedClock(Instant.parse("2026-11-23T00:00:00Z"))
     private lateinit var fetcher: HttpLinkContentFetcher
 
     @BeforeEach
     fun setUp() {
         youtube.start()
+        web.dispatcher = pages
         web.start()
         fetcher = HttpLinkContentFetcher(
-            LinkFetchProperties(youtubeOembedUrl = youtube.url("/oembed").toString()),
+            LinkFetchProperties(youtubeOembedUrl = youtube.url("/oembed").toString(), userAgent = TEST_USER_AGENT),
             dnsResolver = AllHostsToLoopback,
             allowLocalServer = true,
+            clock = clock,
         )
     }
 
@@ -52,6 +62,15 @@ class HttpLinkContentFetcherTest {
         assertEquals("영상 제목", result.title)
         assertEquals("채널 이름", result.author)
         assertEquals("https://i.ytimg.com/vi/abc123def45/hqdefault.jpg", result.ogImageUrl)
+    }
+
+    @Test
+    fun `oEmbed 요청에도 봇 이름을 User-Agent로 싣는다`() {
+        youtube.enqueue(json(200, OEMBED_BODY))
+
+        fetcher.fetch("https://www.youtube.com/watch?v=abc123def45")
+
+        assertEquals(TEST_USER_AGENT, assertNotNull(youtube.takeRequest(1, TimeUnit.SECONDS)).headers["User-Agent"])
     }
 
     @Test
@@ -304,7 +323,7 @@ class HttpLinkContentFetcherTest {
             web.enqueue(html(200, ARTICLE_HTML))
             val result = fetcher.fetch(url)
 
-            val requested = assertNotNull(web.takeRequest(1, TimeUnit.SECONDS), url).url
+            val requested = assertNotNull(takePageRequest(), url).url
             assertEquals("m.blog.naver.com", requested.host, url)
             assertEquals("/someone/223000000000", requested.encodedPath, url)
             assertEquals(mobileUrl, result.finalUrl, url)
@@ -326,7 +345,7 @@ class HttpLinkContentFetcherTest {
             web.enqueue(html(200, ARTICLE_HTML))
             val result = fetcher.fetch(localUrl(path))
 
-            val requested = assertNotNull(web.takeRequest(1, TimeUnit.SECONDS), path).url
+            val requested = assertNotNull(takePageRequest(), path).url
             assertEquals(path.substringBefore('/'), requested.host, path)
             assertEquals(localUrl(path), result.finalUrl, path)
         }
@@ -424,7 +443,7 @@ class HttpLinkContentFetcherTest {
 
         runCatching { fetcher.fetch(web.url("/post/9").toString()) }
 
-        assertEquals(1, web.requestCount)
+        assertEquals(1, pages.pageRequests)
     }
 
     @Test
@@ -433,11 +452,165 @@ class HttpLinkContentFetcherTest {
         web.enqueue(html(200, ARTICLE_HTML))
 
         fetcher.fetch(web.url("/post/10").toString())
-        assertNotNull(web.takeRequest(1, TimeUnit.SECONDS))
+        assertNotNull(takePageRequest())
 
         fetcher.fetch(web.url("/post/11").toString())
 
-        assertNull(assertNotNull(web.takeRequest(1, TimeUnit.SECONDS)).headers["Cookie"])
+        assertNull(assertNotNull(takePageRequest()).headers["Cookie"])
+    }
+
+    @Test
+    fun `robots_txt와 페이지 요청에 봇 이름을 User-Agent로 싣는다`() {
+        web.enqueue(html(200, ARTICLE_HTML))
+
+        fetcher.fetch(localUrl("myblog.example/2026/11/post"))
+
+        val robots = assertNotNull(web.takeRequest(1, TimeUnit.SECONDS))
+        val page = assertNotNull(web.takeRequest(1, TimeUnit.SECONDS))
+        assertEquals("/robots.txt", robots.url.encodedPath)
+        assertEquals(TEST_USER_AGENT, robots.headers["User-Agent"])
+        assertEquals(TEST_USER_AGENT, page.headers["User-Agent"])
+    }
+
+    @Test
+    fun `robots_txt는 호스트마다 24시간 기억하고 그 뒤에 다시 받는다`() {
+        repeat(3) { web.enqueue(html(200, ARTICLE_HTML)) }
+
+        fetcher.fetch(localUrl("myblog.example/2026/11/a"))
+        clock.advance(Duration.ofHours(23))
+        fetcher.fetch(localUrl("myblog.example/2026/11/b"))
+        clock.advance(Duration.ofHours(1))
+        fetcher.fetch(localUrl("myblog.example/2026/11/c"))
+
+        assertEquals(2, pages.robotsRequests)
+    }
+
+    @Test
+    fun `robots_txt에 우리 봇 이름의 허용 규칙이 있으면 별표의 금지 규칙보다 그것을 따른다`() {
+        pages.robots = robotsTxt("User-agent: TestBot\nAllow: /\n\nUser-agent: *\nDisallow: /")
+        web.enqueue(html(200, ARTICLE_HTML))
+
+        val result = fetcher.fetch(localUrl("myblog.example/post"))
+
+        assertNull(result.miss)
+    }
+
+    @Test
+    fun `robots_txt가 우리 봇 이름을 막으면 별표가 허용해도 받지 않는다`() {
+        pages.robots = robotsTxt("User-agent: TestBot\nDisallow: /\n\nUser-agent: *\nAllow: /")
+
+        val result = fetcher.fetch(localUrl("myblog.example/post"))
+
+        assertEquals(FetchMiss.ROBOTS_DISALLOWED, result.miss)
+    }
+
+    @Test
+    fun `robots_txt가 서버 오류면 페이지를 요청하지 않는다`() {
+        pages.robots = MockResponse.Builder().code(503).build()
+
+        val result = runCatching { fetcher.fetch(localUrl("myblog.example/2026/11/post")) }
+
+        assertEquals(0, pages.pageRequests)
+        assertEquals(FetchMiss.ROBOTS_DISALLOWED, result.getOrNull()?.miss)
+    }
+
+    @Test
+    fun `robots_txt의 일시 실패는 기억하지 않고 다음 링크에서 다시 받는다`() {
+        pages.robots = MockResponse.Builder().code(503).build()
+        fetcher.fetch(localUrl("myblog.example/2026/11/a"))
+        pages.robots = MockResponse.Builder().code(404).build()
+        web.enqueue(html(200, ARTICLE_HTML))
+
+        val result = fetcher.fetch(localUrl("myblog.example/2026/11/b"))
+
+        assertNull(result.miss)
+        assertEquals(2, pages.robotsRequests)
+    }
+
+    @Test
+    fun `robots_txt의 Crawl-delay가 길어도 허용한 주소는 받는다`() {
+        pages.robots = robotsTxt("User-agent: *\nCrawl-delay: 600\nDisallow:")
+        web.enqueue(html(200, ARTICLE_HTML))
+
+        val result = fetcher.fetch(localUrl("myblog.example/2026/11/post"))
+
+        assertNull(result.miss)
+    }
+
+    @Test
+    fun `robots_txt가 호출 한도 초과면 페이지를 요청하지 않는다`() {
+        pages.robots = MockResponse.Builder().code(429).build()
+
+        val result = runCatching { fetcher.fetch(localUrl("myblog.example/2026/11/post")) }
+
+        assertEquals(0, pages.pageRequests)
+        assertEquals(FetchMiss.ROBOTS_DISALLOWED, result.getOrNull()?.miss)
+    }
+
+    @Test
+    fun `robots_txt의 호출 한도 초과는 기억하지 않고 다음 링크에서 다시 받는다`() {
+        pages.robots = MockResponse.Builder().code(429).build()
+        fetcher.fetch(localUrl("myblog.example/2026/11/a"))
+        pages.robots = MockResponse.Builder().code(404).build()
+        web.enqueue(html(200, ARTICLE_HTML))
+
+        val result = fetcher.fetch(localUrl("myblog.example/2026/11/b"))
+
+        assertNull(result.miss)
+        assertEquals(2, pages.robotsRequests)
+    }
+
+    @Test
+    fun `robots_txt가 우리 User-Agent를 버전까지 적어 막아도 받지 않는다`() {
+        pages.robots = robotsTxt("User-agent: $TEST_USER_AGENT\nDisallow: /")
+
+        val result = fetcher.fetch(localUrl("myblog.example/post"))
+
+        assertEquals(FetchMiss.ROBOTS_DISALLOWED, result.miss)
+    }
+
+    @Test
+    fun `봇 이름이 영문자·밑줄·하이픈이 아니거나 이름 뒤에 버전이 없으면 설정을 만들 수 없다`() {
+        // robots.txt 의 이름(RFC 9309)은 영문자·`_`·`-` 만 쓴다. 숫자가 있으면 사이트가 적은 규칙과 맞지 않는다.
+        val userAgents = listOf("Team1LinkBot/0.1", "Link Bot/1.0", "LinkBot", "/1.0")
+
+        for (userAgent in userAgents) {
+            assertFailsWith<IllegalArgumentException>(userAgent) { LinkFetchProperties(userAgent = userAgent) }
+        }
+    }
+
+    @Test
+    fun `호스트를 대문자나 끝의 점으로 적어도 robots_txt는 한 번만 받는다`() {
+        repeat(2) { web.enqueue(html(200, ARTICLE_HTML)) }
+
+        fetcher.fetch(localUrl("myblog.example/a"))
+        fetcher.fetch(localUrl("MyBlog.Example./b"))
+
+        assertEquals(1, pages.robotsRequests)
+    }
+
+    @Test
+    fun `robots_txt는 기억해 두는 호스트와 같은 소문자·끝의 점 없는 호스트로 요청한다`() {
+        web.enqueue(html(200, ARTICLE_HTML))
+
+        fetcher.fetch(localUrl("MyBlog.Example./b"))
+
+        val robots = assertNotNull(web.takeRequest(1, TimeUnit.SECONDS))
+        assertEquals("/robots.txt", robots.url.encodedPath)
+        assertEquals("myblog.example:${web.port}", robots.headers["Host"])
+    }
+
+    @Test
+    fun `robots_txt가 막은 주소는 페이지를 요청하지 않고 robots 금지 누락을 돌려준다`() {
+        pages.robots = robotsTxt("User-agent: *\nDisallow: /")
+
+        val result = fetcher.fetch(localUrl("myblog.example/2026/11/post"))
+
+        assertEquals(FetchMiss.ROBOTS_DISALLOWED, result.miss)
+        assertEquals(Platform.OTHER, result.platform)
+        assertEquals(CollectLevel.AUTO, result.collectLevel)
+        assertNull(result.title)
+        assertEquals(0, pages.pageRequests)
     }
 
     @Test
@@ -536,6 +709,14 @@ class HttpLinkContentFetcherTest {
         assertEquals(FetchMiss.UNSAFE_ADDRESS, result.miss)
     }
 
+    /** 웹 가짜 서버가 받은 다음 페이지 요청. robots.txt 요청은 건너뛴다. */
+    private fun takePageRequest(): RecordedRequest? {
+        while (true) {
+            val request = web.takeRequest(1, TimeUnit.SECONDS) ?: return null
+            if (request.url.encodedPath != "/robots.txt") return request
+        }
+    }
+
     /** `호스트/경로` 를 가짜 서버 포트의 주소로 만든다. 호스트는 [AllHostsToLoopback] 이 가짜 서버로 보낸다. */
     private fun localUrl(hostAndPath: String): String =
         "http://${hostAndPath.substringBefore('/')}:${web.port}/${hostAndPath.substringAfter('/', "")}"
@@ -549,6 +730,12 @@ class HttpLinkContentFetcherTest {
         .body(body)
         .build()
 
+    private fun robotsTxt(body: String): MockResponse = MockResponse.Builder()
+        .code(200)
+        .setHeader("Content-Type", "text/plain")
+        .body(body)
+        .build()
+
     private fun html(code: Int, body: String): MockResponse = MockResponse.Builder()
         .code(code)
         .addHeader("Content-Type", "text/html;charset=UTF-8")
@@ -556,6 +743,8 @@ class HttpLinkContentFetcherTest {
         .build()
 
     companion object {
+        private const val TEST_USER_AGENT = "TestBot/1.0"
+
         private val OEMBED_BODY = """
             {
               "title": "영상 제목",
@@ -620,6 +809,29 @@ class HttpLinkContentFetcherTest {
         override fun resolve(host: String): Array<InetAddress> = arrayOf(address)
 
         override fun resolveCanonicalHostname(host: String): String = host
+    }
+
+    /** `/robots.txt` 에는 [robots] 로 답하고(기본 404, 모두 허용), 나머지 요청에는 넣어 둔 응답을 차례로 준다. */
+    private class RobotsThenQueue : QueueDispatcher() {
+        @Volatile
+        var robots: MockResponse = MockResponse.Builder().code(404).build()
+
+        @Volatile
+        var pageRequests = 0
+            private set
+
+        @Volatile
+        var robotsRequests = 0
+            private set
+
+        override fun dispatch(request: RecordedRequest): MockResponse {
+            if (request.url.encodedPath == "/robots.txt") {
+                robotsRequests++
+                return robots
+            }
+            pageRequests++
+            return super.dispatch(request)
+        }
     }
 
     /** 모든 호스트를 가짜 서버가 있는 127.0.0.1 로 보낸다. 실제 사이트로는 요청이 나가지 않는다. */

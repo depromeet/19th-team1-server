@@ -7,6 +7,9 @@ import com.depromeet.team1.core.item.LinkContentFetcher
 import com.depromeet.team1.core.item.Platform
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonProperty
+import crawlercommons.robots.BaseRobotRules
+import crawlercommons.robots.SimpleRobotRules
+import crawlercommons.robots.SimpleRobotRulesParser
 import org.apache.hc.client5.http.DnsResolver
 import org.apache.hc.client5.http.SystemDefaultDnsResolver
 import org.apache.hc.client5.http.config.ConnectionConfig
@@ -37,6 +40,9 @@ import java.net.InetAddress
 import java.net.URI
 import java.net.UnknownHostException
 import java.net.http.HttpClient
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
 
 /**
  * 링크 수집기. 유튜브는 oEmbed(유튜브 공식 미리보기 API)로, 그 외는 웹 페이지 HTML 로 받는다. oEmbed 응답 DTO 는 이 파일 밖으로 내보내지 않는다.
@@ -49,6 +55,7 @@ class HttpLinkContentFetcher(
     private val properties: LinkFetchProperties,
     dnsResolver: DnsResolver = SystemDefaultDnsResolver.INSTANCE,
     private val allowLocalServer: Boolean = false,
+    private val clock: Clock = Clock.systemUTC(),
 ) : LinkContentFetcher {
     private val oembedClient: RestClient = RestClient.builder()
         .requestFactory(
@@ -56,6 +63,7 @@ class HttpLinkContentFetcher(
                 HttpClient.newBuilder().connectTimeout(properties.connectTimeout).build(),
             ).apply { setReadTimeout(properties.readTimeout) },
         )
+        .defaultHeader(HttpHeaders.USER_AGENT, properties.userAgent)
         .build()
 
     private val webClient: RestClient = RestClient.builder()
@@ -81,6 +89,8 @@ class HttpLinkContentFetcher(
                     .build(),
             ),
         )
+        // 브라우저나 다른 봇인 척하지 않고 우리 봇 이름을 밝힌다(oEmbed 도 같다). 사이트는 이 이름으로 robots.txt 규칙을 정한다.
+        .defaultHeader(HttpHeaders.USER_AGENT, properties.userAgent)
         .build()
 
     override fun fetch(url: String): FetchedLink {
@@ -124,6 +134,7 @@ class HttpLinkContentFetcher(
         val uri = URI.create(url)
         if (!uri.isAllowedForm()) return unsafeAddress(url, platform)
         return try {
+            if (!robotsRules(uri).isAllowed(url)) return robotsDisallowed(url, platform)
             fetchHtml(uri, platform)
         } catch (e: ResourceAccessException) {
             if (e.cause !is UnsafeAddressException) throw e
@@ -139,6 +150,47 @@ class HttpLinkContentFetcher(
         scheme?.lowercase() in WEB_SCHEMES &&
         rawUserInfo == null &&
         (allowLocalServer || port in WEB_PORTS)
+
+    /** 호스트(스킴·호스트·포트)마다 받은 robots.txt 규칙과 받은 시각. 오래 안 쓴 것부터 [ROBOTS_CACHE_SIZE] 개를 넘으면 버린다. */
+    private val robotsCache = object : LinkedHashMap<String, CachedRobots>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedRobots>) = size > ROBOTS_CACHE_SIZE
+    }
+
+    /** 그 호스트의 robots.txt 규칙. [ROBOTS_TTL] 동안 다시 받지 않는다. */
+    private fun robotsRules(uri: URI): BaseRobotRules {
+        // 기억해 두는 키와 요청하는 주소를 같은 값으로 쓴다. 다르면 다른 주소에서 받은 규칙이 이 호스트의 규칙으로 기억된다.
+        val robotsUrl = robotsUrlOf(uri)
+        val key = robotsUrl.toString()
+        val now = clock.instant()
+        synchronized(robotsCache) { robotsCache[key] }
+            ?.takeIf { it.fetchedAt.plus(ROBOTS_TTL).isAfter(now) }
+            ?.let { return it.rules }
+        val rules = fetchRobotsRules(robotsUrl)
+        // 일시 실패(모두 금지로 미뤄 둔 결과)는 기억하지 않는다. 기억하면 서버가 잠깐 오류를 낸 호스트를 24시간 막는다.
+        if (!rules.isDeferVisits) synchronized(robotsCache) { robotsCache[key] = CachedRobots(rules, now) }
+        return rules
+    }
+
+    /**
+     * robots.txt 를 받아 해석한다. 2xx 가 아니면 상태 코드로 정한다(RFC 9309).
+     * 4xx 는 모두 허용, 429·5xx 는 일시 실패로 모두 금지다. 3xx 도 지금은 리다이렉트를 따라가지 않아 일시 실패로 본다.
+     */
+    private fun fetchRobotsRules(robotsUrl: URI): BaseRobotRules =
+        webClient.get().uri(robotsUrl).exchange { _, response ->
+            if (response.statusCode.is2xxSuccessful) {
+                ROBOTS_PARSER.parseContent(
+                    robotsUrl.toString(),
+                    response.body.readAllBytes(),
+                    response.headers.getFirst(HttpHeaders.CONTENT_TYPE),
+                    listOf(properties.robotName),
+                )
+            } else if (response.statusCode.value() == 429) {
+                // 호출 한도 초과는 4xx 지만 일시 실패다. 모두 허용으로 두면 막힌 주소도 받게 되므로 5xx 처럼 미룬다.
+                SimpleRobotRules(SimpleRobotRules.RobotRulesMode.ALLOW_NONE).apply { isDeferVisits = true }
+            } else {
+                ROBOTS_PARSER.failedFetch(response.statusCode.value())
+            }
+        }!!
 
     private fun fetchHtml(uri: URI, platform: Platform): FetchedLink {
         val url = uri.toString()
@@ -247,6 +299,38 @@ private fun unsafeAddress(url: String, platform: Platform) = FetchedLink(
     ogImageUrl = null,
     miss = FetchMiss.UNSAFE_ADDRESS,
 )
+
+/** 그 호스트의 robots.txt 주소. 같은 호스트를 대소문자·끝의 점·기본 포트 생략으로 다르게 적어도 같은 주소가 된다. */
+private fun robotsUrlOf(uri: URI): URI {
+    val scheme = uri.scheme.lowercase()
+    val defaultPort = if (scheme == "https") 443 else 80
+    val port = if (uri.port == defaultPort) -1 else uri.port
+    return URI(scheme, null, uri.host.lowercase().removeSuffix("."), port, "/robots.txt", null, null)
+}
+
+/** 사이트의 robots.txt 가 막아 요청하지 않았다. 수집 수준은 경로로 정한 그대로다. */
+private fun robotsDisallowed(url: String, platform: Platform) = FetchedLink(
+    finalUrl = url,
+    platform = platform,
+    collectLevel = CollectLevel.AUTO,
+    title = null,
+    author = null,
+    description = null,
+    body = null,
+    ogImageUrl = null,
+    miss = FetchMiss.ROBOTS_DISALLOWED,
+)
+
+private class CachedRobots(val rules: BaseRobotRules, val fetchedAt: Instant)
+
+/** robots.txt 를 다시 받는 간격. RFC 9309 는 24시간보다 오래 두지 말라고 한다. */
+private val ROBOTS_TTL: Duration = Duration.ofHours(24)
+
+/** 기억하는 호스트 수의 상한. 회원이 저장하는 호스트가 끝없이 늘어도 메모리를 다 쓰지 않게 한다. */
+private const val ROBOTS_CACHE_SIZE = 1_000
+
+/** Crawl-delay 상한을 두지 않는다. 링크 하나에 페이지를 한 번만 받으므로, 상한을 넘은 사이트를 모두 금지로 볼 이유가 없다. */
+private val ROBOTS_PARSER = SimpleRobotRulesParser().apply { setMaxCrawlDelay(Long.MAX_VALUE) }
 
 /** 연결 직전에 해석한 IP 가 서버 안쪽을 가리키면 연결하지 않는다. 리다이렉트된 주소와 다시 해석한 DNS 도 여기를 지난다. */
 private class PublicAddressOnly(private val delegate: DnsResolver, private val allowLoopback: Boolean) : DnsResolver {

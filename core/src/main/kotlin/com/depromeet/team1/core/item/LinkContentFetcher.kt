@@ -35,4 +35,7 @@ enum class FetchMiss(val retryable: Boolean) {
 
     /** 사설망·메타데이터처럼 서버 안쪽을 가리키거나, 허용하지 않는 형태의 주소라 요청하지 않았다. */
     UNSAFE_ADDRESS(retryable = false),
+
+    /** 사이트의 robots.txt 가 이 주소를 막아 요청하지 않았다. */
+    ROBOTS_DISALLOWED(retryable = false),
 }

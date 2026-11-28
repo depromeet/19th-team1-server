@@ -15,12 +15,14 @@ import org.apache.hc.client5.http.SystemDefaultDnsResolver
 import org.apache.hc.client5.http.config.ConnectionConfig
 import org.apache.hc.client5.http.impl.classic.HttpClients
 import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuilder
+import org.apache.hc.client5.http.utils.URIUtils
 import org.apache.hc.core5.util.Timeout
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.springframework.http.HttpHeaders
 import org.springframework.http.InvalidMediaTypeException
 import org.springframework.http.MediaType
+import org.springframework.http.client.ClientHttpResponse
 import org.springframework.http.client.HttpComponentsClientHttpRequestFactory
 import org.springframework.http.client.JdkClientHttpRequestFactory
 import org.springframework.web.client.ResourceAccessException
@@ -40,6 +42,8 @@ import java.net.InetAddress
 import java.net.URI
 import java.net.UnknownHostException
 import java.net.http.HttpClient
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -93,22 +97,38 @@ class HttpLinkContentFetcher(
         .defaultHeader(HttpHeaders.USER_AGENT, properties.userAgent)
         .build()
 
-    override fun fetch(url: String): FetchedLink {
+    override fun fetch(url: String): FetchedLink = fetch(url, requestedBefore = emptyList())
+
+    /**
+     * [url] 을 받는다. 다른 주소로 넘기는 응답은 한 링크에서 [MAX_REDIRECTS] 번까지 따라간다.
+     * [requestedBefore] 는 이 링크에서 [url] 보다 먼저 요청한 주소들이다. 처음 주소면 비어 있다.
+     */
+    private fun fetch(url: String, requestedBefore: List<String>): FetchedLink {
         val uri = UriComponentsBuilder.fromUriString(url).build()
         // 호스트는 대소문자를 가리지 않고, 끝의 점(`musinsa.com.`)은 같은 호스트다.
         val host = uri.host?.lowercase()?.removeSuffix(".").orEmpty()
-        if (host.isUnder(NOT_REQUESTED_DOMAINS)) return notRequested(url, Platform.OTHER)
-        if (host == YOUTUBE_SHORT_HOST || host.isUnder(YOUTUBE_DOMAINS)) {
-            // 유튜브는 oEmbed 만 쓴다. 영상이 아닌 주소(채널, 재생목록 등)는 페이지를 요청하지 않는다.
-            val videoId = youtubeVideoId(uri, host) ?: return notRequested(url, Platform.YOUTUBE)
-            return fetchYouTubeVideo(url, videoId)
-        }
         val platform = when {
+            host == YOUTUBE_SHORT_HOST || host.isUnder(YOUTUBE_DOMAINS) -> Platform.YOUTUBE
             host.isUnder(BLOG_DOMAINS) -> Platform.BLOG
             host.isUnder(NOTION_DOMAINS) -> Platform.NOTION
             else -> Platform.OTHER
         }
-        return fetchWebPage(naverBlogMobileUrl(uri, host) ?: url, platform)
+        if (host.isUnder(NOT_REQUESTED_DOMAINS)) return notRequested(url, Platform.OTHER)
+        // 요청하는 경로(유튜브, 웹 페이지)로 보내기 전에 주소 형태를 검사한다. 주소로 읽히지 않는 주소는 여기서 정하지 않는다.
+        val parsed = try {
+            URI.create(url)
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+        if (parsed?.isAllowedForm() == false) return missed(url, platform, FetchMiss.UNSAFE_ADDRESS)
+        if (platform == Platform.YOUTUBE) {
+            // 유튜브는 oEmbed 만 쓴다. 영상이 아닌 주소(채널, 재생목록 등)는 페이지를 요청하지 않는다.
+            val videoId = youtubeVideoId(uri, host) ?: return notRequested(url, Platform.YOUTUBE)
+            return fetchYouTubeVideo(url, videoId)
+        }
+        // 네이버 모바일 주소로 바꾼 결과가 이 링크에서 이미 요청한 주소면 바꾸지 않는다. 바꾸면 같은 요청과 같은 응답이 되풀이된다.
+        val pageUrl = naverBlogMobileUrl(uri, host)?.takeUnless { it in requestedBefore } ?: url
+        return fetchWebPage(pageUrl, platform, requestedBefore)
     }
 
     private fun fetchYouTubeVideo(url: String, videoId: String): FetchedLink {
@@ -129,16 +149,15 @@ class HttpLinkContentFetcher(
         )
     }
 
-    private fun fetchWebPage(url: String, platform: Platform): FetchedLink {
-        // 검사한 주소 객체를 그대로 요청에 쓴다. 다시 해석하면 검사한 것과 다른 주소가 될 수 있다.
+    private fun fetchWebPage(url: String, platform: Platform, requestedBefore: List<String>): FetchedLink {
+        // 요청에는 문자열이 아니라 주소 객체를 넘긴다. 문자열을 넘기면 다시 해석돼 검사한 것과 다른 주소가 될 수 있다.
         val uri = URI.create(url)
-        if (!uri.isAllowedForm()) return unsafeAddress(url, platform)
         return try {
-            if (!robotsRules(uri).isAllowed(url)) return robotsDisallowed(url, platform)
-            fetchHtml(uri, platform)
+            if (!robotsRules(uri).isAllowed(url)) return missed(url, platform, FetchMiss.ROBOTS_DISALLOWED)
+            fetchHtml(uri, platform, requestedBefore)
         } catch (e: ResourceAccessException) {
             if (e.cause !is UnsafeAddressException) throw e
-            unsafeAddress(url, platform)
+            missed(url, platform, FetchMiss.UNSAFE_ADDRESS)
         }
     }
 
@@ -173,33 +192,60 @@ class HttpLinkContentFetcher(
 
     /**
      * robots.txt 를 받아 해석한다. 2xx 가 아니면 상태 코드로 정한다(RFC 9309).
-     * 4xx 는 모두 허용, 429·5xx 는 일시 실패로 모두 금지다. 3xx 도 지금은 리다이렉트를 따라가지 않아 일시 실패로 본다.
+     * 4xx 는 모두 허용, 429·5xx 는 일시 실패로 모두 금지다. 새 주소로 넘기지 않는 3xx(Location 없음, 304·305 등)도 일시 실패로 본다.
+     * 다른 주소로 넘기면 [redirectsLeft] 번까지 따라가서 받은 규칙을 처음 호스트의 규칙으로 쓴다. 다른 호스트로 넘어가도 따라간다.
+     * 그보다 많이 넘기거나 받을 수 없는 주소로 넘기면 robots.txt 가 없는 것(모두 허용)으로 본다.
      */
-    private fun fetchRobotsRules(robotsUrl: URI): BaseRobotRules =
-        webClient.get().uri(robotsUrl).exchange { _, response ->
-            if (response.statusCode.is2xxSuccessful) {
-                ROBOTS_PARSER.parseContent(
-                    robotsUrl.toString(),
-                    response.body.readAllBytes(),
-                    response.headers.getFirst(HttpHeaders.CONTENT_TYPE),
-                    listOf(properties.robotName),
+    private fun fetchRobotsRules(robotsUrl: URI, redirectsLeft: Int = MAX_REDIRECTS): BaseRobotRules {
+        val outcome = webClient.get().uri(robotsUrl).exchange { _, response ->
+            val location = response.redirectLocation()
+            when {
+                location != null -> Redirect(location)
+                response.statusCode.is2xxSuccessful -> RobotsRules(
+                    ROBOTS_PARSER.parseContent(
+                        robotsUrl.toString(),
+                        response.body.readAllBytes(),
+                        response.headers.getFirst(HttpHeaders.CONTENT_TYPE),
+                        listOf(properties.robotName),
+                    ),
                 )
-            } else if (response.statusCode.value() == 429) {
                 // 호출 한도 초과는 4xx 지만 일시 실패다. 모두 허용으로 두면 막힌 주소도 받게 되므로 5xx 처럼 미룬다.
-                SimpleRobotRules(SimpleRobotRules.RobotRulesMode.ALLOW_NONE).apply { isDeferVisits = true }
-            } else {
-                ROBOTS_PARSER.failedFetch(response.statusCode.value())
+                response.statusCode.value() == 429 -> RobotsRules(
+                    SimpleRobotRules(SimpleRobotRules.RobotRulesMode.ALLOW_NONE).apply { isDeferVisits = true },
+                )
+                else -> RobotsRules(ROBOTS_PARSER.failedFetch(response.statusCode.value()))
             }
-        }!!
+        }
+        return when (outcome) {
+            is Redirect -> {
+                if (redirectsLeft == 0) return ROBOTS_UNAVAILABLE
+                // 넘어간 주소도 처음 주소와 같은 형태 검사를 거친다. 받을 수 없는 주소면 robots.txt 가 없는 것으로 본다.
+                val next = robotsUrl.resolveLocation(outcome.location) ?: return ROBOTS_UNAVAILABLE
+                if (!next.isAllowedForm()) return ROBOTS_UNAVAILABLE
+                try {
+                    fetchRobotsRules(next, redirectsLeft - 1)
+                } catch (e: ResourceAccessException) {
+                    // 넘어간 호스트가 내부 IP 면 받을 수 없는 주소다. 페이지 주소는 안전하므로 페이지까지 막지 않는다.
+                    if (e.cause !is UnsafeAddressException) throw e
+                    ROBOTS_UNAVAILABLE
+                }
+            }
+            is RobotsRules -> outcome.rules
+        }
+    }
 
-    private fun fetchHtml(uri: URI, platform: Platform): FetchedLink {
+    private fun fetchHtml(uri: URI, platform: Platform, requestedBefore: List<String>): FetchedLink {
         val url = uri.toString()
         // 응답 변환기를 거치지 않고 바이트로 받는다. 변환기는 Content-Type 의 모르는 charset 에서 예외를 던진다.
-        val page = webClient.get().uri(uri).exchange { _, response ->
+        val outcome = webClient.get().uri(uri).exchange { _, response ->
+            val location = response.redirectLocation()
             when {
+                // 넘어간 주소는 처음 주소와 같은 길(요청 안 함, 주소 형태 검사, 유튜브, 플랫폼, 네이버 모바일 주소, robots.txt)을 다시 거친다.
+                location != null -> Redirect(location)
                 // 노션은 봇 UA 로 요청한 비공개 페이지에 404 를 준다. 없는 페이지와 구분되지 않아 둘 다 비공개로 본다.
                 platform == Platform.NOTION && response.statusCode.value() == 404 -> null
-                response.statusCode.isError -> throw RestClientResponseException(
+                // 오류 응답과 새 주소로 넘기지 않는 3xx 는 받을 페이지가 없다. 3xx 의 본문은 안내 문구라 페이지로 읽지 않는다.
+                !response.statusCode.is2xxSuccessful -> throw RestClientResponseException(
                     "링크 응답 오류",
                     response.statusCode,
                     response.statusText,
@@ -210,6 +256,17 @@ class HttpLinkContentFetcher(
                 else -> RawPage(response.headers.getFirst(HttpHeaders.CONTENT_TYPE), response.body.readAllBytes())
             }
         } ?: return privateNotion(url)
+        val page = when (outcome) {
+            is Redirect -> {
+                // 더 따라가지 않는다. 최종 주소는 마지막으로 요청한 주소다.
+                if (requestedBefore.size == MAX_REDIRECTS) return missed(url, platform, FetchMiss.TOO_MANY_REDIRECTS)
+                // 주소로 읽히지 않는 Location(공백 등 쓸 수 없는 글자)은 따라가지 않는다.
+                val next =
+                    uri.resolveLocation(outcome.location) ?: return missed(url, platform, FetchMiss.UNSAFE_ADDRESS)
+                return fetch(next.toString(), requestedBefore + url)
+            }
+            is RawPage -> outcome
+        }
         val document = Jsoup.parse(ByteArrayInputStream(page.body), page.charset(), url)
         return FetchedLink(
             finalUrl = url,
@@ -287,18 +344,69 @@ private fun notionTitleFragment(url: String): String? {
 
 private val NOTION_PAGE_ID_SUFFIX = Regex("-?[0-9a-f]{32}$")
 
-/** 서버 안쪽을 가리키거나 허용하지 않는 형태의 주소라 요청하지 않았다. 수집 수준은 경로로 정한 그대로다. */
-private fun unsafeAddress(url: String, platform: Platform) = FetchedLink(
-    finalUrl = url,
-    platform = platform,
-    collectLevel = CollectLevel.AUTO,
-    title = null,
-    author = null,
-    description = null,
-    body = null,
-    ogImageUrl = null,
-    miss = FetchMiss.UNSAFE_ADDRESS,
-)
+/** robots.txt 가 없는 것과 같은 결과(모두 허용). RFC 9309 는 리다이렉트를 5번 넘게 따라가도 못 받으면 이렇게 봐도 된다고 한다. */
+private val ROBOTS_UNAVAILABLE: BaseRobotRules = SimpleRobotRules(SimpleRobotRules.RobotRulesMode.ALLOW_ALL)
+
+/** 한 링크에서 따라가는 리다이렉트 수. 단축 주소 → https → 최종 주소처럼 이어져도 이 안에 든다. */
+private const val MAX_REDIRECTS = 5
+
+/**
+ * 새 주소로 넘기는 응답(301·302·303·307·308)이면 그 Location. 304·305 같은 다른 3xx 이거나 Location 이 없거나 비었으면 null 이다.
+ * 빈 Location 은 지금 주소로 풀려 같은 요청을 되풀이하므로 없는 것으로 본다.
+ */
+private fun ClientHttpResponse.redirectLocation(): String? = headers.getFirst(HttpHeaders.LOCATION)
+    ?.takeIf { it.isNotBlank() && statusCode.value() in REDIRECT_STATUS_CODES }
+
+private val REDIRECT_STATUS_CODES = setOf(301, 302, 303, 307, 308)
+
+/**
+ * 넘겨받은 Location 을 이 주소 기준으로 푼다. 주소로 읽히지 않으면 null 이다.
+ * JDK 의 [URI.resolve] 는 쿼리만 바꾸는 주소(`?page=2`)에서 경로를 잃어서 Apache 것을 쓴다. Apache 것은 이 경우와 빈 주소만 직접 풀고
+ * 나머지는 JDK 에 맡긴다. 그래서 루트를 넘는 `..` 는 지우지 않는다(RFC 3986 과 다르다).
+ * 기준 주소의 조각(`#`)은 떼고 푼다. 남겨 두면 Apache 가 `?page=2` 를 조각 뒤에 붙여 쿼리가 사라진다.
+ */
+private fun URI.resolveLocation(location: String): URI? = try {
+    val base = URI.create(toString().substringBefore('#'))
+    URIUtils.resolve(base, percentEncodeForUri(location.redecodedAsUtf8()))
+} catch (_: IllegalArgumentException) {
+    null
+}
+
+/**
+ * Apache 는 헤더 바이트를 한 바이트에 한 글자(ISO-8859-1)로 읽는다. UTF-8 로 보낸 한글은 깨진 글자가 되므로 바이트를 UTF-8 로 다시 읽는다.
+ * UTF-8 로 읽히지 않거나 ISO-8859-1 밖의 글자가 있으면 그대로 둔다.
+ */
+private fun String.redecodedAsUtf8(): String {
+    if (none { it.code >= 0x80 } || any { it.code > 0xFF }) return this
+    return try {
+        Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(toByteArray(Charsets.ISO_8859_1))).toString()
+    } catch (_: CharacterCodingException) {
+        this
+    }
+}
+
+/**
+ * 주소에 그대로 쓸 수 없는 글자를 UTF-8 바이트의 퍼센트 인코딩(`%ED%83%9C`, `%20`)으로 바꾼다. 브라우저가 Location 을 따라갈 때와 같다.
+ * ASCII 밖의 글자, 제어 문자·공백, [URI_UNSAFE_ASCII], 뒤에 16진수 두 자리가 오지 않는 `%` 가 대상이다.
+ */
+private fun percentEncodeForUri(text: String): String {
+    val bytes = text.toByteArray(Charsets.UTF_8)
+    fun isHexAt(index: Int) = index < bytes.size && bytes[index].toInt().toChar().isHexDigitAscii()
+    return buildString {
+        for ((index, byte) in bytes.withIndex()) {
+            val char = byte.toInt().toChar()
+            val keep = byte in 0x21..0x7E &&
+                char !in URI_UNSAFE_ASCII &&
+                (char != '%' || isHexAt(index + 1) && isHexAt(index + 2))
+            if (keep) append(char) else append("%%%02X".format(byte.toInt() and 0xFF))
+        }
+    }
+}
+
+private fun Char.isHexDigitAscii() = this in '0'..'9' || this in 'a'..'f' || this in 'A'..'F'
+
+/** 브라우저가 Location 에서 인코딩하는 ASCII 글자. `#`·`?`·`/` 처럼 주소의 구분자는 그대로 둔다. */
+private const val URI_UNSAFE_ASCII = "\"<>\\^`{|}"
 
 /** 그 호스트의 robots.txt 주소. 같은 호스트를 대소문자·끝의 점·기본 포트 생략으로 다르게 적어도 같은 주소가 된다. */
 private fun robotsUrlOf(uri: URI): URI {
@@ -308,8 +416,8 @@ private fun robotsUrlOf(uri: URI): URI {
     return URI(scheme, null, uri.host.lowercase().removeSuffix("."), port, "/robots.txt", null, null)
 }
 
-/** 사이트의 robots.txt 가 막아 요청하지 않았다. 수집 수준은 경로로 정한 그대로다. */
-private fun robotsDisallowed(url: String, platform: Platform) = FetchedLink(
+/** 요청할 경로였지만 내용을 받지 못한 결과. 수집 수준은 경로로 정한 그대로(AUTO)이고, 받지 못한 이유는 [miss] 다. */
+private fun missed(url: String, platform: Platform, miss: FetchMiss) = FetchedLink(
     finalUrl = url,
     platform = platform,
     collectLevel = CollectLevel.AUTO,
@@ -318,7 +426,7 @@ private fun robotsDisallowed(url: String, platform: Platform) = FetchedLink(
     description = null,
     body = null,
     ogImageUrl = null,
-    miss = FetchMiss.ROBOTS_DISALLOWED,
+    miss = miss,
 )
 
 private class CachedRobots(val rules: BaseRobotRules, val fetchedAt: Instant)
@@ -411,8 +519,21 @@ private fun notRequested(url: String, platform: Platform) = FetchedLink(
     miss = FetchMiss.NOT_REQUESTED,
 )
 
+/** 웹 페이지 요청의 응답. 받은 페이지이거나 다른 주소로 넘기는 응답이다. */
+private sealed interface WebResponse
+
+/** robots.txt 요청의 응답. 해석한 규칙이거나 다른 주소로 넘기는 응답이다. */
+private sealed interface RobotsResponse
+
+private class RobotsRules(val rules: BaseRobotRules) : RobotsResponse
+
+/** 다른 주소로 넘기는 응답(3xx)의 Location 값. 상대 주소일 수 있다. */
+private class Redirect(val location: String) :
+    WebResponse,
+    RobotsResponse
+
 /** 변환하지 않은 웹 페이지 응답. */
-private class RawPage(private val contentType: String?, val body: ByteArray) {
+private class RawPage(private val contentType: String?, val body: ByteArray) : WebResponse {
     /** 헤더의 문자 인코딩. 없거나 모르는 값이면 null 로 두어 jsoup 이 페이지의 meta charset 으로 정하게 한다. */
     fun charset(): String? = try {
         contentType?.let { MediaType.parseMediaType(it).charset?.name() }

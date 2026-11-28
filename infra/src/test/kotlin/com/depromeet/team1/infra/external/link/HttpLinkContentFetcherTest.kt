@@ -13,11 +13,13 @@ import org.apache.hc.client5.http.DnsResolver
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.springframework.web.client.RestClientResponseException
 import java.net.Inet6Address
 import java.net.InetAddress
 import java.nio.charset.Charset
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -508,10 +510,10 @@ class HttpLinkContentFetcherTest {
     fun `robots_txt가 서버 오류면 페이지를 요청하지 않는다`() {
         pages.robots = MockResponse.Builder().code(503).build()
 
-        val result = runCatching { fetcher.fetch(localUrl("myblog.example/2026/11/post")) }
+        val result = fetcher.fetch(localUrl("myblog.example/2026/11/post"))
 
         assertEquals(0, pages.pageRequests)
-        assertEquals(FetchMiss.ROBOTS_DISALLOWED, result.getOrNull()?.miss)
+        assertEquals(FetchMiss.ROBOTS_DISALLOWED, result.miss)
     }
 
     @Test
@@ -541,10 +543,10 @@ class HttpLinkContentFetcherTest {
     fun `robots_txt가 호출 한도 초과면 페이지를 요청하지 않는다`() {
         pages.robots = MockResponse.Builder().code(429).build()
 
-        val result = runCatching { fetcher.fetch(localUrl("myblog.example/2026/11/post")) }
+        val result = fetcher.fetch(localUrl("myblog.example/2026/11/post"))
 
         assertEquals(0, pages.pageRequests)
-        assertEquals(FetchMiss.ROBOTS_DISALLOWED, result.getOrNull()?.miss)
+        assertEquals(FetchMiss.ROBOTS_DISALLOWED, result.miss)
     }
 
     @Test
@@ -614,6 +616,298 @@ class HttpLinkContentFetcherTest {
     }
 
     @Test
+    fun `페이지가 다른 주소로 넘기면 따라가서 받고 최종 주소를 돌려준다`() {
+        web.enqueue(redirect(localUrl("myblog.example/2026/11/new")))
+        web.enqueue(html(200, ARTICLE_HTML))
+
+        val result = fetcher.fetch(localUrl("myblog.example/2026/11/old"))
+
+        assertEquals("글 제목", result.title)
+        assertEquals(localUrl("myblog.example/2026/11/new"), result.finalUrl)
+    }
+
+    @Test
+    fun `넘기는 주소가 상대 경로면 지금 주소를 기준으로 따라간다`() {
+        web.enqueue(redirect("../12/new"))
+        web.enqueue(html(200, ARTICLE_HTML))
+
+        val result = fetcher.fetch(localUrl("myblog.example/2026/11/old"))
+
+        takePageRequest()
+        assertEquals("/2026/12/new", assertNotNull(takePageRequest()).url.encodedPath)
+        assertEquals(localUrl("myblog.example/2026/12/new"), result.finalUrl)
+    }
+
+    @Test
+    fun `경로가 없는 주소나 쿼리만 바꾸는 상대 주소도 RFC 3986대로 푼다`() {
+        val cases = listOf(
+            // 시작 주소, Location, 넘어간 주소
+            Triple("http://myblog.example:${web.port}", "index.html", localUrl("myblog.example/index.html")),
+            Triple(localUrl("myblog.example/post?page=1"), "?page=2", localUrl("myblog.example/post?page=2")),
+        )
+
+        for ((start, location, expected) in cases) {
+            web.enqueue(redirect(location))
+            web.enqueue(html(200, ARTICLE_HTML))
+            val result = fetcher.fetch(start)
+
+            assertEquals(expected, result.finalUrl, location)
+        }
+    }
+
+    @Test
+    fun `저장한 주소에 조각(#)이 있어도 쿼리만 바꾸는 상대 주소를 쿼리로 푼다`() {
+        web.enqueue(redirect("?page=2"))
+        web.enqueue(html(200, ARTICLE_HTML))
+
+        val result = fetcher.fetch(localUrl("myblog.example/post#comments"))
+
+        assertEquals(localUrl("myblog.example/post?page=2"), result.finalUrl)
+    }
+
+    @Test
+    fun `넘길 주소에 인코딩하지 않은 한글이 있으면 UTF-8로 읽어 따라간다`() {
+        // 일부 서버는 Location 에 한글을 UTF-8 바이트 그대로 싣는다. 브라우저는 이를 UTF-8 로 읽어 따라간다.
+        web.enqueue(MockResponse.Builder().code(301).addHeaderLenient("Location", "/태그/글").build())
+        web.enqueue(html(200, ARTICLE_HTML))
+
+        val result = fetcher.fetch(localUrl("myblog.example/old"))
+
+        assertEquals(localUrl("myblog.example/%ED%83%9C%EA%B7%B8/%EA%B8%80"), result.finalUrl)
+        assertNull(result.miss)
+    }
+
+    @Test
+    fun `넘길 주소에 주소에 쓸 수 없는 ASCII 글자가 있으면 브라우저처럼 인코딩해 따라간다`() {
+        val cases = listOf(
+            "/search?q=a b" to "search?q=a%20b",
+            "/tag/a|b" to "tag/a%7Cb",
+            "/sale/100%off" to "sale/100%25off",
+        )
+
+        for ((location, expected) in cases) {
+            web.enqueue(MockResponse.Builder().code(301).addHeaderLenient("Location", location).build())
+            web.enqueue(html(200, ARTICLE_HTML))
+            val result = fetcher.fetch(localUrl("myblog.example/old"))
+
+            assertEquals(localUrl("myblog.example/$expected"), result.finalUrl, location)
+        }
+    }
+
+    @Test
+    fun `단축 주소가 블로그 글로 넘기면 넘어간 주소로 플랫폼을 정한다`() {
+        web.enqueue(redirect(localUrl("someone.tistory.com/12")))
+        web.enqueue(html(200, ARTICLE_HTML))
+
+        val result = fetcher.fetch(localUrl("bit.ly/3abcXYZ"))
+
+        assertEquals(Platform.BLOG, result.platform)
+    }
+
+    @Test
+    fun `넘어간 곳이 요청하지 않는 곳이면 요청하지 않고 넘어간 주소와 요청 안 함 누락을 돌려준다`() {
+        web.enqueue(redirect(localUrl("www.instagram.com/p/abc")))
+
+        val result = fetcher.fetch(localUrl("bit.ly/3abcXYZ"))
+
+        assertEquals(FetchMiss.NOT_REQUESTED, result.miss)
+        assertEquals(localUrl("www.instagram.com/p/abc"), result.finalUrl)
+        assertEquals(1, pages.pageRequests)
+    }
+
+    @Test
+    fun `넘어간 곳이 유튜브 영상이면 oEmbed로 받는다`() {
+        web.enqueue(redirect("https://www.youtube.com/watch?v=abc123def45"))
+        youtube.enqueue(json(200, OEMBED_BODY))
+
+        val result = fetcher.fetch(localUrl("bit.ly/3abcXYZ"))
+
+        assertEquals(Platform.YOUTUBE, result.platform)
+        assertEquals("영상 제목", result.title)
+        assertEquals(1, pages.pageRequests)
+    }
+
+    @Test
+    fun `넘어간 주소가 http·https가 아니거나 사용자 정보가 들어 있으면 요청하지 않는다`() {
+        val locations = listOf("ftp://myblog.example/post", "http://user:pw@myblog.example:${web.port}/post")
+
+        for (location in locations) {
+            web.enqueue(redirect(location))
+            val result = fetcher.fetch(localUrl("bit.ly/3abcXYZ"))
+
+            assertEquals(FetchMiss.UNSAFE_ADDRESS, result.miss, location)
+        }
+        assertEquals(locations.size, pages.pageRequests)
+    }
+
+    @Test
+    fun `넘어간 호스트의 robots_txt가 막으면 요청하지 않고 robots 금지 누락을 돌려준다`() {
+        pages.robotsByHost["closed.example"] = robotsTxt("User-agent: *\nDisallow: /")
+        web.enqueue(redirect(localUrl("closed.example/post")))
+
+        val result = fetcher.fetch(localUrl("bit.ly/3abcXYZ"))
+
+        assertEquals(FetchMiss.ROBOTS_DISALLOWED, result.miss)
+        assertEquals(localUrl("closed.example/post"), result.finalUrl)
+        assertEquals(1, pages.pageRequests)
+    }
+
+    @Test
+    fun `다섯 번 넘긴 뒤에 오는 페이지는 받는다`() {
+        for (n in 1..5) web.enqueue(redirect(localUrl("myblog.example/hop/$n")))
+        web.enqueue(html(200, ARTICLE_HTML))
+
+        val result = fetcher.fetch(localUrl("myblog.example/start"))
+
+        assertNull(result.miss)
+        assertEquals(localUrl("myblog.example/hop/5"), result.finalUrl)
+    }
+
+    @Test
+    fun `여섯 번째로 넘기면 더 따라가지 않고 리다이렉트 초과 누락을 돌려준다`() {
+        for (n in 1..6) web.enqueue(redirect(localUrl("myblog.example/hop/$n")))
+        web.enqueue(html(200, ARTICLE_HTML))
+
+        val result = fetcher.fetch(localUrl("myblog.example/start"))
+
+        assertEquals(FetchMiss.TOO_MANY_REDIRECTS, result.miss)
+        assertEquals(6, pages.pageRequests)
+    }
+
+    @Test
+    fun `305처럼 새 주소를 뜻하지 않는 3xx는 Location이 있어도 따라가지 않는다`() {
+        // 305 의 Location 은 거쳐 갈 프록시 주소다. 따라가면 프록시의 응답을 이 링크의 내용으로 받는다.
+        web.enqueue(MockResponse.Builder().code(305).addHeader("Location", localUrl("proxy.example/")).build())
+        web.enqueue(html(200, ARTICLE_HTML))
+
+        assertFailsWith<RestClientResponseException> { fetcher.fetch(localUrl("myblog.example/post")) }
+        assertEquals(1, pages.pageRequests)
+    }
+
+    @Test
+    fun `넘길 주소가 없는 3xx 응답은 본문을 페이지로 읽지 않는다`() {
+        web.enqueue(html(302, "<html><head><title>이동 중</title></head></html>"))
+
+        assertFailsWith<RestClientResponseException> { fetcher.fetch(localUrl("myblog.example/post")) }
+    }
+
+    @Test
+    fun `넘길 주소가 주소로 읽히지 않으면 요청하지 않고 위험한 주소 누락을 돌려준다`() {
+        web.enqueue(redirect("http://[::1/post"))
+
+        val result = fetcher.fetch(localUrl("bit.ly/3abcXYZ"))
+
+        assertEquals(FetchMiss.UNSAFE_ADDRESS, result.miss)
+        assertEquals(1, pages.pageRequests)
+    }
+
+    @Test
+    fun `robots_txt가 다른 주소로 넘기면 따라가서 받은 규칙을 처음 호스트에 쓴다`() {
+        pages.robotsByHost["myblog.example"] = redirect(localUrl("static.example/robots.txt"))
+        pages.robotsByHost["static.example"] = robotsTxt("User-agent: *\nDisallow: /private")
+        web.enqueue(html(200, ARTICLE_HTML))
+
+        val open = fetcher.fetch(localUrl("myblog.example/post"))
+        val closed = fetcher.fetch(localUrl("myblog.example/private/post"))
+
+        assertNull(open.miss)
+        assertEquals(FetchMiss.ROBOTS_DISALLOWED, closed.miss)
+    }
+
+    @Test
+    fun `robots_txt가 다섯 번 넘긴 뒤에 주는 규칙은 지킨다`() {
+        robotsRedirectChain(hops = 5, last = robotsTxt("User-agent: *\nDisallow: /"))
+
+        val result = fetcher.fetch(localUrl("myblog.example/post"))
+
+        assertEquals(FetchMiss.ROBOTS_DISALLOWED, result.miss)
+    }
+
+    @Test
+    fun `robots_txt가 여섯 번째로 넘기면 더 따라가지 않고 robots_txt가 없는 것으로 본다`() {
+        robotsRedirectChain(hops = 6, last = robotsTxt("User-agent: *\nDisallow: /"))
+        web.enqueue(html(200, ARTICLE_HTML))
+
+        val result = fetcher.fetch(localUrl("myblog.example/post"))
+
+        assertNull(result.miss)
+    }
+
+    @Test
+    fun `robots_txt가 받을 수 없는 주소로 넘기면 따라가지 않고 robots_txt가 없는 것으로 본다`() {
+        val locations = listOf(
+            "ftp://static.example/robots.txt",
+            "http://user:pw@static.example:${web.port}/robots.txt",
+            "http://[::1/robots.txt",
+        )
+
+        for ((i, location) in locations.withIndex()) {
+            pages.robotsByHost["site$i.example"] = redirect(location)
+            web.enqueue(html(200, ARTICLE_HTML))
+            val result = fetcher.fetch(localUrl("site$i.example/post"))
+
+            assertNull(result.miss, location)
+        }
+        assertEquals(locations.size, pages.robotsRequests)
+    }
+
+    @Test
+    fun `robots_txt가 내부 IP로 해석되는 호스트로 넘기면 따라가지 않고 robots_txt가 없는 것으로 본다`() {
+        val guarded = HttpLinkContentFetcher(
+            LinkFetchProperties(userAgent = TEST_USER_AGENT),
+            dnsResolver = LoopbackExcept(internalHost = "internal.example"),
+            allowLocalServer = true,
+        )
+        pages.robotsByHost["myblog.example"] = redirect(localUrl("internal.example/robots.txt"))
+        web.enqueue(html(200, ARTICLE_HTML))
+
+        val result = guarded.fetch(localUrl("myblog.example/post"))
+
+        assertNull(result.miss)
+    }
+
+    @Test
+    fun `네이버 모바일 글 주소가 다른 글 주소 형태로 넘기면 모바일 주소로 되돌리지 않고 따라간다`() {
+        // 되돌리면 같은 주소를 다시 요청해 같은 응답을 받으므로 리다이렉트 초과로 끝난다.
+        val postView = "/PostView.naver?blogId=someone&logNo=223000000000"
+        web.enqueue(redirect(postView))
+        web.enqueue(html(200, ARTICLE_HTML))
+
+        val result = fetcher.fetch(localUrl("m.blog.naver.com/someone/223000000000"))
+
+        takePageRequest()
+        assertEquals(postView, assertNotNull(takePageRequest()).target)
+        assertNull(result.miss)
+    }
+
+    @Test
+    fun `robots_txt가 빈 Location으로 넘기면 넘길 주소가 없는 일시 실패로 보고 페이지를 요청하지 않는다`() {
+        pages.robots = MockResponse.Builder().code(301).addHeader("Location", "").build()
+
+        val result = fetcher.fetch(localUrl("myblog.example/post"))
+
+        assertEquals(FetchMiss.ROBOTS_DISALLOWED, result.miss)
+        assertEquals(0, pages.pageRequests)
+    }
+
+    @Test
+    fun `네이버 주소를 거쳐 이미 요청한 모바일 주소로 되돌아가게 되면 바꾸지 않고 따라간다`() {
+        // 모바일 → PC 글 → PC PostView 로 넘어갈 때, PostView 를 모바일로 바꾸면 처음 주소를 다시 요청하게 된다.
+        val postView = "/PostView.naver?blogId=someone&logNo=223000000000"
+        web.enqueue(redirect("http://blog.naver.com:${web.port}/someone/223000000000"))
+        web.enqueue(redirect("http://blog.naver.com:${web.port}$postView"))
+        web.enqueue(html(200, ARTICLE_HTML))
+
+        val result = fetcher.fetch(localUrl("m.blog.naver.com/someone/223000000000"))
+
+        repeat(2) { takePageRequest() }
+        val third = assertNotNull(takePageRequest()).url
+        assertEquals("blog.naver.com", third.host)
+        assertEquals(postView, "${third.encodedPath}?${third.encodedQuery}")
+        assertNull(result.miss)
+    }
+
+    @Test
     fun `호스트가 사설망 IP로 해석되면 요청하지 않고 위험한 주소 누락을 돌려준다`() {
         val guarded = HttpLinkContentFetcher(LinkFetchProperties(), dnsResolver = ResolvesTo("10.0.0.1"))
 
@@ -670,6 +964,23 @@ class HttpLinkContentFetcherTest {
     }
 
     @Test
+    fun `유튜브 영상 주소도 http·https가 아니거나 사용자 정보가 들어 있으면 oEmbed를 요청하지 않는다`() {
+        val urls = listOf(
+            "ftp://www.youtube.com/watch?v=abc123def45",
+            "http://user:pw@youtu.be/abc123def45",
+        )
+        // 막히지 않으면 oEmbed 를 요청한다. 응답이 없어 기다리지 않게 넣어 둔다.
+        repeat(2) { youtube.enqueue(json(200, OEMBED_BODY)) }
+
+        for (url in urls) {
+            val result = fetcher.fetch(url)
+
+            assertEquals(FetchMiss.UNSAFE_ADDRESS, result.miss, url)
+        }
+        assertEquals(0, youtube.requestCount)
+    }
+
+    @Test
     fun `주소에 내부 IP를 직접 써도 기본 해석기에서 막는다`() {
         val guarded = HttpLinkContentFetcher(LinkFetchProperties())
         val urls =
@@ -690,6 +1001,7 @@ class HttpLinkContentFetcherTest {
     @Test
     fun `NAT64로 감싼 공인 IPv4는 위험한 주소로 보지 않는다`() {
         // IPv6 전용 망의 DNS64 는 IPv4 전용 사이트를 64:ff9b::/96 주소로 돌려준다. 안의 IPv4 는 203.0.113.10(문서용)이다.
+        // 가짜 서버로 돌릴 수 없는 주소라 실제로 연결을 시도한다. 문서용 주소라 받는 서버는 없고, 연결 시간 제한만큼 기다릴 수 있다.
         val guarded = HttpLinkContentFetcher(LinkFetchProperties(), dnsResolver = ResolvesTo("64:ff9b::cb00:710a"))
 
         // 막히지 않으면 연결을 시도하다 실패한다. 연결 실패를 누락으로 바꾸는 것은 11번이라 예외도 받아 준다.
@@ -734,6 +1046,18 @@ class HttpLinkContentFetcherTest {
         .code(200)
         .setHeader("Content-Type", "text/plain")
         .body(body)
+        .build()
+
+    /** `myblog.example` 의 robots.txt 가 다른 호스트로 [hops] 번 넘긴 뒤 [last] 를 주게 한다. */
+    private fun robotsRedirectChain(hops: Int, last: MockResponse) {
+        val hosts = listOf("myblog.example") + (1..hops).map { "robots$it.example" }
+        for ((from, to) in hosts.zipWithNext()) pages.robotsByHost[from] = redirect(localUrl("$to/robots.txt"))
+        pages.robotsByHost[hosts.last()] = last
+    }
+
+    private fun redirect(location: String): MockResponse = MockResponse.Builder()
+        .code(301)
+        .addHeader("Location", location)
         .build()
 
     private fun html(code: Int, body: String): MockResponse = MockResponse.Builder()
@@ -802,6 +1126,14 @@ class HttpLinkContentFetcherTest {
         override fun resolveCanonicalHostname(host: String): String = throw AssertionError("DNS 를 해석하면 안 된다: $host")
     }
 
+    /** [internalHost] 만 사설망 IP 로, 나머지 호스트는 가짜 서버가 있는 127.0.0.1 로 해석한다. */
+    private class LoopbackExcept(private val internalHost: String) : DnsResolver {
+        override fun resolve(host: String): Array<InetAddress> =
+            arrayOf(if (host == internalHost) InetAddress.getByName("10.0.0.5") else InetAddress.getLoopbackAddress())
+
+        override fun resolveCanonicalHostname(host: String): String = host
+    }
+
     /** 모든 호스트를 [address] 로 해석한다. 차단되지 않으면 그 IP 로 연결을 시도한다. */
     private class ResolvesTo(private val address: InetAddress) : DnsResolver {
         constructor(ip: String) : this(InetAddress.getByName(ip))
@@ -811,10 +1143,15 @@ class HttpLinkContentFetcherTest {
         override fun resolveCanonicalHostname(host: String): String = host
     }
 
-    /** `/robots.txt` 에는 [robots] 로 답하고(기본 404, 모두 허용), 나머지 요청에는 넣어 둔 응답을 차례로 준다. */
+    /**
+     * `/robots.txt` 에는 [robotsByHost] 에 그 호스트의 응답이 있으면 그것으로, 없으면 [robots] 로 답한다(기본 404, 모두 허용).
+     * 나머지 요청에는 넣어 둔 응답을 차례로 준다.
+     */
     private class RobotsThenQueue : QueueDispatcher() {
         @Volatile
         var robots: MockResponse = MockResponse.Builder().code(404).build()
+
+        val robotsByHost = ConcurrentHashMap<String, MockResponse>()
 
         @Volatile
         var pageRequests = 0
@@ -827,7 +1164,7 @@ class HttpLinkContentFetcherTest {
         override fun dispatch(request: RecordedRequest): MockResponse {
             if (request.url.encodedPath == "/robots.txt") {
                 robotsRequests++
-                return robots
+                return robotsByHost[request.url.host] ?: robots
             }
             pageRequests++
             return super.dispatch(request)

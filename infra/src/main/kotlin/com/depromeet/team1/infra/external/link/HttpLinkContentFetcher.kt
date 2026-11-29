@@ -1,9 +1,11 @@
 package com.depromeet.team1.infra.external.link
 
+import com.depromeet.team1.core.common.error.AppException
 import com.depromeet.team1.core.item.CollectLevel
 import com.depromeet.team1.core.item.FetchMiss
 import com.depromeet.team1.core.item.FetchedLink
 import com.depromeet.team1.core.item.LinkContentFetcher
+import com.depromeet.team1.core.item.LinkError
 import com.depromeet.team1.core.item.Platform
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonProperty
@@ -20,6 +22,8 @@ import org.apache.hc.core5.util.Timeout
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.springframework.http.HttpHeaders
+import org.springframework.http.HttpStatus
+import org.springframework.http.HttpStatusCode
 import org.springframework.http.InvalidMediaTypeException
 import org.springframework.http.MediaType
 import org.springframework.http.client.ClientHttpResponse
@@ -27,6 +31,7 @@ import org.springframework.http.client.HttpComponentsClientHttpRequestFactory
 import org.springframework.http.client.JdkClientHttpRequestFactory
 import org.springframework.web.client.ResourceAccessException
 import org.springframework.web.client.RestClient
+import org.springframework.web.client.RestClientException
 import org.springframework.web.client.RestClientResponseException
 import org.springframework.web.util.UriComponents
 import org.springframework.web.util.UriComponentsBuilder
@@ -132,10 +137,12 @@ class HttpLinkContentFetcher(
     }
 
     private fun fetchYouTubeVideo(url: String, videoId: String): FetchedLink {
-        val oembed = oembedClient.get()
-            .uri("${properties.youtubeOembedUrl}?url={url}&format=json", "https://www.youtube.com/watch?v=$videoId")
-            .retrieve()
-            .body(YouTubeOembed::class.java)
+        val oembed = call {
+            oembedClient.get()
+                .uri("${properties.youtubeOembedUrl}?url={url}&format=json", "https://www.youtube.com/watch?v=$videoId")
+                .retrieve()
+                .body(YouTubeOembed::class.java)
+        }
         return FetchedLink(
             finalUrl = url,
             platform = Platform.YOUTUBE,
@@ -147,6 +154,20 @@ class HttpLinkContentFetcher(
             ogImageUrl = oembed?.thumbnailUrl,
             miss = null,
         )
+    }
+
+    /**
+     * 요청의 외부 오류를 내부 예외로 바꾼다. 호출 한도 초과(429)는 다른 오류와 구분한다.
+     * 원인 예외는 붙이지 않는다. 원인의 메시지에 요청 주소가 들어 있어 에러 로그에 그대로 찍히기 때문이다.
+     * 연결 직전에 막은 내부 주소([UnsafeAddressException])는 외부 오류가 아니라 받지 않기로 한 경우라 그대로 던져, 부른 쪽이 위험한 주소 누락으로 바꾼다.
+     */
+    private fun <T> call(block: () -> T): T = try {
+        block()
+    } catch (e: RestClientResponseException) {
+        throw AppException(e.statusCode.toLinkError() ?: LinkError.LINK_UNAVAILABLE, "status=${e.statusCode.value()}")
+    } catch (e: RestClientException) {
+        if (e.cause is UnsafeAddressException) throw e
+        throw AppException(LinkError.LINK_UNAVAILABLE, e.javaClass.simpleName)
     }
 
     private fun fetchWebPage(url: String, platform: Platform, requestedBefore: List<String>): FetchedLink {
@@ -197,23 +218,25 @@ class HttpLinkContentFetcher(
      * 그보다 많이 넘기거나 받을 수 없는 주소로 넘기면 robots.txt 가 없는 것(모두 허용)으로 본다.
      */
     private fun fetchRobotsRules(robotsUrl: URI, redirectsLeft: Int = MAX_REDIRECTS): BaseRobotRules {
-        val outcome = webClient.get().uri(robotsUrl).exchange { _, response ->
-            val location = response.redirectLocation()
-            when {
-                location != null -> Redirect(location)
-                response.statusCode.is2xxSuccessful -> RobotsRules(
-                    ROBOTS_PARSER.parseContent(
-                        robotsUrl.toString(),
-                        response.body.readAllBytes(),
-                        response.headers.getFirst(HttpHeaders.CONTENT_TYPE),
-                        listOf(properties.robotName),
-                    ),
-                )
-                // 호출 한도 초과는 4xx 지만 일시 실패다. 모두 허용으로 두면 막힌 주소도 받게 되므로 5xx 처럼 미룬다.
-                response.statusCode.value() == 429 -> RobotsRules(
-                    SimpleRobotRules(SimpleRobotRules.RobotRulesMode.ALLOW_NONE).apply { isDeferVisits = true },
-                )
-                else -> RobotsRules(ROBOTS_PARSER.failedFetch(response.statusCode.value()))
+        val outcome = call {
+            webClient.get().uri(robotsUrl).exchange { _, response ->
+                val location = response.redirectLocation()
+                when {
+                    location != null -> Redirect(location)
+                    response.statusCode.is2xxSuccessful -> RobotsRules(
+                        ROBOTS_PARSER.parseContent(
+                            robotsUrl.toString(),
+                            response.body.readAllBytes(),
+                            response.headers.getFirst(HttpHeaders.CONTENT_TYPE),
+                            listOf(properties.robotName),
+                        ),
+                    )
+                    // 호출 한도 초과는 4xx 지만 일시 실패다. 모두 허용으로 두면 막힌 주소도 받게 되므로 5xx 처럼 미룬다.
+                    response.statusCode.value() == 429 -> RobotsRules(
+                        SimpleRobotRules(SimpleRobotRules.RobotRulesMode.ALLOW_NONE).apply { isDeferVisits = true },
+                    )
+                    else -> RobotsRules(ROBOTS_PARSER.failedFetch(response.statusCode.value()))
+                }
             }
         }
         return when (outcome) {
@@ -237,23 +260,21 @@ class HttpLinkContentFetcher(
     private fun fetchHtml(uri: URI, platform: Platform, requestedBefore: List<String>): FetchedLink {
         val url = uri.toString()
         // 응답 변환기를 거치지 않고 바이트로 받는다. 변환기는 Content-Type 의 모르는 charset 에서 예외를 던진다.
-        val outcome = webClient.get().uri(uri).exchange { _, response ->
-            val location = response.redirectLocation()
-            when {
-                // 넘어간 주소는 처음 주소와 같은 길(요청 안 함, 주소 형태 검사, 유튜브, 플랫폼, 네이버 모바일 주소, robots.txt)을 다시 거친다.
-                location != null -> Redirect(location)
-                // 노션은 봇 UA 로 요청한 비공개 페이지에 404 를 준다. 없는 페이지와 구분되지 않아 둘 다 비공개로 본다.
-                platform == Platform.NOTION && response.statusCode.value() == 404 -> null
-                // 오류 응답과 새 주소로 넘기지 않는 3xx 는 받을 페이지가 없다. 3xx 의 본문은 안내 문구라 페이지로 읽지 않는다.
-                !response.statusCode.is2xxSuccessful -> throw RestClientResponseException(
-                    "링크 응답 오류",
-                    response.statusCode,
-                    response.statusText,
-                    null,
-                    null,
-                    null,
-                )
-                else -> RawPage(response.headers.getFirst(HttpHeaders.CONTENT_TYPE), response.body.readAllBytes())
+        val outcome = call {
+            webClient.get().uri(uri).exchange { _, response ->
+                val location = response.redirectLocation()
+                when {
+                    // 넘어간 주소는 처음 주소와 같은 길(요청 안 함, 주소 형태 검사, 유튜브, 플랫폼, 네이버 모바일 주소, robots.txt)을 다시 거친다.
+                    location != null -> Redirect(location)
+                    // 노션은 봇 UA 로 요청한 비공개 페이지에 404 를 준다. 없는 페이지와 구분되지 않아 둘 다 비공개로 본다.
+                    platform == Platform.NOTION && response.statusCode.value() == 404 -> null
+                    // 오류 응답과 새 주소로 넘기지 않는 3xx 는 받을 페이지가 없다. 3xx 의 본문은 안내 문구라 페이지로 읽지 않는다.
+                    !response.statusCode.is2xxSuccessful -> throw AppException(
+                        response.statusCode.toLinkError() ?: LinkError.LINK_UNAVAILABLE,
+                        "status=${response.statusCode.value()}",
+                    )
+                    else -> RawPage(response.headers.getFirst(HttpHeaders.CONTENT_TYPE), response.body.readAllBytes())
+                }
             }
         } ?: return privateNotion(url)
         val page = when (outcome) {
@@ -314,6 +335,18 @@ class HttpLinkContentFetcher(
         /** 유튜브. 도메인과 그 하위 도메인, 그리고 단축 주소 호스트(`youtu.be`)가 YOUTUBE 다. */
         val YOUTUBE_DOMAINS = setOf("youtube.com", "youtube-nocookie.com")
     }
+}
+
+/** 없는 글로 보는 응답 상태. */
+private val NOT_FOUND_STATUSES = setOf(404, 410)
+
+/** 오류 응답 상태를 링크 오류로 바꾼다. 오류가 아니면 null 이다. 4xx 는 다시 해도 소용없고, 429 와 5xx 는 다시 하면 될 수 있다. */
+private fun HttpStatusCode.toLinkError(): LinkError? = when {
+    value() in NOT_FOUND_STATUSES -> LinkError.LINK_NOT_FOUND
+    value() == HttpStatus.TOO_MANY_REQUESTS.value() -> LinkError.LINK_RATE_LIMITED
+    is4xxClientError -> LinkError.LINK_BLOCKED
+    isError -> LinkError.LINK_UNAVAILABLE
+    else -> null
 }
 
 /** 호스트가 [domains] 의 도메인이거나 그 하위 도메인인지. */

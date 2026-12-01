@@ -7,6 +7,7 @@ import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneOffset
+import java.util.UUID
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
@@ -45,9 +46,9 @@ class AuthTokenTest {
         val result = login()
 
         val stored = refreshTokenRepository.findAll(result.memberId).single()
-        assertEquals(sha256Hex(result.tokens.refreshToken), stored.tokenHash)
-        assertNotEquals(result.tokens.refreshToken, stored.tokenHash)
-        assertEquals(NOW.plus(Duration.ofDays(14)), stored.expiresAt)
+        assertEquals(sha256Hex(result.tokens.refreshToken), stored.token)
+        assertNotEquals(result.tokens.refreshToken, stored.token)
+        assertEquals(NOW.plus(Duration.ofDays(14)), stored.expiredAt)
     }
 
     @Test
@@ -56,6 +57,36 @@ class AuthTokenTest {
         val second = login("second")
 
         assertNotEquals(first.tokens.refreshToken, second.tokens.refreshToken)
+    }
+
+    @Test
+    fun `로그인할 때마다 새 토큰 묶음을 시작한다`() {
+        val first = login("first")
+        val second = login("second")
+
+        assertNotEquals(familyIdOf(first.tokens.refreshToken), familyIdOf(second.tokens.refreshToken))
+    }
+
+    @Test
+    fun `재발급한 토큰은 쓰던 토큰의 묶음을 물려받는다`() {
+        val login = login()
+
+        val reissued = authService.reissue(login.tokens.refreshToken)
+        val reissuedAgain = authService.reissue(reissued.refreshToken)
+
+        val familyId = familyIdOf(login.tokens.refreshToken)
+        assertEquals(familyId, familyIdOf(reissued.refreshToken))
+        assertEquals(familyId, familyIdOf(reissuedAgain.refreshToken))
+    }
+
+    @Test
+    fun `유예 시간 안에 다시 온 토큰으로 받은 토큰도 같은 묶음이다`() {
+        val login = login()
+        authService.reissue(login.tokens.refreshToken)
+
+        val again = authServiceAt(NOW.plus(REUSE_GRACE)).reissue(login.tokens.refreshToken)
+
+        assertEquals(familyIdOf(login.tokens.refreshToken), familyIdOf(again.refreshToken))
     }
 
     @Test
@@ -68,7 +99,7 @@ class AuthTokenTest {
         assertEquals("access:${login.memberId}:${later.epochSecond}", reissued.accessToken)
         assertEquals(later.plus(Duration.ofDays(14)), reissued.refreshTokenExpiresAt)
         assertNotEquals(login.tokens.refreshToken, reissued.refreshToken)
-        assertEquals(later, refreshTokenRepository.findByTokenHash(sha256Hex(login.tokens.refreshToken))?.revokedAt)
+        assertEquals(later, refreshTokenRepository.findByToken(sha256Hex(login.tokens.refreshToken))?.revokedAt)
         assertActive(reissued.refreshToken)
     }
 
@@ -218,7 +249,7 @@ class AuthTokenTest {
 
         authService.logout(login.tokens.refreshToken)
 
-        assertNull(refreshTokenRepository.findByTokenHash(sha256Hex(login.tokens.refreshToken)))
+        assertNull(refreshTokenRepository.findByToken(sha256Hex(login.tokens.refreshToken)))
     }
 
     @Test
@@ -268,9 +299,12 @@ class AuthTokenTest {
 
     /** 토큰 행이 남아 있고 폐기되지 않았다. */
     private fun assertActive(refreshToken: String) {
-        val stored = assertNotNull(refreshTokenRepository.findByTokenHash(sha256Hex(refreshToken)), "토큰 행이 없다")
+        val stored = assertNotNull(refreshTokenRepository.findByToken(sha256Hex(refreshToken)), "토큰 행이 없다")
         assertNull(stored.revokedAt, "토큰이 폐기됐다")
     }
+
+    private fun familyIdOf(refreshToken: String): UUID =
+        assertNotNull(refreshTokenRepository.findByToken(sha256Hex(refreshToken)), "토큰 행이 없다").familyId
 
     private fun sha256Hex(value: String): String =
         MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).joinToString("") { "%02x".format(it) }

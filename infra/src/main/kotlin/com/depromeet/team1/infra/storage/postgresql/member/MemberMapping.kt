@@ -3,8 +3,10 @@ package com.depromeet.team1.infra.storage.postgresql.member
 import com.depromeet.team1.core.member.Member
 import com.depromeet.team1.core.member.MemberCredential
 import com.depromeet.team1.core.member.MemberInterestCategory
-import com.depromeet.team1.core.member.MemberTermsAgreement
 import com.depromeet.team1.core.member.RefreshToken
+import com.depromeet.team1.core.member.TermsAgreement
+import com.depromeet.team1.core.member.TermsType
+import java.time.Instant
 
 internal fun Member.toEntity() = MemberJpaEntity(
     id = id,
@@ -15,6 +17,7 @@ internal fun Member.toEntity() = MemberJpaEntity(
     createdAt = createdAt,
     updatedAt = updatedAt,
     withdrawnAt = withdrawnAt,
+    termsAgreements = termsAgreements.map { it.toJson() },
 )
 
 internal fun MemberJpaEntity.toDomain() = Member(
@@ -26,6 +29,16 @@ internal fun MemberJpaEntity.toDomain() = Member(
     createdAt = createdAt,
     updatedAt = updatedAt,
     withdrawnAt = withdrawnAt,
+    termsAgreements = termsAgreements.map { it.toTermsAgreement() },
+)
+
+private fun TermsAgreement.toJson(): Map<String, String> =
+    mapOf("type" to type.name, "version" to version, "agreedAt" to agreedAt.toString())
+
+private fun Map<String, String>.toTermsAgreement() = TermsAgreement(
+    type = TermsType.valueOf(getValue("type")),
+    version = getValue("version"),
+    agreedAt = Instant.parse(getValue("agreedAt")),
 )
 
 internal fun MemberCredential.toEntity() = MemberCredentialJpaEntity(
@@ -58,36 +71,20 @@ internal fun MemberInterestCategoryJpaEntity.toDomain() = MemberInterestCategory
     createdAt = createdAt,
 )
 
-internal fun MemberTermsAgreement.toEntity() = MemberTermsAgreementJpaEntity(
-    id = id,
-    memberId = memberId,
-    termsType = termsType,
-    termsVersion = termsVersion,
-    agreedAt = agreedAt,
-)
-
-internal fun MemberTermsAgreementJpaEntity.toDomain() = MemberTermsAgreement(
-    id = id,
-    memberId = memberId,
-    termsType = termsType,
-    termsVersion = termsVersion,
-    agreedAt = agreedAt,
-)
-
 internal fun RefreshToken.toEntity() = RefreshTokenJpaEntity(
     id = id,
     memberId = memberId,
-    tokenHash = tokenHash,
-    expiresAt = expiresAt,
-    createdAt = createdAt,
+    token = token,
+    familyId = familyId,
+    expiredAt = expiredAt,
     revokedAt = revokedAt,
 )
 
 internal fun RefreshTokenJpaEntity.toDomain() = RefreshToken(
     id = id,
     memberId = memberId,
-    tokenHash = tokenHash,
-    expiresAt = expiresAt,
-    createdAt = createdAt,
+    token = token,
+    familyId = familyId,
+    expiredAt = expiredAt,
     revokedAt = revokedAt,
 )

@@ -2,16 +2,10 @@ package com.depromeet.team1.core.member
 
 import java.time.Instant
 
-/** 회원이 약관 한 종류의 한 버전에 동의한 기록. 고치거나 지우지 않는다. */
-data class MemberTermsAgreement(
-    val id: Long?,
-    val memberId: Long,
-    val termsType: TermsType,
-    val termsVersion: String,
-    val agreedAt: Instant,
-) {
+/** 회원이 약관 한 종류의 한 버전에 동의한 기록. 회원([Member.termsAgreements])에 쌓이고, 고치거나 지우지 않는다. */
+data class TermsAgreement(val type: TermsType, val version: String, val agreedAt: Instant) {
     init {
-        require(termsVersion.isNotBlank() && termsVersion.length <= VERSION_MAX) { "약관 버전은 1~${VERSION_MAX}자다" }
+        require(version.isNotBlank() && version.length <= VERSION_MAX) { "약관 버전은 1~${VERSION_MAX}자다" }
     }
 
     companion object {

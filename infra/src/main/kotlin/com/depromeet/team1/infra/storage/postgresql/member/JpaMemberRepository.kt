@@ -5,7 +5,6 @@ import com.depromeet.team1.core.member.Member
 import com.depromeet.team1.core.member.MemberCredential
 import com.depromeet.team1.core.member.MemberInterestCategory
 import com.depromeet.team1.core.member.MemberRepository
-import com.depromeet.team1.core.member.MemberTermsAgreement
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Transactional
 
@@ -14,7 +13,6 @@ class JpaMemberRepository(
     private val memberJpaRepository: MemberJpaRepository,
     private val credentialJpaRepository: MemberCredentialJpaRepository,
     private val interestCategoryJpaRepository: MemberInterestCategoryJpaRepository,
-    private val termsAgreementJpaRepository: MemberTermsAgreementJpaRepository,
 ) : MemberRepository {
     @Transactional
     override fun save(member: Member): Member = memberJpaRepository.save(member.toEntity()).toDomain()
@@ -47,12 +45,4 @@ class JpaMemberRepository(
         )
         return saved
     }
-
-    @Transactional
-    override fun saveTermsAgreements(agreements: List<MemberTermsAgreement>) {
-        termsAgreementJpaRepository.saveAllAndFlush(agreements.map { it.toEntity() })
-    }
-
-    override fun findTermsAgreements(memberId: Long): List<MemberTermsAgreement> =
-        termsAgreementJpaRepository.findByMemberId(memberId).map { it.toDomain() }
 }

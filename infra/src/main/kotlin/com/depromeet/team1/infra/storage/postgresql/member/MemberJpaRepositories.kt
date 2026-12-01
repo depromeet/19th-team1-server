@@ -18,7 +18,3 @@ interface MemberInterestCategoryJpaRepository :
     JpaRepository<MemberInterestCategoryJpaEntity, MemberInterestCategoryId> {
     fun findByMemberId(memberId: Long): List<MemberInterestCategoryJpaEntity>
 }
-
-interface MemberTermsAgreementJpaRepository : JpaRepository<MemberTermsAgreementJpaEntity, Long> {
-    fun findByMemberId(memberId: Long): List<MemberTermsAgreementJpaEntity>
-}

@@ -22,6 +22,9 @@ out/
 # 에이전트 개인 설정
 .claude/settings.local.json
 
+# spec 레포에서 받아 온 PRD (scripts/claude/fetch-prd.sh). 커밋하지 않는다
+.spec/
+
 # OS
 .DS_Store
 

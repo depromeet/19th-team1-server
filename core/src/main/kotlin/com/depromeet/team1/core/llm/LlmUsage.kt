@@ -13,8 +13,8 @@ data class LlmUsage(
     val outputTokens: Int,
     /** 분석·임베딩 호출이면 처리 작업 ID. */
     val processingJobId: Long?,
-    /** 채팅 호출이면 답변 메시지 ID. */
-    val messageId: Long?,
+    /** 채팅 호출(질문 벡터 포함)이면 답변 메시지 ID. */
+    val chatMessageId: Long?,
     val createdAt: Instant,
 ) {
     init {

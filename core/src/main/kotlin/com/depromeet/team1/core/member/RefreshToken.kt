@@ -5,19 +5,20 @@ import java.time.Instant
 import java.util.UUID
 
 /**
- * 저장된 리프레시 토큰. [token] 은 원문이 아니라 원문의 SHA-256 해시(16진수 64자)다. 원문은 발급할 때 한 번만 내보낸다.
+ * 저장된 리프레시 토큰. [tokenHash] 는 원문의 SHA-256 해시(16진수 64자)다. 원문은 발급할 때 한 번만 내보내고 저장하지 않는다.
  * [familyId] 는 한 번의 로그인에서 시작된 토큰 묶음이다. 재발급한 토큰은 쓰던 토큰의 값을 물려받는다.
  */
 data class RefreshToken(
     val id: Long?,
     val memberId: Long,
-    val token: String,
+    val tokenHash: String,
     val familyId: UUID,
-    val expiredAt: Instant,
+    /** 만료될 시각. */
+    val expiresAt: Instant,
     val revokedAt: Instant?,
 ) {
     init {
-        require(token.length == HASH_LENGTH) { "토큰 해시는 ${HASH_LENGTH}자다" }
+        require(tokenHash.length == HASH_LENGTH) { "토큰 해시는 ${HASH_LENGTH}자다" }
     }
 
     companion object {
@@ -25,12 +26,12 @@ data class RefreshToken(
         val VALIDITY: Duration = Duration.ofDays(14)
 
         /** 지금 발급한 토큰. 발급 뒤 [VALIDITY] 가 지나면 만료된다. */
-        fun create(memberId: Long, token: String, familyId: UUID, now: Instant): RefreshToken = RefreshToken(
+        fun create(memberId: Long, tokenHash: String, familyId: UUID, now: Instant): RefreshToken = RefreshToken(
             id = null,
             memberId = memberId,
-            token = token,
+            tokenHash = tokenHash,
             familyId = familyId,
-            expiredAt = now.plus(VALIDITY),
+            expiresAt = now.plus(VALIDITY),
             revokedAt = null,
         )
     }

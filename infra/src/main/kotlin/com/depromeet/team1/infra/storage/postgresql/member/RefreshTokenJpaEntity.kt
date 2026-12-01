@@ -18,8 +18,8 @@ class RefreshTokenJpaEntity(
     val memberId: Long,
     /** 원문이 아니라 SHA-256 해시다. */
     @Column(length = 64)
-    val token: String,
+    val tokenHash: String,
     val familyId: UUID,
-    val expiredAt: Instant,
+    val expiresAt: Instant,
     val revokedAt: Instant?,
 )

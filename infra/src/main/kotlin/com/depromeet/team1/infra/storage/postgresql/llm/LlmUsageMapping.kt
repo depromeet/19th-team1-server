@@ -10,7 +10,7 @@ internal fun LlmUsage.toEntity() = LlmUsageJpaEntity(
     inputTokens = inputTokens,
     outputTokens = outputTokens,
     processingJobId = processingJobId,
-    messageId = messageId,
+    chatMessageId = chatMessageId,
     createdAt = createdAt,
 )
 
@@ -22,6 +22,6 @@ internal fun LlmUsageJpaEntity.toDomain() = LlmUsage(
     inputTokens = inputTokens,
     outputTokens = outputTokens,
     processingJobId = processingJobId,
-    messageId = messageId,
+    chatMessageId = chatMessageId,
     createdAt = createdAt,
 )

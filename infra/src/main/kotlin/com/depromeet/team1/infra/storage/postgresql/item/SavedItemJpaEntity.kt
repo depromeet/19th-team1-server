@@ -63,6 +63,9 @@ class SavedItemJpaEntity(
     val categoryData: Map<String, String>?,
     @Column(length = 30)
     val promptVersion: String?,
+    val confirmedAt: Instant?,
+    val bookmarkedAt: Instant?,
+    val videoStartSeconds: Int?,
     val version: Long,
     val createdAt: Instant,
     val updatedAt: Instant,

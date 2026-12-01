@@ -163,32 +163,33 @@ worker      com.depromeet.team1.worker
 
 ## 7. 도메인 모델
 
-프리런칭 범위의 테이블 13개와 처리 작업 규칙이다. 범위는 `docs/plan/scope.md`를 따른다.
+프리런칭 범위의 테이블 12개와 처리 작업 규칙이다. 범위는 `docs/plan/scope.md`를 따른다.
 
 ### 공통 규칙
 
 - PostgreSQL 16. 테이블 간 FK 제약은 걸지 않고 ID 값으로만 참조한다.
-- 테이블·컬럼은 snake_case 단수 명사형. 시각은 `_at`, 참조는 `단수형_id`.
+- 테이블·컬럼은 snake_case 단수 명사형. 시각은 `_at`, 참조는 `단수형_id`. 채팅 테이블은 `chat_`으로 시작한다.
+- 시각 이름은 이미 일어난 일이면 과거형(`created_at`, `revoked_at`), 앞으로 올 시각이면 현재형(`expires_at`)으로 쓴다.
+- 해시 값을 넣는 컬럼은 `_hash`로 끝낸다(`token_hash`, `normalized_url_hash`).
 - 시각은 모두 `timestamptz`, UTC 저장.
 - 코드값은 DB `ENUM`이 아니라 `varchar` + 앱 enum.
-- PK는 `bigint` identity. 복합 PK인 `member_interest_category`, `message_saved_item`은 예외.
+- PK는 `bigint` identity. 복합 PK인 `chat_message_reference`, 저장물 PK를 쓰는 `saved_item_embedding`은 예외.
 - 삭제는 소프트 딜리트(`deleted_at`). 탈퇴해도 프리런칭 기간에는 데이터를 보관한다.
 
 ### 애그리거트와 테이블
 
 | 애그리거트 | 테이블 | 역할 |
 | --- | --- | --- |
-| 회원 | member | 공통 회원 정보와 약관 동의 이력(`terms_agreements` json) |
+| 회원 | member | 공통 회원 정보와 약관 동의·철회 이력(`terms_agreements` json) |
 | 회원 | member_credential | 로그인 수단. 회원 1 : N |
-| 회원 | member_interest_category | 홈 관심사 카드가 없어져 쓰지 않는다. 테이블은 그대로 둔다 |
 | 인증 | refresh_token | 리프레시 토큰의 해시. 원문은 저장하지 않음. 한 번의 로그인에서 시작된 토큰은 같은 묶음(`family_id`) |
 | 저장물 | saved_item | 링크 한 건과 수집·분석 결과 |
 | 저장물 | saved_item_keyword | 저장물별 주제어 3~5개 |
 | 저장물 | saved_item_embedding | 저장물별 검색 벡터. 1 : 1 |
 | 처리 작업 | processing_job | 수집·분석·임베딩 작업 한 건. SQS 메시지는 이 ID만 나른다 |
-| 대화 | conversation | 꺼내쓰기 대화. 모델은 여러 개를 허용하고, 프리런칭은 회원당 1개만 쓴다 |
-| 메시지 | message | 질문과 답변 |
-| 메시지 | message_saved_item | 답변이 찾아준 저장물. 메시지 1 : N |
+| 대화 | chat | 꺼내 쓰기 대화. 지운 대화는 남기고, 살아 있는 대화는 회원당 하나 |
+| 메시지 | chat_message | 질문과 답변. 만드는 중인 답변은 대화당 하나 |
+| 메시지 | chat_message_reference | 답변의 관련 저장물. 답변에 쓴 것(`cited`)과 관련 자료를 함께 둔다. 메시지 1 : N |
 | LLM 사용량 | llm_usage | LLM 호출 한 건의 토큰 |
 | 행동 이벤트 | analytics.behavior_event | `docs/metrics.md`의 이벤트. 도메인 코드가 읽지 않는다 |
 
@@ -204,16 +205,15 @@ worker      com.depromeet.team1.worker
 ```mermaid
 erDiagram
     member ||--o{ member_credential : "로그인 수단"
-    member ||--o{ member_interest_category : "관심 카테고리"
     member ||--o{ refresh_token : "리프레시 토큰"
     member ||--o{ saved_item : "저장"
     saved_item ||--o{ saved_item_keyword : "주제어"
     saved_item ||--o| saved_item_embedding : "검색 벡터"
     saved_item ||--o{ processing_job : "처리 작업"
-    member ||--o{ conversation : "대화"
-    conversation ||--o{ message : "메시지"
-    message ||--o{ message_saved_item : "답변 근거"
-    saved_item ||--o{ message_saved_item : "참조됨"
+    member ||--o{ chat : "대화"
+    chat ||--o{ chat_message : "메시지"
+    chat_message ||--o{ chat_message_reference : "관련 저장물"
+    saved_item ||--o{ chat_message_reference : "참조됨"
     member ||--o{ llm_usage : "LLM 호출"
 
     member {
@@ -232,15 +232,11 @@ erDiagram
         varchar provider_user_id "UK WHERE revoked_at IS NULL"
         timestamptz revoked_at "NULL"
     }
-    member_interest_category {
-        bigint member_id PK
-        varchar category PK
-    }
     refresh_token {
         bigint id PK
         bigint member_id
-        varchar token "UK"
-        timestamptz expired_at
+        varchar token_hash "UK"
+        timestamptz expires_at
         uuid family_id
         timestamptz revoked_at "NULL"
     }
@@ -262,6 +258,9 @@ erDiagram
         text summary "NULL"
         jsonb category_data "NULL"
         varchar prompt_version "NULL"
+        timestamptz confirmed_at "NULL"
+        timestamptz bookmarked_at "NULL"
+        int video_start_seconds "NULL"
         bigint version
         timestamptz deleted_at "NULL"
     }
@@ -277,6 +276,7 @@ erDiagram
         bytea embedding
         int dimension
         varchar embedding_model
+        bigint saved_item_version
     }
     processing_job {
         bigint id PK
@@ -287,23 +287,27 @@ erDiagram
         int attempt_count
         timestamptz status_changed_at
     }
-    conversation {
+    chat {
         bigint id PK
-        bigint member_id
+        bigint member_id "UK WHERE deleted_at IS NULL"
         varchar title "NULL"
         timestamptz deleted_at "NULL"
     }
-    message {
+    chat_message {
         bigint id PK
-        bigint conversation_id
+        bigint chat_id "UK WHERE status = GENERATING"
         varchar role
         text content
         varchar status
+        varchar fail_code "NULL"
+        int attempt
+        timestamptz updated_at
     }
-    message_saved_item {
-        bigint message_id PK
+    chat_message_reference {
+        bigint chat_message_id PK
         bigint saved_item_id PK
         smallint sort_order
+        boolean cited
     }
     llm_usage {
         bigint id PK
@@ -313,7 +317,7 @@ erDiagram
         int input_tokens
         int output_tokens
         bigint processing_job_id "NULL"
-        bigint message_id "NULL"
+        bigint chat_message_id "NULL"
     }
 ```
 
@@ -322,18 +326,17 @@ erDiagram
 | 참조하는 쪽 | 대상 | 관계 | 애그리거트 | 대상이 삭제·탈퇴되면 |
 | --- | --- | --- | --- | --- |
 | member_credential.member_id | member | N : 1 | 같은 애그리거트 | 탈퇴 시 `revoked_at` 기록, 행은 보관 |
-| member_interest_category.member_id | member | N : 1 | 같은 애그리거트 | 보관 |
 | refresh_token.member_id | member | N : 1 | 다른 애그리거트(인증) | 로그아웃하면 그 행, 탈취를 감지하면 회원의 행을 모두 지운다. 묶음(`family_id`) 단위 삭제는 다음 인증 스토리에서 만든다. 탈퇴 처리는 E2-2 |
 | saved_item.member_id | member | N : 1 | 다른 애그리거트(ID 참조) | 탈퇴해도 보관 |
 | saved_item_keyword.saved_item_id | saved_item | N : 1 | 같은 애그리거트 | 재분석 때 교체 |
-| saved_item_embedding.saved_item_id | saved_item | 1 : 1 | 같은 애그리거트 | EMBED가 다시 만듦 |
+| saved_item_embedding.saved_item_id | saved_item | 1 : 1 | 같은 애그리거트 | 저장물을 삭제하면 지움. EMBED가 다시 만듦 |
 | saved_item_embedding.member_id | member | N : 1 | 검색 범위용 중복 값 | |
 | processing_job.saved_item_id | saved_item | N : 1 | 다른 애그리거트 | 진행 중 작업은 `ITEM_DELETED`로 FAILED |
-| conversation.member_id | member | N : 1 | 다른 애그리거트 | 보관 |
-| message.conversation_id | conversation | N : 1 | 다른 애그리거트(메시지는 별도 루트) | |
-| message_saved_item.message_id | message | N : 1 | 같은 애그리거트 | |
-| message_saved_item.saved_item_id | saved_item | N : 1 | 다른 애그리거트 | 화면에 "삭제된 저장물" |
-| llm_usage.member_id / processing_job_id / message_id | member / processing_job / message | N : 1 | 다른 애그리거트 | 보관 |
+| chat.member_id | member | N : 1 | 다른 애그리거트 | 보관 |
+| chat_message.chat_id | chat | N : 1 | 다른 애그리거트(메시지는 별도 루트) | 대화를 지워도 메시지는 보관(하루 질문 수에 셈) |
+| chat_message_reference.chat_message_id | chat_message | N : 1 | 같은 애그리거트 | 다시 묻기 때 지움 |
+| chat_message_reference.saved_item_id | saved_item | N : 1 | 다른 애그리거트 | 화면에 "삭제된 저장물" |
+| llm_usage.member_id / processing_job_id / chat_message_id | member / processing_job / chat_message | N : 1 | 다른 애그리거트 | 보관 |
 | analytics.behavior_event.member_id | (참조 아님) | | 분리 | 단순 값으로 보관 |
 
 ### 컬럼
@@ -351,7 +354,7 @@ erDiagram
 | created_at | timestamptz | N | 가입 시각 |
 | updated_at | timestamptz | N | |
 | withdrawn_at | timestamptz | Y | 탈퇴 시각 |
-| terms_agreements | jsonb | N | 약관 동의 이력. 기본값 `[]`. 동의할 때마다 `{"type": 약관 종류, "version": 버전, "agreedAt": 동의 시각(UTC)}`을 하나씩 더하고, 고치거나 지우지 않는다. 같은 종류·같은 버전은 한 번만 들어간다(도메인이 막음). 종류(`core`의 `TermsType`)와 지금 버전은 코드가 갖고, 종류·필수 여부는 `scope.md` 결정 대기 11. 버전이 바뀌면 다시 동의받는다 |
+| terms_agreements | jsonb | N | 약관 동의·철회 이력. 기본값 `[]`. 원소는 `{"type": 약관 종류, "version": 버전, "action": "AGREED" 또는 "WITHDRAWN", "at": 시각(UTC)}`이고 쌓기만 한다. 종류·버전별 마지막 원소가 지금 상태다. "지금 버전의 필수 약관에 동의했는지"는 그 종류·지금 버전의 마지막 원소가 `AGREED`인지로 본다. 더할 때는 회원 행을 통째로 저장하지 않고 `terms_agreements = terms_agreements \|\| 원소` UPDATE로 뒤에 붙인다(동시에 와도 하나가 사라지지 않음). 회원 행 저장은 이 컬럼을 바꾸지 않는다. 종류(`core`의 `TermsType`)와 지금 버전은 코드가 갖고, 종류·필수 여부는 `scope.md` 결정 대기 11. 버전이 바뀌면 다시 동의받는다. 철회 API는 아직 없다 |
 
 #### member_credential
 
@@ -363,21 +366,13 @@ erDiagram
 | created_at | timestamptz | N | 연결 시각 |
 | revoked_at | timestamptz | Y | 탈퇴로 연결을 끊은 시각. 값이 있으면 로그인에 쓰지 않음 |
 
-#### member_interest_category
-
-| 컬럼 | 타입 | NULL | 설명 |
-| --- | --- | --- | --- |
-| member_id | bigint | N | PK(member_id, category). 별도 id 없음 |
-| category | varchar(30) | N | 기본 카테고리 코드 |
-| created_at | timestamptz | N | |
-
 #### refresh_token
 
 | 컬럼 | 타입 | NULL | 설명 |
 | --- | --- | --- | --- |
 | member_id | bigint | N | 참조 member |
-| token | varchar(64) | N | 리프레시 토큰. 원문이 아니라 SHA-256 해시(16진수 64자)를 넣는다 |
-| expired_at | timestamptz | N | 만료되는 시각 (발급 뒤 14일) |
+| token_hash | varchar(64) | N | 토큰 원문의 SHA-256(16진수 64자). 원문은 저장하지 않는다 |
+| expires_at | timestamptz | N | 만료될 시각 (발급 뒤 14일). 만료된 행을 지우는 배치는 아래 구현 규칙 |
 | family_id | uuid | N | 한 번의 로그인에서 시작된 토큰 묶음. 로그인하면 새 값, 재발급하면 쓰던 토큰의 값을 물려받는다. 묶음 단위 삭제는 다음 인증 스토리에서 만든다. 지금 탈취 감지는 회원의 토큰을 모두 지운다 |
 | revoked_at | timestamptz | Y | 재발급(로테이션)으로 폐기한 시각. 이 시각부터 유예 시간 안에 다시 오면 새 토큰 쌍을 주고, 지나서 오면 탈취로 본다. 로그아웃·탈취 감지는 기록하지 않고 행을 지운다 |
 
@@ -401,6 +396,9 @@ erDiagram
 | summary | text | Y | LLM 핵심 요약. 분석 전 NULL |
 | category_data | jsonb | Y | 카테고리별 상세 정보. 키 정의는 코드. 분석 전·카테고리 수정 직후 NULL |
 | prompt_version | varchar(30) | Y | 분석에 쓴 프롬프트·카테고리 정의 버전 |
+| confirmed_at | timestamptz | Y | 원문을 처음 연 시각. 비어 있으면 미확인. 채팅에서 열어도 찍는다 |
+| bookmarked_at | timestamptz | Y | 북마크한 시각. 비어 있으면 북마크 아님 |
+| video_start_seconds | int | Y | 유튜브 공유 링크의 시작 시점(초). 서버는 저장만 한다 |
 | version | bigint | N | 낙관적 잠금 |
 | created_at | timestamptz | N | 저장 시각. 홈 "최근" 집계 기준 |
 | updated_at | timestamptz | N | |
@@ -424,6 +422,7 @@ erDiagram
 | embedding | bytea | N | float32 배열(little-endian). 유사도는 앱에서 계산 |
 | dimension | int | N | 벡터 차원 |
 | embedding_model | varchar(50) | N | |
+| saved_item_version | bigint | N | 이 벡터를 만들 때 읽은 저장물의 `version`. 같은 저장물의 행이 있으면 이 값이 더 클 때만 덮어쓴다 |
 | created_at | timestamptz | N | 마지막으로 만든 시각 |
 
 #### processing_job
@@ -441,32 +440,36 @@ erDiagram
 | created_at | timestamptz | N | |
 | completed_at | timestamptz | Y | |
 
-#### conversation
+#### chat
 
 | 컬럼 | 타입 | NULL | 설명 |
 | --- | --- | --- | --- |
-| member_id | bigint | N | 참조 member |
+| member_id | bigint | N | 참조 member. 지우지 않은 대화는 회원당 하나 |
 | title | varchar(100) | Y | 서버가 만들어 보관. 화면에는 노출하지 않음 |
 | created_at | timestamptz | N | |
-| deleted_at | timestamptz | Y | |
+| deleted_at | timestamptz | Y | 새 대화를 시작하면 지금 대화를 지운다 |
 
-#### message
+#### chat_message
 
 | 컬럼 | 타입 | NULL | 설명 |
 | --- | --- | --- | --- |
-| conversation_id | bigint | N | 참조 conversation. 순서는 id 정렬 |
+| chat_id | bigint | N | 참조 chat. 순서는 id 정렬 |
 | role | varchar(20) | N | `USER`, `ASSISTANT` |
 | content | text | N | |
-| status | varchar(20) | N | `GENERATING`, `DONE`, `FAILED`. 사용자 메시지는 항상 `DONE` |
+| status | varchar(20) | N | `GENERATING`, `DONE`, `FAILED`. 사용자 메시지는 항상 `DONE`. `GENERATING`은 대화당 하나 |
+| fail_code | varchar(30) | Y | 답변이 `FAILED`일 때 사유. `LIMIT_EXCEEDED`(하루 한도 초과), `ERROR`(그 밖, 시간 초과 포함) |
+| attempt | int | N | 답변을 만든 시도 번호. 기본값 0. 다시 묻기를 하면 1 오른다. 답변을 쓰는 쪽은 자기가 받은 번호와 같을 때만 쓴다 |
 | created_at | timestamptz | N | |
+| updated_at | timestamptz | N | 상태가 마지막으로 바뀐 시각. 만드는 중인 답변의 30초 판정 기준 |
 
-#### message_saved_item
+#### chat_message_reference
 
 | 컬럼 | 타입 | NULL | 설명 |
 | --- | --- | --- | --- |
-| message_id | bigint | N | PK(message_id, saved_item_id). 별도 id 없음 |
+| chat_message_id | bigint | N | PK(chat_message_id, saved_item_id). 별도 id 없음 |
 | saved_item_id | bigint | N | 참조 saved_item. 삭제된 저장물이면 화면에 "삭제된 저장물" |
-| sort_order | smallint | N | 관련도순 |
+| sort_order | smallint | N | 쓴 것이 먼저, 그 안에서 관련도순 |
+| cited | boolean | N | 답변을 만드는 데 실제로 쓴 저장물이면 true. 기본값 false. false는 화면에서 "관련 자료" |
 
 #### llm_usage
 
@@ -478,7 +481,7 @@ erDiagram
 | input_tokens | int | N | |
 | output_tokens | int | N | 임베딩은 0 |
 | processing_job_id | bigint | Y | 분석·임베딩 호출이면 참조 |
-| message_id | bigint | Y | 채팅 호출이면 답변 메시지 참조 |
+| chat_message_id | bigint | Y | 채팅 호출(질문 벡터 `EMBED` 포함)이면 답변 메시지 참조 |
 | created_at | timestamptz | N | |
 
 #### analytics.behavior_event
@@ -495,25 +498,28 @@ erDiagram
 | 테이블 | 인덱스·제약 | 쓰임 |
 | --- | --- | --- |
 | member_credential | UNIQUE (provider, provider_user_id) WHERE revoked_at IS NULL | 로그인. 탈퇴 후 같은 카카오 계정으로 재가입 가능 |
-| refresh_token | UNIQUE (token) | 재발급·로그아웃 (`uk_refresh_token`) |
+| refresh_token | UNIQUE (token_hash) | 재발급·로그아웃 (`uk_refresh_token_hash`) |
 | saved_item | UNIQUE (member_id, normalized_url_hash) WHERE deleted_at IS NULL | 중복 저장 방지. 삭제 후 재저장은 새 행 |
-| saved_item | (member_id, category, created_at DESC, id DESC) WHERE deleted_at IS NULL | 카테고리별 목록, 카테고리별 개수 |
 | saved_item | (member_id, created_at DESC, id DESC) WHERE deleted_at IS NULL | 전체 목록, 처리 중 표시 |
 | saved_item_keyword | UNIQUE (saved_item_id, keyword) | 주제어 중복 방지 |
 | saved_item_embedding | (member_id) | 회원 범위 유사도 계산. 벡터 인덱스 없음 |
 | processing_job | (status, status_changed_at) WHERE status IN ('PENDING','QUEUED','RUNNING') | 멈춘 작업 재발행 |
 | processing_job | (saved_item_id, created_at DESC) | 저장물의 최근 작업, 진행 중 작업 확인 |
 | processing_job | UNIQUE (saved_item_id) WHERE job_type = 'ANALYZE' AND status IN ('PENDING','QUEUED','RUNNING') | 저장물당 진행 중인 ANALYZE 작업은 하나. 재시도·카테고리 수정이 동시에 와도 작업이 둘 생기지 않음 (`uk_processing_job_active_analyze`) |
-| conversation | (member_id) | 회원의 대화 |
-| message | (conversation_id, id) | 메시지 순서, 최근 N개 맥락 |
-| message_saved_item | PK (message_id, saved_item_id) | 답변의 결과 카드 |
-| member_interest_category | PK (member_id, category) | 쓰지 않는다 (홈 관심사 카드가 없어짐) |
+| processing_job | UNIQUE (saved_item_id) WHERE job_type = 'EMBED' AND status IN ('PENDING','QUEUED') | 저장물당 대기 중인 EMBED 작업은 하나. 실행 중인 작업은 묶지 않는다 (`uk_processing_job_pending_embed`) |
+| chat | (member_id) | 회원의 대화. 지운 대화의 메시지도 하루 질문 수에 세므로 남긴다 (`idx_chat_member`) |
+| chat | UNIQUE (member_id) WHERE deleted_at IS NULL | 살아 있는 대화는 회원당 하나 (`uk_chat_member_active`) |
+| chat_message | (chat_id, id) | 메시지 순서, 최근 N개 맥락 (`idx_chat_message_chat`) |
+| chat_message | UNIQUE (chat_id) WHERE status = 'GENERATING' | 만드는 중인 답변은 대화당 하나 (`uk_chat_message_generating`) |
+| chat_message_reference | PK (chat_message_id, saved_item_id) | 답변의 관련 저장물 |
 | llm_usage | (member_id, created_at) | 사용자별 기간 상한 |
 | llm_usage | (created_at) | 전체 기간 상한 |
 | analytics.behavior_event | (event_name, occurred_at) | 이벤트별 집계 |
 | analytics.behavior_event | (member_id, occurred_at) | 주간 재방문율 |
 
-- ANALYZE 작업 삽입은 `ON CONFLICT (saved_item_id) WHERE job_type = 'ANALYZE' AND status IN ('PENDING','QUEUED','RUNNING') DO NOTHING`. 삽입된 행이 없으면 API가 409.
+- 처리 작업 삽입은 대상을 적지 않은 `ON CONFLICT DO NOTHING`이다. 두 부분 유일 인덱스(진행 중 ANALYZE, 대기 중 EMBED)를 한 대상으로 적을 수 없어서다. 이 테이블의 유일 제약은 PK와 이 둘뿐이다. ANALYZE가 삽입되지 않으면 API가 409, EMBED가 삽입되지 않으면 이미 대기 중인 작업이 있는 것이라 실패로 보지 않는다.
+- 임베딩 저장은 `ON CONFLICT (saved_item_id) DO UPDATE ... WHERE saved_item_embedding.saved_item_version < excluded.saved_item_version`. 늦게 끝난 옛 버전 작업이 새 벡터를 덮지 않는다.
+- 저장물에는 카테고리별 인덱스를 두지 않는다. 카테고리 필터가 보류라서다.
 - 저장물 삽입은 `ON CONFLICT (member_id, normalized_url_hash) WHERE deleted_at IS NULL DO NOTHING`. 부분 인덱스 조건까지 적어야 동작한다. 삽입된 행이 없으면 처리 작업을 만들지 않고 기존 저장물을 "이미 저장됨"으로 돌려준다.
 - 목록 페이지네이션은 (created_at, id) 커서.
 - 탈퇴 처리(`member_credential.member_id`)와 탈취 감지(`refresh_token.member_id`)처럼 드물게 쓰는 조회에는 인덱스를 두지 않는다(결정 32).
@@ -572,6 +578,33 @@ stateDiagram-v2
 - 임베딩 엔티티 필드는 `ByteArray`. `@Lob`을 쓰지 않는다.
 - 상태 전이와 결과 저장은 저장소 전용 메서드(JPQL 또는 네이티브 UPDATE)로 하고 갱신 행 수를 돌려준다. 네이티브 UPDATE는 `version + 1`, `updated_at`을 직접 넣는다.
 
+### 채팅 · 저장물 구현 규칙
+
+채팅, 확인 · 북마크, 임베딩 스토리가 지킬 규칙이다. 스키마(V9)는 들어가 있고, 이 규칙을 쓰는 서비스 · 스케줄러는 아직 없다.
+
+**채팅**
+
+- 질문과 답변 두 행은 한 트랜잭션으로 넣는다. 그 트랜잭션에서 회원의 살아 있는 대화 행을 `for update`로 잠근다. 새 대화 시작도 같은 행을 잠그고 지운다.
+- 답변을 만드는 동안에는 새 대화를 시작할 수 없다. 새 대화 시작이 동시에 두 번 와서 유일 제약에 걸리면 성공으로 처리한다.
+- 답변을 저장할 때는 `chat_message`를 `status = 'GENERATING' and attempt = :받은 번호` 조건으로 먼저 갱신하고, 1건일 때만 같은 트랜잭션에서 관련 저장물을 넣는다. 0건이면 버려진 시도로 보고 결과를 버린다. 스스로 실패 처리할 때도 같은 조건을 쓴다.
+- 30초 실패 처리는 조회 없이 UPDATE 한 문장으로 한다: `where status = 'GENERATING' and updated_at < now() - interval '30 seconds'`. 시각은 DB 기준이다.
+- LLM 호출 제한 시간은 30초보다 짧게(20초 안팎) 둔다.
+- LLM이 돌려준 저장물 번호는 검색으로 찾은 후보 안에 있는 것만 저장한다.
+- 다시 묻기는 새 행을 만들지 않는다. 대화의 마지막 메시지가 `ERROR` 실패일 때만, 그 행을 `GENERATING`으로 되돌리고 `attempt`를 1 올리고 관련 저장물 행을 지운다. `LIMIT_EXCEEDED`에는 다시 묻기가 없다.
+- 하루 질문 수는 `role = 'ASSISTANT'`이고 `status in ('DONE', 'GENERATING')`인 행을 센다. 지운 대화의 메시지도 센다. 날짜 경계는 앱에서 한국 시간으로 계산해 넘긴다.
+- 버려진 시도의 LLM 호출도 `llm_usage`에 기록한다. 질문 벡터 호출(`EMBED`)에도 `chat_message_id`를 채운다.
+- 찾은 저장물 중 답변에 쓴 것이 하나도 없으면 "찾지 못했어요" 안내만 저장하고 관련 저장물 행은 넣지 않는다.
+
+**저장물**
+
+- 저장물을 삭제하면 `saved_item_embedding` 행도 지운다. 임베딩 작업은 쓰기 전에 저장물이 살아 있는지 확인한다.
+- 임베딩 작업은 만든 시점이 아니라 실행하는 시점의 저장물을 읽는다.
+- 확인 · 북마크는 그 컬럼만 바꾸는 UPDATE로 하고 `version`을 건드리지 않는다.
+
+**인증**
+
+- 만료된 리프레시 토큰을 지우는 배치를 둔다.
+
 ### 결정
 
 | # | 결정 | 근거 |
@@ -594,9 +627,9 @@ stateDiagram-v2
 | 16 | 임베딩 bytea, 앱 계산 | 회원당 수백 건. pgvector는 필요할 때 |
 | 17 | `prompt_version` | 옛 기준 행만 골라 재분석 |
 | 18 | `llm_usage` 별도 커밋, 느슨한 상한 | 롤백돼도 쓴 토큰이 남아야 함 |
-| 19 | 답변 참조는 테이블 | 저장물의 현재 제목·이미지를 조인 |
+| 19 | 답변의 관련 저장물은 테이블(`chat_message_reference`) | 저장물의 현재 제목·이미지를 조인. 답변에 쓴 것과 관련 자료를 `cited`로 나눔 |
 | 20 | 메시지 `seq` 없음 | id 정렬로 충분 |
-| 21 | 대화 모델은 여러 개, 프리런칭은 회원당 1개 | 지난 대화 목록이 생겨도 테이블은 그대로. 제목은 보관만 |
+| 21 | 지운 대화는 남기고 살아 있는 대화는 회원당 하나(부분 유일 인덱스) | 새 대화를 시작하면 지금 대화를 지운다. 지난 대화 목록이 생겨도 테이블은 그대로. 제목은 보관만 |
 | 22 | `analytics` 스키마, 이벤트 6개 | 도메인이 조인하지 않는다는 규칙을 구조로 |
 | 23 | `acquisition_channel` | 가입 경로를 받을 예정 |
 | 24 | `created_at`·`status` 통일 | 시각·상태 컬럼 이름을 하나로 |
@@ -606,8 +639,11 @@ stateDiagram-v2
 | 28 | 처리 중 카테고리 수정은 409 | PROCESSING에 갇히는 경로 차단 |
 | 29 | 임베딩 실패는 재생성 | 완료로 보이는데 검색 안 되는 저장물 방지 |
 | 30 | saved_item 컬럼 최소화 | item_type, resolved_url, description, site_name, categorized_at, analysis_model, analyzed_at은 두지 않음. 필요하면 컬럼 추가 |
-| 31 | 약관 동의는 테이블 대신 `member.terms_agreements` json | 약관 둘, 회원 100명 규모라 테이블로 나눌 이유가 없고, 로그인 때 회원 조회 한 번으로 동의 여부를 판단해 조회가 하나 준다. 중복 동의는 DB 유일 인덱스 대신 도메인이 막는다 |
+| 31 | 약관 동의는 테이블 대신 `member.terms_agreements` json | 약관 둘, 회원 100명 규모라 테이블로 나눌 이유가 없고, 로그인 때 회원 조회 한 번으로 동의 여부를 판단해 조회가 하나 준다. 동의·철회를 쌓기만 하고 마지막 원소를 지금 상태로 본다. SQL로 뒤에 붙여 동시 요청에도 기록이 사라지지 않는다 |
 | 32 | 드물게 쓰는 조회에는 인덱스를 두지 않음 | 탈퇴·탈취 감지 때만 쓰는 회원별 조회는 프리런칭 규모(회원 100명)에서 인덱스 없이 충분하다 |
+| 33 | 채팅 테이블은 `chat_` 접두 | 대화·메시지·관련 저장물이 한 기능임을 이름으로 묶는다. PK·인덱스·시퀀스 이름도 테이블 이름에 맞춘다 |
+| 34 | 다시 묻기는 같은 답변 행의 `attempt`를 올림 | 새 행을 만들지 않아 대화 순서와 하루 질문 수가 흔들리지 않는다. 늦게 끝난 옛 시도는 `attempt` 조건에 걸려 결과를 버린다 |
+| 35 | 임베딩은 저장물 `version` 조건부로 덮어씀, 대기 중 EMBED 작업은 하나 | 분석이 연달아 끝나도 작업이 쌓이지 않고, 늦게 끝난 옛 작업이 새 벡터를 덮지 않는다. 실행 중 작업은 묶지 않아 그 뒤 바뀐 저장물도 다시 임베딩된다 |
 
 ### 이번에 넣지 않은 것
 
@@ -629,7 +665,7 @@ stateDiagram-v2
 | 2 | 메모를 저장 뒤에도 고칠 수 있나 | 디자인 | 고치면 LINK_MEMO에서만 재분석 |
 | 3 | LINK_MEMO 메모를 저장 전에 받나 | 디자인 | 단축 링크는 저장 뒤 메모 요청 |
 | 4 | 처리 중 카테고리 수정 버튼을 화면이 막아 주나 | 디자인·웹 | 없음 (서버는 409) |
-| 5 | SQS 가시성 제한 시간, 최대 수신 횟수, DB 재시도 상한, 재발행 N분, GENERATING 만료 N분 값 | 서버 | 없음 (설정값) |
+| 5 | SQS 가시성 제한 시간, 최대 수신 횟수, DB 재시도 상한, 재발행 N분 값 | 서버 | 없음 (설정값) |
 
 ## 8. 확장 지점
 
@@ -648,7 +684,7 @@ stateDiagram-v2
 
 - **LLM 사용량 상한**(`core`의 `LlmUsageGuard`): LLM 호출은 `LlmService`를 거친다. 상한 검사 → 호출 → 사용량 기록 순서다. 사용자별 상한과 전체 상한을 따로 두고, 단위는 하루(한국 시간 자정 기준)의 입력·출력 토큰 합이다. 넘으면 호출하지 않고 `LLM_LIMIT_EXCEEDED`를 던진다. 벤더 호출 한도 초과(429)는 `LLM_RATE_LIMITED`, 그 밖의 호출 실패는 `LLM_UNAVAILABLE`로 구분한다. 응답에 텍스트가 없어도 사용량이 왔으면 쓴 토큰을 기록한 뒤 `LLM_UNAVAILABLE`로 끝낸다. 상한에 걸린 처리 작업은 재시도하지 않고 실패로 끝낸다(아래 비동기 처리 흐름).
 - **현재 사용자**: 컨트롤러는 `@CurrentMemberId memberId: Long`으로 "현재 사용자 ID"만 받는다. 해석은 `api`의 `web/common/CurrentMemberIdArgumentResolver` 한 곳에서 액세스 토큰의 회원 번호(sub)로 한다. 프로필별 헤더 방식은 두지 않는다. `local`도 카카오 로그인으로 토큰을 받는다.
-- **인증**: 웹은 `Authorization: Bearer <액세스 토큰>`으로 요청한다. 검증은 Spring Security Resource Server(`api/config/SecurityConfig`)가 infra 의 `JwtDecoder` 빈으로 한다. `/actuator/health`, Swagger, `POST /api/v1/auth/**`(로그인·재발급·로그아웃)만 토큰 없이 부르고, 인증 API 에서는 Authorization 헤더를 읽지 않는다. 인증 실패는 401 이고, 만료는 `AUTH_TOKEN_EXPIRED`, 없음·위조는 `AUTH_UNAUTHORIZED`다(`web/common/AuthenticationErrorEntryPoint`). 웹은 만료 코드를 받으면 재발급하고, 재발급이 `AUTH_INVALID_REFRESH_TOKEN`이면 재로그인을 안내한다. 리프레시 토큰은 해시로 찾고(`RefreshTokenRepository.findByToken`), 재발급한 토큰은 쓰던 토큰의 묶음(`familyId`)을 물려받는다. 로그인하면 새 묶음을 시작한다. 재발급으로 폐기된 리프레시 토큰이 다시 오면, 폐기된 지 유예 시간(기본 30초, `AUTH_REFRESH_TOKEN_REUSE_GRACE`) 안이면 동시 재발급으로 보고 새 토큰 쌍을 주고, 지났으면 탈취로 보고 그 회원의 리프레시 토큰을 모두 지운 뒤 401 이다. 로그아웃하면 그 토큰 행을 지우고, 지워진 토큰은 모르는 토큰과 같게 401 이다. 탈퇴한 회원의 리프레시 토큰이 오면 그 회원의 토큰을 모두 지우고 401 이다. 약관 동의 이력은 회원 모델(`Member.termsAgreements`)이 갖고, 로그인 응답의 약관 동의 필요 여부는 회원을 읽어 지금 버전의 필수 약관에 모두 동의했는지로 정한다.
+- **인증**: 웹은 `Authorization: Bearer <액세스 토큰>`으로 요청한다. 검증은 Spring Security Resource Server(`api/config/SecurityConfig`)가 infra 의 `JwtDecoder` 빈으로 한다. `/actuator/health`, Swagger, `POST /api/v1/auth/**`(로그인·재발급·로그아웃)만 토큰 없이 부르고, 인증 API 에서는 Authorization 헤더를 읽지 않는다. 인증 실패는 401 이고, 만료는 `AUTH_TOKEN_EXPIRED`, 없음·위조는 `AUTH_UNAUTHORIZED`다(`web/common/AuthenticationErrorEntryPoint`). 웹은 만료 코드를 받으면 재발급하고, 재발급이 `AUTH_INVALID_REFRESH_TOKEN`이면 재로그인을 안내한다. 리프레시 토큰은 해시로 찾고(`RefreshTokenRepository.findByTokenHash`), 재발급한 토큰은 쓰던 토큰의 묶음(`familyId`)을 물려받는다. 로그인하면 새 묶음을 시작한다. 재발급으로 폐기된 리프레시 토큰이 다시 오면, 폐기된 지 유예 시간(기본 30초, `AUTH_REFRESH_TOKEN_REUSE_GRACE`) 안이면 동시 재발급으로 보고 새 토큰 쌍을 주고, 지났으면 탈취로 보고 그 회원의 리프레시 토큰을 모두 지운 뒤 401 이다. 로그아웃하면 그 토큰 행을 지우고, 지워진 토큰은 모르는 토큰과 같게 401 이다. 탈퇴한 회원의 리프레시 토큰이 오면 그 회원의 토큰을 모두 지우고 401 이다. 약관 동의·철회 이력은 회원 모델(`Member.termsAgreements`)이 갖고, 로그인 응답의 약관 동의 필요 여부는 회원을 읽어 지금 버전의 필수 약관마다 마지막 기록이 동의인지로 정한다. 동의 기록은 `MemberRepository.appendTermsAgreements`로 뒤에 붙인다.
 - **꺼내기**: 인사이트(대시보드 · 컬렉션)와 채팅 검색이다. 둘 다 저장물 조회와 열람 로그 기록을 공통으로 쓴다. 채팅 검색의 임베딩은 PostgreSQL에 `bytea`로 저장하고 유사도는 앱에서 계산한다.
 
 ### 비동기 처리 흐름

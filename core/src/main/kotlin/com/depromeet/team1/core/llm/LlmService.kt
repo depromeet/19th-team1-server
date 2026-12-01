@@ -24,14 +24,14 @@ class LlmService(
      * 사용량은 기록하지 않는다. 응답에 텍스트가 없으면 쓴 토큰은 기록하고 [LlmError.LLM_UNAVAILABLE] 을 던진다.
      *
      * @param processingJobId 분석·임베딩 호출이면 처리 작업 ID
-     * @param messageId 채팅 호출이면 답변 메시지 ID
+     * @param chatMessageId 채팅 호출(질문 벡터 포함)이면 답변 메시지 ID
      */
     fun generate(
         memberId: Long,
         purpose: LlmPurpose,
         request: LlmRequest,
         processingJobId: Long? = null,
-        messageId: Long? = null,
+        chatMessageId: Long? = null,
     ): LlmResponse {
         usageGuard.check(memberId)
         val response = llmClient.generate(request)
@@ -44,7 +44,7 @@ class LlmService(
                 inputTokens = response.inputTokens,
                 outputTokens = response.outputTokens,
                 processingJobId = processingJobId,
-                messageId = messageId,
+                chatMessageId = chatMessageId,
                 createdAt = clock.instant(),
             ),
         )

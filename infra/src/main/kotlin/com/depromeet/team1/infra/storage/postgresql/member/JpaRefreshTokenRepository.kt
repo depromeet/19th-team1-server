@@ -11,7 +11,8 @@ class JpaRefreshTokenRepository(private val jpaRepository: RefreshTokenJpaReposi
     @Transactional
     override fun save(token: RefreshToken): RefreshToken = jpaRepository.saveAndFlush(token.toEntity()).toDomain()
 
-    override fun findByToken(token: String): RefreshToken? = jpaRepository.findByToken(token)?.toDomain()
+    override fun findByTokenHash(tokenHash: String): RefreshToken? =
+        jpaRepository.findByTokenHash(tokenHash)?.toDomain()
 
     @Transactional
     override fun revoke(id: Long, now: Instant): Boolean = jpaRepository.revoke(id, now) == 1

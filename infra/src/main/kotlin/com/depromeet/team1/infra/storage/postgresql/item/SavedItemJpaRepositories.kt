@@ -20,10 +20,10 @@ interface SavedItemJpaRepository : JpaRepository<SavedItemJpaEntity, Long> {
         value = """
             insert into saved_item (
                 member_id, original_url, normalized_url, normalized_url_hash, platform, collect_level, memo,
-                title, og_image_url, process_status, version, created_at, updated_at
+                title, og_image_url, video_start_seconds, process_status, version, created_at, updated_at
             ) values (
                 :memberId, :originalUrl, :normalizedUrl, :normalizedUrlHash, :platform, :collectLevel, :memo,
-                :title, :ogImageUrl, :processStatus, 0, :now, :now
+                :title, :ogImageUrl, :videoStartSeconds, :processStatus, 0, :now, :now
             )
             on conflict (member_id, normalized_url_hash) where deleted_at is null do nothing
             returning id
@@ -40,6 +40,7 @@ interface SavedItemJpaRepository : JpaRepository<SavedItemJpaEntity, Long> {
         @Param("memo") memo: String?,
         @Param("title") title: String?,
         @Param("ogImageUrl") ogImageUrl: String?,
+        @Param("videoStartSeconds") videoStartSeconds: Int?,
         @Param("processStatus") processStatus: String,
         @Param("now") now: Instant,
     ): Long?
@@ -119,4 +120,34 @@ interface SavedItemKeywordJpaRepository : JpaRepository<SavedItemKeywordJpaEntit
     fun deleteBySavedItemId(@Param("savedItemId") savedItemId: Long): Int
 }
 
-interface SavedItemEmbeddingJpaRepository : JpaRepository<SavedItemEmbeddingJpaEntity, Long>
+interface SavedItemEmbeddingJpaRepository : JpaRepository<SavedItemEmbeddingJpaEntity, Long> {
+    /**
+     * 같은 저장물의 행이 없으면 삽입하고, 있으면 [savedItemVersion] 이 더 클 때만 덮어쓴다. 바뀐 행 수(0 또는 1)를 돌려준다.
+     * 늦게 끝난 옛 버전 작업이 새 벡터를 덮지 않게 한다.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(
+        value = """
+            insert into saved_item_embedding (
+                saved_item_id, member_id, embedding, dimension, embedding_model, saved_item_version, created_at
+            ) values (
+                :savedItemId, :memberId, :embedding, :dimension, :embeddingModel, :savedItemVersion, :createdAt
+            )
+            on conflict (saved_item_id) do update set
+                member_id = excluded.member_id, embedding = excluded.embedding, dimension = excluded.dimension,
+                embedding_model = excluded.embedding_model, saved_item_version = excluded.saved_item_version,
+                created_at = excluded.created_at
+            where saved_item_embedding.saved_item_version < excluded.saved_item_version
+        """,
+        nativeQuery = true,
+    )
+    fun upsertIfNewer(
+        @Param("savedItemId") savedItemId: Long,
+        @Param("memberId") memberId: Long,
+        @Param("embedding") embedding: ByteArray,
+        @Param("dimension") dimension: Int,
+        @Param("embeddingModel") embeddingModel: String,
+        @Param("savedItemVersion") savedItemVersion: Long,
+        @Param("createdAt") createdAt: Instant,
+    ): Int
+}

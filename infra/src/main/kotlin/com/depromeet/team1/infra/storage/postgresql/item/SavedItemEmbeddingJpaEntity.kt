@@ -17,5 +17,6 @@ class SavedItemEmbeddingJpaEntity(
     val dimension: Int,
     @Column(length = 50)
     val embeddingModel: String,
+    val savedItemVersion: Long,
     val createdAt: Instant,
 )

@@ -47,11 +47,11 @@ class LlmServiceTest {
 
     @Test
     fun `채팅 호출이면 답변 메시지 ID 로 기록한다`() {
-        service.generate(memberId = 1, purpose = LlmPurpose.CHAT, request = request, messageId = 9)
+        service.generate(memberId = 1, purpose = LlmPurpose.CHAT, request = request, chatMessageId = 9)
 
         val usage = repository.all().single()
         assertEquals(LlmPurpose.CHAT, usage.purpose)
-        assertEquals(9, usage.messageId)
+        assertEquals(9, usage.chatMessageId)
         assertEquals(null, usage.processingJobId)
     }
 

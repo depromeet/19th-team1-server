@@ -1,10 +1,10 @@
 package com.depromeet.team1.infra.storage.postgresql.chat
 
-import com.depromeet.team1.core.chat.Conversation
-import com.depromeet.team1.core.chat.Message
-import com.depromeet.team1.core.chat.MessageSavedItem
+import com.depromeet.team1.core.chat.Chat
+import com.depromeet.team1.core.chat.ChatMessage
+import com.depromeet.team1.core.chat.ChatMessageReference
 
-internal fun Conversation.toEntity() = ConversationJpaEntity(
+internal fun Chat.toEntity() = ChatJpaEntity(
     id = id,
     memberId = memberId,
     title = title,
@@ -12,7 +12,7 @@ internal fun Conversation.toEntity() = ConversationJpaEntity(
     deletedAt = deletedAt,
 )
 
-internal fun ConversationJpaEntity.toDomain() = Conversation(
+internal fun ChatJpaEntity.toDomain() = Chat(
     id = id,
     memberId = memberId,
     title = title,
@@ -20,32 +20,40 @@ internal fun ConversationJpaEntity.toDomain() = Conversation(
     deletedAt = deletedAt,
 )
 
-internal fun Message.toEntity() = MessageJpaEntity(
+internal fun ChatMessage.toEntity() = ChatMessageJpaEntity(
     id = id,
-    conversationId = conversationId,
+    chatId = chatId,
     role = role,
     content = content,
     status = status,
+    failCode = failCode,
+    attempt = attempt,
     createdAt = createdAt,
+    updatedAt = updatedAt,
 )
 
-internal fun MessageJpaEntity.toDomain() = Message(
+internal fun ChatMessageJpaEntity.toDomain() = ChatMessage(
     id = id,
-    conversationId = conversationId,
+    chatId = chatId,
     role = role,
     content = content,
     status = status,
+    failCode = failCode,
+    attempt = attempt,
     createdAt = createdAt,
+    updatedAt = updatedAt,
 )
 
-internal fun MessageSavedItem.toEntity() = MessageSavedItemJpaEntity(
-    messageId = messageId,
+internal fun ChatMessageReference.toEntity() = ChatMessageReferenceJpaEntity(
+    chatMessageId = chatMessageId,
     savedItemId = savedItemId,
     sortOrder = sortOrder.toShort(),
+    cited = cited,
 )
 
-internal fun MessageSavedItemJpaEntity.toDomain() = MessageSavedItem(
-    messageId = messageId,
+internal fun ChatMessageReferenceJpaEntity.toDomain() = ChatMessageReference(
+    chatMessageId = chatMessageId,
     savedItemId = savedItemId,
     sortOrder = sortOrder.toInt(),
+    cited = cited,
 )

@@ -3,16 +3,16 @@ package com.depromeet.team1.infra.storage.postgresql.member
 import com.depromeet.team1.core.member.AuthProvider
 import com.depromeet.team1.core.member.Member
 import com.depromeet.team1.core.member.MemberCredential
-import com.depromeet.team1.core.member.MemberInterestCategory
 import com.depromeet.team1.core.member.MemberRepository
+import com.depromeet.team1.core.member.TermsAgreement
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Transactional
+import java.time.Instant
 
 @Repository
 class JpaMemberRepository(
     private val memberJpaRepository: MemberJpaRepository,
     private val credentialJpaRepository: MemberCredentialJpaRepository,
-    private val interestCategoryJpaRepository: MemberInterestCategoryJpaRepository,
 ) : MemberRepository {
     @Transactional
     override fun save(member: Member): Member = memberJpaRepository.save(member.toEntity()).toDomain()
@@ -27,11 +27,8 @@ class JpaMemberRepository(
         credentialJpaRepository.findByMemberId(memberId).map { it.toDomain() }
 
     @Transactional
-    override fun saveInterestCategory(interestCategory: MemberInterestCategory): MemberInterestCategory =
-        interestCategoryJpaRepository.save(interestCategory.toEntity()).toDomain()
-
-    override fun findInterestCategories(memberId: Long): List<MemberInterestCategory> =
-        interestCategoryJpaRepository.findByMemberId(memberId).map { it.toDomain() }
+    override fun appendTermsAgreements(memberId: Long, agreements: List<TermsAgreement>, now: Instant): Int =
+        memberJpaRepository.appendTermsAgreements(memberId, agreements.toJsonArray(), now)
 
     override fun findActiveCredential(provider: AuthProvider, providerUserId: String): MemberCredential? =
         credentialJpaRepository.findByProviderAndProviderUserIdAndRevokedAtIsNull(provider, providerUserId)?.toDomain()

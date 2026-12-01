@@ -5,8 +5,7 @@ import java.time.Instant
 interface RefreshTokenRepository {
     fun save(token: RefreshToken): RefreshToken
 
-    /** [token] 은 원문이 아니라 해시다. */
-    fun findByToken(token: String): RefreshToken?
+    fun findByTokenHash(tokenHash: String): RefreshToken?
 
     /** 로테이션으로 폐기한다. 폐기되지 않은 토큰만 폐기하고, 이미 폐기됐으면(동시에 쓰인 경우 포함) 아무것도 바꾸지 않고 false 를 돌려준다. */
     fun revoke(id: Long, now: Instant): Boolean

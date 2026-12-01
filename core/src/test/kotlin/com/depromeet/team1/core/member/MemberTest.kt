@@ -4,7 +4,6 @@ import org.junit.jupiter.api.Test
 import java.time.Instant
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertSame
 
 class MemberTest {
     @Test
@@ -34,57 +33,63 @@ class MemberTest {
     }
 
     @Test
-    fun `약관에 동의하면 지금 버전과 동의 시각을 이력에 더한다`() {
+    fun `약관에 동의하면 지금 버전의 동의 기록을 만든다`() {
         val member = Member.create("나현", null, NOW)
 
-        val agreed = member.agreeToTerms(setOf(TermsType.SERVICE, TermsType.PRIVACY), LATER)
+        val added = member.newTermsAgreements(setOf(TermsType.SERVICE, TermsType.PRIVACY), LATER)
 
         assertEquals(
-            setOf(
-                TermsAgreement(TermsType.SERVICE, TermsType.SERVICE.currentVersion, LATER),
-                TermsAgreement(TermsType.PRIVACY, TermsType.PRIVACY.currentVersion, LATER),
-            ),
-            agreed.termsAgreements.toSet(),
-        )
-        assertEquals(emptySet(), agreed.missingRequiredTerms())
-        assertEquals(LATER, agreed.updatedAt)
-    }
-
-    @Test
-    fun `같은 약관의 같은 버전에 다시 동의해도 이력에는 하나만 남는다`() {
-        val member = Member.create("나현", null, NOW).agreeToTerms(setOf(TermsType.SERVICE), NOW)
-
-        val again = member.agreeToTerms(setOf(TermsType.SERVICE), LATER)
-
-        assertSame(member, again)
-        assertEquals(
-            listOf(TermsAgreement(TermsType.SERVICE, TermsType.SERVICE.currentVersion, NOW)),
-            again.termsAgreements,
+            setOf(agreed(TermsType.SERVICE, LATER), agreed(TermsType.PRIVACY, LATER)),
+            added.toSet(),
         )
     }
 
     @Test
-    fun `예전 버전에만 동의한 약관은 다시 동의해야 하고 예전 이력은 남긴다`() {
-        val old = TermsAgreement(TermsType.SERVICE, "0", NOW)
+    fun `이미 동의한 상태인 약관은 다시 기록하지 않는다`() {
+        val member = Member.create("나현", null, NOW).copy(termsAgreements = listOf(agreed(TermsType.SERVICE, NOW)))
+
+        val added = member.newTermsAgreements(setOf(TermsType.SERVICE), LATER)
+
+        assertEquals(emptyList(), added)
+    }
+
+    @Test
+    fun `동의 철회 다시 동의를 쌓으면 마지막 기록으로 동의 상태를 판단한다`() {
+        val agreedOnce = listOf(agreed(TermsType.SERVICE, NOW), agreed(TermsType.PRIVACY, NOW))
+        val withdrawn = agreedOnce + withdrawn(TermsType.SERVICE, LATER)
+        val agreedAgain = withdrawn + agreed(TermsType.SERVICE, LATER.plusSeconds(60))
+        val member = Member.create("나현", null, NOW)
+
+        assertEquals(emptySet(), member.copy(termsAgreements = agreedOnce).missingRequiredTerms())
+        assertEquals(setOf(TermsType.SERVICE), member.copy(termsAgreements = withdrawn).missingRequiredTerms())
+        assertEquals(emptySet(), member.copy(termsAgreements = agreedAgain).missingRequiredTerms())
+    }
+
+    @Test
+    fun `철회한 약관에 다시 동의하면 동의 기록을 만든다`() {
+        val member = Member.create("나현", null, NOW)
+            .copy(termsAgreements = listOf(agreed(TermsType.SERVICE, NOW), withdrawn(TermsType.SERVICE, LATER)))
+
+        val added = member.newTermsAgreements(setOf(TermsType.SERVICE), LATER)
+
+        assertEquals(listOf(agreed(TermsType.SERVICE, LATER)), added)
+    }
+
+    @Test
+    fun `예전 버전에만 동의한 약관은 다시 동의해야 한다`() {
+        val old = TermsAgreement(TermsType.SERVICE, "0", TermsAction.AGREED, NOW)
         val member = Member.create("나현", null, NOW).copy(termsAgreements = listOf(old))
 
-        val agreed = member.agreeToTerms(setOf(TermsType.SERVICE), LATER)
+        val added = member.newTermsAgreements(setOf(TermsType.SERVICE), LATER)
 
         assertEquals(setOf(TermsType.SERVICE, TermsType.PRIVACY), member.missingRequiredTerms())
-        assertEquals(
-            listOf(old, TermsAgreement(TermsType.SERVICE, TermsType.SERVICE.currentVersion, LATER)),
-            agreed.termsAgreements,
-        )
+        assertEquals(listOf(agreed(TermsType.SERVICE, LATER)), added)
     }
 
-    @Test
-    fun `같은 약관의 같은 버전 동의가 두 번 든 회원은 만들 수 없다`() {
-        val agreement = TermsAgreement(TermsType.SERVICE, "1", NOW)
+    private fun agreed(type: TermsType, at: Instant) = TermsAgreement(type, type.currentVersion, TermsAction.AGREED, at)
 
-        assertFailsWith<IllegalArgumentException> {
-            Member.create("나현", null, NOW).copy(termsAgreements = listOf(agreement, agreement.copy(agreedAt = LATER)))
-        }
-    }
+    private fun withdrawn(type: TermsType, at: Instant) =
+        TermsAgreement(type, type.currentVersion, TermsAction.WITHDRAWN, at)
 
     companion object {
         private val NOW = Instant.parse("2026-11-21T03:00:00Z")

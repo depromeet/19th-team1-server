@@ -24,6 +24,9 @@ internal fun SavedItemJpaEntity.toDomain() = SavedItem(
     summary = summary,
     categoryData = categoryData,
     promptVersion = promptVersion,
+    confirmedAt = confirmedAt,
+    bookmarkedAt = bookmarkedAt,
+    videoStartSeconds = videoStartSeconds,
     version = version,
     createdAt = createdAt,
     updatedAt = updatedAt,
@@ -51,6 +54,7 @@ internal fun SavedItemEmbedding.toEntity() = SavedItemEmbeddingJpaEntity(
     embedding = vector.toLittleEndianBytes(),
     dimension = dimension,
     embeddingModel = embeddingModel,
+    savedItemVersion = savedItemVersion,
     createdAt = createdAt,
 )
 
@@ -59,6 +63,7 @@ internal fun SavedItemEmbeddingJpaEntity.toDomain() = SavedItemEmbedding(
     memberId = memberId,
     vector = embedding.toFloatArray(),
     embeddingModel = embeddingModel,
+    savedItemVersion = savedItemVersion,
     createdAt = createdAt,
 )
 

@@ -2,12 +2,12 @@ package com.depromeet.team1.infra.storage.postgresql.chat
 
 import org.springframework.data.jpa.repository.JpaRepository
 
-interface ConversationJpaRepository : JpaRepository<ConversationJpaEntity, Long>
+interface ChatJpaRepository : JpaRepository<ChatJpaEntity, Long>
 
-interface MessageJpaRepository : JpaRepository<MessageJpaEntity, Long> {
-    fun findByConversationIdOrderById(conversationId: Long): List<MessageJpaEntity>
+interface ChatMessageJpaRepository : JpaRepository<ChatMessageJpaEntity, Long> {
+    fun findByChatIdOrderById(chatId: Long): List<ChatMessageJpaEntity>
 }
 
-interface MessageSavedItemJpaRepository : JpaRepository<MessageSavedItemJpaEntity, MessageSavedItemId> {
-    fun findByMessageIdOrderBySortOrder(messageId: Long): List<MessageSavedItemJpaEntity>
+interface ChatMessageReferenceJpaRepository : JpaRepository<ChatMessageReferenceJpaEntity, ChatMessageReferenceId> {
+    fun findByChatMessageIdOrderBySortOrder(chatMessageId: Long): List<ChatMessageReferenceJpaEntity>
 }

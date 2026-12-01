@@ -39,8 +39,11 @@ interface SavedItemRepository {
 
     fun findKeywords(savedItemId: Long): List<SavedItemKeyword>
 
-    /** 저장물의 임베딩을 저장한다. 이미 있으면 덮어쓴다. */
-    fun saveEmbedding(embedding: SavedItemEmbedding): SavedItemEmbedding
+    /**
+     * 저장물의 임베딩을 저장한다. 같은 저장물의 행이 있으면 [SavedItemEmbedding.savedItemVersion] 이 더 클 때만 덮어쓴다.
+     * 저장했거나 덮어썼으면 true, 기존 행이 같거나 더 새 버전이라 그대로 두었으면 false.
+     */
+    fun saveEmbedding(embedding: SavedItemEmbedding): Boolean
 
     fun findEmbedding(savedItemId: Long): SavedItemEmbedding?
 }

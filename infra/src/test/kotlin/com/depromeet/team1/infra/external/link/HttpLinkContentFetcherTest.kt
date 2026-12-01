@@ -691,11 +691,18 @@ class HttpLinkContentFetcherTest {
     @Test
     fun `봇 이름이 영문자·밑줄·하이픈이 아니거나 이름 뒤에 버전이 없으면 설정을 만들 수 없다`() {
         // robots.txt 의 이름(RFC 9309)은 영문자·`_`·`-` 만 쓴다. 숫자가 있으면 사이트가 적은 규칙과 맞지 않는다.
-        val userAgents = listOf("Team1LinkBot/0.1", "Link Bot/1.0", "LinkBot", "/1.0")
+        val userAgents = listOf("Team1LinkBot/0.1", "Link Bot/1.0", "LinkBot", "/1.0", "LinkBot/1.0/extra")
 
         for (userAgent in userAgents) {
             assertFailsWith<IllegalArgumentException>(userAgent) { LinkFetchProperties(userAgent = userAgent) }
         }
+    }
+
+    @Test
+    fun `봇 이름 뒤에 괄호로 봇 소개 주소를 붙일 수 있다`() {
+        val properties = LinkFetchProperties(userAgent = "LinkBot/1.0 (+https://example.com/bot)")
+
+        assertEquals("linkbot", properties.robotName)
     }
 
     @Test

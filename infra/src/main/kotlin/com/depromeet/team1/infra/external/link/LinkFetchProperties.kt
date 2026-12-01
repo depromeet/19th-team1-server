@@ -20,6 +20,7 @@ data class LinkFetchProperties(
     val robotName: String get() = userAgent.substringBefore('/').lowercase()
 
     private companion object {
-        val BOT_USER_AGENT = Regex("[A-Za-z_-]+/\\S.*")
+        // 버전은 HTTP token 문자만 쓴다(RFC 9110 product). 뒤에 괄호 설명(`(+https://…/bot)`)은 붙일 수 있다.
+        val BOT_USER_AGENT = Regex("[A-Za-z_-]+/[A-Za-z0-9!#\$%&'*+.^_`|~-]+( \\([^()\\p{Cntrl}]*\\))?")
     }
 }

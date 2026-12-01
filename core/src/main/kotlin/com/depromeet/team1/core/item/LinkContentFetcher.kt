@@ -10,7 +10,7 @@ interface LinkContentFetcher {
 
 /** 수집 결과. [title]·[ogImageUrl] 은 저장하고, [author]·[description]·[body] 는 분석에만 쓴다. */
 data class FetchedLink(
-    /** 수집에 쓴 주소. 네이버 블로그는 바꾼 모바일 주소이고, 나머지는 받은 주소 그대로다. 내용을 못 받아도 들어간다. 분석에만 쓰고, 저장물의 주소는 바꾸지 않는다. */
+    /** 마지막으로 다룬 주소. 받았으면 받은 주소(네이버 블로그는 바꾼 모바일 주소), 못 받았으면 마지막으로 요청했거나 요청하지 않은 주소다. 분석에만 쓰고, 저장물의 주소는 바꾸지 않는다. */
     val finalUrl: String,
     val platform: Platform,
     val collectLevel: CollectLevel,
@@ -33,4 +33,13 @@ enum class FetchMiss {
 
     /** 비공개 페이지라 받지 못했다. 지금은 노션의 404만 이렇게 본다. 권한 오류 응답(401·403)은 [LinkError.LINK_BLOCKED] 예외다. */
     BLOCKED,
+
+    /** 사설망·메타데이터처럼 서버 안쪽을 가리키거나, 허용하지 않는 형태의 주소라 요청하지 않았다. */
+    UNSAFE_ADDRESS,
+
+    /** 사이트의 robots.txt 가 이 주소를 막아 요청하지 않았다. */
+    ROBOTS_DISALLOWED,
+
+    /** 다른 주소로 넘기는 응답이 너무 많이 이어져 더 따라가지 않았다. */
+    TOO_MANY_REDIRECTS,
 }

@@ -22,6 +22,8 @@ dependencies {
 
     // 링크 수집기의 웹 페이지 HTML 파싱
     implementation(libs.jsoup)
+    // 링크 수집기의 robots.txt 규칙 해석
+    implementation(libs.crawler.commons)
     // 링크 수집기의 웹 페이지 요청. 연결할 IP 를 정하는 DNS 해석기를 바꿔 끼울 수 있다.
     implementation("org.apache.httpcomponents.client5:httpclient5")
 
@@ -30,6 +32,8 @@ dependencies {
 
     // 외부 연동 클라이언트 테스트용 가짜 HTTP 서버
     testImplementation(libs.mockwebserver)
+    // 고정 시계 등 core 의 테스트 도구
+    testImplementation(testFixtures(project(":core")))
 
     // 작업 큐(SQS). 버전은 AWS SDK BOM 이 정한다.
     implementation(platform(libs.aws.sdk.bom))
@@ -41,4 +45,7 @@ dependencies {
     testFixturesImplementation("org.springframework:spring-jdbc")
     testFixturesApi("org.springframework.boot:spring-boot-testcontainers")
     testFixturesApi("org.testcontainers:testcontainers-postgresql")
+    // 링크 수집기 테스트의 가짜 DNS 해석기·가짜 HTTP 서버 Dispatcher(external/link)
+    testFixturesApi("org.apache.httpcomponents.client5:httpclient5")
+    testFixturesApi(libs.mockwebserver)
 }

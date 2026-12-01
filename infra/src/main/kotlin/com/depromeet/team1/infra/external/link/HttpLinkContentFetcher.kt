@@ -488,19 +488,17 @@ private const val ROBOTS_MAX_BYTES = 500 * 1024
 
 /**
  * robots.txt 를 앞 [ROBOTS_MAX_BYTES] 까지만 읽는다. 잘렸으면 마지막 줄은 중간에서 끊겼을 수 있어 버린다.
- * 끊긴 `Disallow: /pri` 가 실제 규칙(`/private`)보다 넓게 막는 일을 막는다.
+ * 끊긴 `Disallow: /pri` 가 실제 규칙(`/private`)보다 넓게 막는 일을 막는다. 줄 끝은 RFC 9309 대로 CR·LF 둘 다 본다.
  */
 private fun InputStream.readRobotsTxt(): ByteArray {
     val bytes = readNBytes(ROBOTS_MAX_BYTES + 1)
     if (bytes.size <= ROBOTS_MAX_BYTES) return bytes
-    val lastLineEnd = bytes.lastIndexOf('\n'.code.toByte(), ROBOTS_MAX_BYTES - 1)
+    val lastLineEnd = (ROBOTS_MAX_BYTES - 1 downTo 0).firstOrNull { bytes[it] == LF || bytes[it] == CR } ?: -1
     return bytes.copyOf(lastLineEnd + 1)
 }
 
-private fun ByteArray.lastIndexOf(value: Byte, fromIndex: Int): Int {
-    for (i in fromIndex downTo 0) if (this[i] == value) return i
-    return -1
-}
+private const val LF = '\n'.code.toByte()
+private const val CR = '\r'.code.toByte()
 
 /** 연결 직전에 해석한 IP 가 서버 안쪽을 가리키면 연결하지 않는다. 리다이렉트된 주소와 다시 해석한 DNS 도 여기를 지난다. */
 private class PublicAddressOnly(private val delegate: DnsResolver, private val allowLoopback: Boolean) : DnsResolver {

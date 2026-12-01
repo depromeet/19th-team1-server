@@ -599,6 +599,21 @@ class HttpLinkContentFetcherTest {
     }
 
     @Test
+    fun `robots_txt가 CR로만 줄을 나눠도 500KiB 안의 규칙은 지킨다`() {
+        // RFC 9309 는 CR, LF, CRLF 를 모두 줄바꿈으로 본다. 자를 때 LF 만 찾으면 CR 로만 나눈 파일은 통째로 버려진다.
+        val padding = "# ${"x".repeat(97)}\r".repeat(6_000)
+        pages.robots = robotsTxt("User-agent: *\rDisallow: /early\r${padding}Disallow: /late\r")
+        // 규칙을 잃으면 두 주소 모두 페이지를 요청하므로 응답을 둘 넣어 둔다.
+        repeat(2) { web.enqueue(html(200, ARTICLE_HTML)) }
+
+        val early = fetcher.fetch(localUrl("myblog.example/early/post"))
+        val late = fetcher.fetch(localUrl("myblog.example/late/post"))
+
+        assertEquals(FetchMiss.ROBOTS_DISALLOWED, early.miss)
+        assertNull(late.miss)
+    }
+
+    @Test
     fun `robots_txt에 우리 봇 이름의 허용 규칙이 있으면 별표의 금지 규칙보다 그것을 따른다`() {
         pages.robots = robotsTxt("User-agent: TestBot\nAllow: /\n\nUser-agent: *\nDisallow: /")
         web.enqueue(html(200, ARTICLE_HTML))

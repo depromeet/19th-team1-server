@@ -210,15 +210,17 @@ class HttpLinkContentFetcher(
         synchronized(robotsCache) { robotsCache[key] }
             ?.takeIf { it.fetchedAt.plus(ROBOTS_TTL).isAfter(now) }
             ?.let { return it.rules }
+        // 일시 실패(429·5xx 등)는 예외로 나가 여기까지 오지 않으므로 기억하지 않는다. 기억하면 서버가 잠깐 오류를 낸 호스트를 24시간 막는다.
         val rules = fetchRobotsRules(robotsUrl)
-        // 일시 실패(모두 금지로 미뤄 둔 결과)는 기억하지 않는다. 기억하면 서버가 잠깐 오류를 낸 호스트를 24시간 막는다.
-        if (!rules.isDeferVisits) synchronized(robotsCache) { robotsCache[key] = CachedRobots(rules, now) }
+        synchronized(robotsCache) { robotsCache[key] = CachedRobots(rules, now) }
         return rules
     }
 
     /**
      * robots.txt 를 받아 해석한다. 2xx 가 아니면 상태 코드로 정한다(RFC 9309).
-     * 4xx 는 모두 허용, 429·5xx 는 일시 실패로 모두 금지다. 새 주소로 넘기지 않는 3xx(Location 없음, 304·305 등)도 일시 실패로 본다.
+     * 4xx(429 제외)는 robots.txt 가 없는 것으로 보고 모두 허용한다.
+     * 429·5xx 와 새 주소로 넘기지 않는 3xx(Location 없음, 304·305 등)는 일시 실패다. 규칙을 모르니 페이지를 받지 않고,
+     * 웹 페이지 응답과 같은 링크 오류 예외(429 는 호출 한도, 나머지는 받을 수 없음)를 던져 분석이 다시 하게 한다.
      * 다른 주소로 넘기면 [redirectsLeft] 번까지 따라가서 받은 규칙을 처음 호스트의 규칙으로 쓴다. 다른 호스트로 넘어가도 따라간다.
      * 그보다 많이 넘기거나 받을 수 없는 주소로 넘기면 robots.txt 가 없는 것(모두 허용)으로 본다.
      */
@@ -236,11 +238,13 @@ class HttpLinkContentFetcher(
                             listOf(properties.robotName),
                         ),
                     )
-                    // 호출 한도 초과는 4xx 지만 일시 실패다. 모두 허용으로 두면 막힌 주소도 받게 되므로 5xx 처럼 미룬다.
-                    response.statusCode.value() == 429 -> RobotsRules(
-                        SimpleRobotRules(SimpleRobotRules.RobotRulesMode.ALLOW_NONE).apply { isDeferVisits = true },
+                    // 호출 한도 초과(429)는 4xx 지만 일시 실패라 아래로 보낸다. 모두 허용으로 두면 막힌 주소도 받게 된다.
+                    response.statusCode.is4xxClientError && response.statusCode.value() != 429 ->
+                        RobotsRules(ROBOTS_PARSER.failedFetch(response.statusCode.value()))
+                    else -> throw AppException(
+                        response.statusCode.toLinkError() ?: LinkError.LINK_UNAVAILABLE,
+                        "robots status=${response.statusCode.value()}",
                     )
-                    else -> RobotsRules(ROBOTS_PARSER.failedFetch(response.statusCode.value()))
                 }
             }
         }

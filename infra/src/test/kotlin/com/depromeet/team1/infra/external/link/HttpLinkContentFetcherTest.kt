@@ -606,19 +606,23 @@ class HttpLinkContentFetcherTest {
     }
 
     @Test
-    fun `robots_txt가 서버 오류면 페이지를 요청하지 않는다`() {
-        pages.robots = MockResponse.Builder().code(503).build()
+    fun `robots_txt가 5xx면 페이지를 요청하지 않고 '받을 수 없음' 예외를 던진다`() {
+        for (code in listOf(500, 502, 503)) {
+            pages.robots = MockResponse.Builder().code(code).build()
 
-        val result = fetcher.fetch(localUrl("myblog.example/2026/11/post"))
+            val error = assertFailsWith<AppException>("$code") {
+                fetcher.fetch(localUrl("myblog.example/2026/11/post-$code"))
+            }
 
+            assertEquals(LinkError.LINK_UNAVAILABLE, error.errorCode, "$code")
+        }
         assertEquals(0, pages.pageRequests)
-        assertEquals(FetchMiss.ROBOTS_DISALLOWED, result.miss)
     }
 
     @Test
     fun `robots_txt의 일시 실패는 기억하지 않고 다음 링크에서 다시 받는다`() {
         pages.robots = MockResponse.Builder().code(503).build()
-        fetcher.fetch(localUrl("myblog.example/2026/11/a"))
+        assertFailsWith<AppException> { fetcher.fetch(localUrl("myblog.example/2026/11/a")) }
         pages.robots = MockResponse.Builder().code(404).build()
         web.enqueue(html(200, ARTICLE_HTML))
 
@@ -639,19 +643,19 @@ class HttpLinkContentFetcherTest {
     }
 
     @Test
-    fun `robots_txt가 호출 한도 초과면 페이지를 요청하지 않는다`() {
+    fun `robots_txt가 429면 페이지를 요청하지 않고 '호출 한도' 예외를 던진다`() {
         pages.robots = MockResponse.Builder().code(429).build()
 
-        val result = fetcher.fetch(localUrl("myblog.example/2026/11/post"))
+        val error = assertFailsWith<AppException> { fetcher.fetch(localUrl("myblog.example/2026/11/post")) }
 
+        assertEquals(LinkError.LINK_RATE_LIMITED, error.errorCode)
         assertEquals(0, pages.pageRequests)
-        assertEquals(FetchMiss.ROBOTS_DISALLOWED, result.miss)
     }
 
     @Test
     fun `robots_txt의 호출 한도 초과는 기억하지 않고 다음 링크에서 다시 받는다`() {
         pages.robots = MockResponse.Builder().code(429).build()
-        fetcher.fetch(localUrl("myblog.example/2026/11/a"))
+        assertFailsWith<AppException> { fetcher.fetch(localUrl("myblog.example/2026/11/a")) }
         pages.robots = MockResponse.Builder().code(404).build()
         web.enqueue(html(200, ARTICLE_HTML))
 
@@ -984,12 +988,20 @@ class HttpLinkContentFetcherTest {
     }
 
     @Test
-    fun `robots_txt가 빈 Location으로 넘기면 넘길 주소가 없는 일시 실패로 보고 페이지를 요청하지 않는다`() {
-        pages.robots = MockResponse.Builder().code(301).addHeader("Location", "").build()
+    fun `robots_txt가 새 주소 없이 3xx를 주면 페이지를 요청하지 않고 '받을 수 없음' 예외를 던진다`() {
+        val responses = listOf(
+            MockResponse.Builder().code(301).addHeader("Location", "").build(),
+            MockResponse.Builder().code(302).build(),
+            MockResponse.Builder().code(304).build(),
+        )
 
-        val result = fetcher.fetch(localUrl("myblog.example/post"))
+        for ((i, response) in responses.withIndex()) {
+            pages.robots = response
 
-        assertEquals(FetchMiss.ROBOTS_DISALLOWED, result.miss)
+            val error = assertFailsWith<AppException>("$i") { fetcher.fetch(localUrl("myblog.example/post-$i")) }
+
+            assertEquals(LinkError.LINK_UNAVAILABLE, error.errorCode, "$i")
+        }
         assertEquals(0, pages.pageRequests)
     }
 

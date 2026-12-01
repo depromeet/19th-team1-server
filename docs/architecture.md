@@ -38,7 +38,7 @@
 | 가져오기 | 링크 단건 저장 | 카카오톡·플랫폼 일괄 가져오기(결정 대기 2, 4) |
 | 분석 | 처리 작업 + SQS + 워커, 재시도, LLM 상한. 링크 본문·메타데이터 수집, 텍스트 LLM 분석, 임베딩 | 플랫폼별 수집 범위(결정 대기 1) |
 | 꺼내기 | 인사이트(대시보드 · 컬렉션), 채팅 검색, 열람 로그 | — |
-| 예약 작업 | 멈춘 작업 회수·남은 작업 재발행 | — |
+| 예약 작업 | 멈춘 작업 회수·남은 작업 재발행, 만료된 리프레시 토큰 정리 | — |
 | 인증 | 카카오 로그인, JWT 액세스·리프레시 토큰(응답 본문 전달, 리프레시 로테이션), "현재 사용자" 추상화 | 구글 로그인(결정 대기 5) |
 | 탈퇴 | 카카오 연결 끊기. 데이터는 프리런칭 기간 동안 보관 | 보관 근거·기간·프리런칭 후 처리(결정 대기 11) |
 
@@ -326,7 +326,7 @@ erDiagram
 | 참조하는 쪽 | 대상 | 관계 | 애그리거트 | 대상이 삭제·탈퇴되면 |
 | --- | --- | --- | --- | --- |
 | member_credential.member_id | member | N : 1 | 같은 애그리거트 | 탈퇴 시 `revoked_at` 기록, 행은 보관 |
-| refresh_token.member_id | member | N : 1 | 다른 애그리거트(인증) | 로그아웃하면 그 행, 탈취를 감지하면 회원의 행을 모두 지운다. 묶음(`family_id`) 단위 삭제는 다음 인증 스토리에서 만든다. 탈퇴 처리는 E2-2 |
+| refresh_token.member_id | member | N : 1 | 다른 애그리거트(인증) | 로그아웃하면 그 행, 탈취를 감지하면 같은 묶음(`family_id`)의 행, 탈퇴한 회원의 토큰이 오면 회원의 행을 모두 지운다. 만료된 행은 예약 작업이 지운다. 탈퇴 처리는 E2-2 |
 | saved_item.member_id | member | N : 1 | 다른 애그리거트(ID 참조) | 탈퇴해도 보관 |
 | saved_item_keyword.saved_item_id | saved_item | N : 1 | 같은 애그리거트 | 재분석 때 교체 |
 | saved_item_embedding.saved_item_id | saved_item | 1 : 1 | 같은 애그리거트 | 저장물을 삭제하면 지움. EMBED가 다시 만듦 |
@@ -372,9 +372,9 @@ erDiagram
 | --- | --- | --- | --- |
 | member_id | bigint | N | 참조 member |
 | token_hash | varchar(64) | N | 토큰 원문의 SHA-256(16진수 64자). 원문은 저장하지 않는다 |
-| expires_at | timestamptz | N | 만료될 시각 (발급 뒤 14일). 만료된 행을 지우는 배치는 아래 구현 규칙 |
-| family_id | uuid | N | 한 번의 로그인에서 시작된 토큰 묶음. 로그인하면 새 값, 재발급하면 쓰던 토큰의 값을 물려받는다. 묶음 단위 삭제는 다음 인증 스토리에서 만든다. 지금 탈취 감지는 회원의 토큰을 모두 지운다 |
-| revoked_at | timestamptz | Y | 재발급(로테이션)으로 폐기한 시각. 이 시각부터 유예 시간 안에 다시 오면 새 토큰 쌍을 주고, 지나서 오면 탈취로 본다. 로그아웃·탈취 감지는 기록하지 않고 행을 지운다 |
+| expires_at | timestamptz | N | 만료될 시각 (발급 뒤 14일). 이 시각이 지난 행은 예약 작업이 하루 한 번 지운다 |
+| family_id | uuid | N | 한 번의 로그인에서 시작된 토큰 묶음. 로그인하면 새 값, 재발급하면 쓰던 토큰의 값을 물려받는다. 탈취를 감지하면 같은 묶음의 행만 지우고 다른 로그인(다른 기기)은 그대로 둔다 |
+| revoked_at | timestamptz | Y | 재발급(로테이션)으로 폐기한 시각. 이 시각부터 유예 시간 안에 다시 오면 새 토큰 쌍을 주고, 지나서 오면 탈취로 본다. 로그아웃·탈취 감지는 기록하지 않고 행을 지운다. 폐기된 행도 만료 전에는 탈취 감지에 쓰므로 지우지 않는다 |
 
 #### saved_item
 
@@ -601,10 +601,6 @@ stateDiagram-v2
 - 임베딩 작업은 만든 시점이 아니라 실행하는 시점의 저장물을 읽는다.
 - 확인 · 북마크는 그 컬럼만 바꾸는 UPDATE로 하고 `version`을 건드리지 않는다.
 
-**인증**
-
-- 만료된 리프레시 토큰을 지우는 배치를 둔다.
-
 ### 결정
 
 | # | 결정 | 근거 |
@@ -674,7 +670,7 @@ stateDiagram-v2
 | 인터페이스 (`core`) | 역할 | 구현 (`infra`) |
 | --- | --- | --- |
 | `XxxRepository` | 도메인 모델 저장·조회 | PostgreSQL 구현. 필요하면 다른 DB 구현을 더한다 |
-| `OAuthClient` | 소셜 로그인 인가 코드 → 제공자 사용자 정보 | 제공자별 구현. 지금은 카카오만 (구글은 결정 대기 5) |
+| `OAuthClient` | 소셜 로그인 인가 코드 + 웹 콜백 주소 → 제공자 사용자 정보 | 제공자별 구현. 지금은 카카오만 (구글은 결정 대기 5) |
 | `AccessTokenIssuer` | 액세스 토큰 발급 | HS256 JWT. 검증은 같은 키의 `JwtDecoder` 빈으로 api 의 Resource Server 가 한다 |
 | `ItemAnalyzer` | 저장물 → 요약·카테고리·주제어 | 텍스트 LLM 분석기 |
 | `LlmClient` | LLM 텍스트 생성 | 기본 Claude, 사용량을 다 쓰면 Gemini로 넘어가기로 정했다. 지금 구현은 Gemini(`external/llm/gemini`)뿐이고 Claude 구현과 넘어가는 처리는 다음 스토리에서 만든다 |
@@ -684,7 +680,8 @@ stateDiagram-v2
 
 - **LLM 사용량 상한**(`core`의 `LlmUsageGuard`): LLM 호출은 `LlmService`를 거친다. 상한 검사 → 호출 → 사용량 기록 순서다. 사용자별 상한과 전체 상한을 따로 두고, 단위는 하루(한국 시간 자정 기준)의 입력·출력 토큰 합이다. 넘으면 호출하지 않고 `LLM_LIMIT_EXCEEDED`를 던진다. 벤더 호출 한도 초과(429)는 `LLM_RATE_LIMITED`, 그 밖의 호출 실패는 `LLM_UNAVAILABLE`로 구분한다. 응답에 텍스트가 없어도 사용량이 왔으면 쓴 토큰을 기록한 뒤 `LLM_UNAVAILABLE`로 끝낸다. 상한에 걸린 처리 작업은 재시도하지 않고 실패로 끝낸다(아래 비동기 처리 흐름).
 - **현재 사용자**: 컨트롤러는 `@CurrentMemberId memberId: Long`으로 "현재 사용자 ID"만 받는다. 해석은 `api`의 `web/common/CurrentMemberIdArgumentResolver` 한 곳에서 액세스 토큰의 회원 번호(sub)로 한다. 프로필별 헤더 방식은 두지 않는다. `local`도 카카오 로그인으로 토큰을 받는다.
-- **인증**: 웹은 `Authorization: Bearer <액세스 토큰>`으로 요청한다. 검증은 Spring Security Resource Server(`api/config/SecurityConfig`)가 infra 의 `JwtDecoder` 빈으로 한다. `/actuator/health`, Swagger, `POST /api/v1/auth/**`(로그인·재발급·로그아웃)만 토큰 없이 부르고, 인증 API 에서는 Authorization 헤더를 읽지 않는다. 인증 실패는 401 이고, 만료는 `AUTH_TOKEN_EXPIRED`, 없음·위조는 `AUTH_UNAUTHORIZED`다(`web/common/AuthenticationErrorEntryPoint`). 웹은 만료 코드를 받으면 재발급하고, 재발급이 `AUTH_INVALID_REFRESH_TOKEN`이면 재로그인을 안내한다. 리프레시 토큰은 해시로 찾고(`RefreshTokenRepository.findByTokenHash`), 재발급한 토큰은 쓰던 토큰의 묶음(`familyId`)을 물려받는다. 로그인하면 새 묶음을 시작한다. 재발급으로 폐기된 리프레시 토큰이 다시 오면, 폐기된 지 유예 시간(기본 30초, `AUTH_REFRESH_TOKEN_REUSE_GRACE`) 안이면 동시 재발급으로 보고 새 토큰 쌍을 주고, 지났으면 탈취로 보고 그 회원의 리프레시 토큰을 모두 지운 뒤 401 이다. 로그아웃하면 그 토큰 행을 지우고, 지워진 토큰은 모르는 토큰과 같게 401 이다. 탈퇴한 회원의 리프레시 토큰이 오면 그 회원의 토큰을 모두 지우고 401 이다. 약관 동의·철회 이력은 회원 모델(`Member.termsAgreements`)이 갖고, 로그인 응답의 약관 동의 필요 여부는 회원을 읽어 지금 버전의 필수 약관마다 마지막 기록이 동의인지로 정한다. 동의 기록은 `MemberRepository.appendTermsAgreements`로 뒤에 붙인다.
+- **카카오 로그인**: 웹은 인가 코드와 그 코드를 받은 콜백 주소(`redirectUri`)를 함께 보낸다. 서버는 그 주소가 환경별 허용 목록(`KAKAO_ALLOWED_REDIRECT_URIS`)의 값과 글자 그대로 같을 때만 그 주소로 카카오와 교환한다. 앞부분 일치나 패턴 일치는 쓰지 않는다. 목록에 없으면 카카오를 부르지 않고 400 `AUTH_REDIRECT_URI_NOT_ALLOWED`다. 로컬 웹이 개발 서버로 로그인할 수 있게 하려는 것이다.
+- **인증**: 웹은 `Authorization: Bearer <액세스 토큰>`으로 요청한다. 검증은 Spring Security Resource Server(`api/config/SecurityConfig`)가 infra 의 `JwtDecoder` 빈으로 한다. `/actuator/health`, Swagger, `POST /api/v1/auth/**`(로그인·재발급·로그아웃)만 토큰 없이 부르고, 인증 API 에서는 Authorization 헤더를 읽지 않는다. 인증 실패는 401 이고, 만료는 `AUTH_TOKEN_EXPIRED`, 없음·위조는 `AUTH_UNAUTHORIZED`다(`web/common/AuthenticationErrorEntryPoint`). 웹은 만료 코드를 받으면 재발급하고, 재발급이 `AUTH_INVALID_REFRESH_TOKEN`이면 재로그인을 안내한다. 리프레시 토큰은 해시로 찾고(`RefreshTokenRepository.findByTokenHash`), 재발급한 토큰은 쓰던 토큰의 묶음(`familyId`)을 물려받는다. 로그인하면 새 묶음을 시작한다. 재발급으로 폐기된 리프레시 토큰이 다시 오면, 폐기된 지 유예 시간(기본 30초, `AUTH_REFRESH_TOKEN_REUSE_GRACE`) 안이면 동시 재발급으로 보고 새 토큰 쌍을 주고, 지났으면 탈취로 보고 그 토큰과 같은 묶음의 리프레시 토큰을 모두 지운 뒤 401 이다. 다른 묶음(다른 기기의 로그인)은 그대로 둔다. 로그아웃하면 그 토큰 행을 지우고, 지워진 토큰은 모르는 토큰과 같게 401 이다. 탈퇴한 회원의 리프레시 토큰이 오면 그 회원의 토큰을 모두 지우고 401 이다. 약관 동의·철회 이력은 회원 모델(`Member.termsAgreements`)이 갖고, 로그인 응답의 약관 동의 필요 여부는 회원을 읽어 지금 버전의 필수 약관마다 마지막 기록이 동의인지로 정한다. 동의 기록은 `MemberRepository.appendTermsAgreements`로 뒤에 붙인다.
 - **꺼내기**: 인사이트(대시보드 · 컬렉션)와 채팅 검색이다. 둘 다 저장물 조회와 열람 로그 기록을 공통으로 쓴다. 채팅 검색의 임베딩은 PostgreSQL에 `bytea`로 저장하고 유사도는 앱에서 계산한다.
 
 ### 비동기 처리 흐름
@@ -753,6 +750,7 @@ sequenceDiagram
 | --- | --- |
 | 멈춘 처리 작업 재발행 | 수 분 간격 |
 | 임베딩이 없는 완료 저장물의 임베딩 작업 재생성 | 수 분 간격 |
+| 만료된 리프레시 토큰 삭제 (`RefreshTokenCleanupScheduler`). `expires_at`이 지난 행을 조회 없이 DELETE 한 문장으로 지운다. 폐기된 행도 만료 전에는 남긴다 | 하루 한 번 (`auth.expired-refresh-token-cleanup-interval`) |
 
 집계는 사용자 30명 × 수백 건 규모라 쿼리로 처리한다. 배치 프레임워크는 쓰지 않는다.
 

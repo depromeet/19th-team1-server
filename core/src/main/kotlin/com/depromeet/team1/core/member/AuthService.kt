@@ -23,12 +23,12 @@ class AuthService(
     private val oauthClients: Map<AuthProvider, OAuthClient> = oauthClients.associateBy { it.provider }
 
     /**
-     * 제공자 인가 코드로 로그인한다. 처음 보는 제공자 계정이면 가입시킨다.
+     * 제공자 인가 코드로 로그인한다. [redirectUri] 는 인가 코드를 받은 웹 콜백 주소다. 처음 보는 제공자 계정이면 가입시킨다.
      * 제공자 호출이 있어 트랜잭션을 걸지 않는다. 가입은 저장소 메서드 하나([MemberRepository.signUp])로 커밋한다.
      */
-    fun login(provider: AuthProvider, authorizationCode: String): LoginResult {
+    fun login(provider: AuthProvider, authorizationCode: String, redirectUri: String): LoginResult {
         val client = checkNotNull(oauthClients[provider]) { "로그인 제공자 구현이 없다: $provider" }
-        val user = client.fetchUser(authorizationCode)
+        val user = client.fetchUser(authorizationCode, redirectUri)
 
         val credential = memberRepository.findActiveCredential(user.provider, user.providerUserId)
         val member = if (credential == null) {
@@ -67,7 +67,8 @@ class AuthService(
     /**
      * 리프레시 토큰으로 새 토큰 쌍을 발급하고 쓴 토큰은 폐기한다(로테이션, revoked_at 기록). 새 토큰은 쓴 토큰의 묶음([RefreshToken.familyId])을 물려받는다.
      * 로테이션으로 폐기된 토큰이 다시 오면, 폐기된 지 유예 시간([AuthSettings.refreshTokenReuseGrace]) 안이면
-     * 동시 재발급으로 보고 새 토큰 쌍을 주고, 지났으면 탈취로 보고 그 회원의 리프레시 토큰을 모두 지운 뒤 거절한다.
+     * 동시 재발급으로 보고 새 토큰 쌍을 주고, 지났으면 탈취로 보고 그 토큰의 로그인 묶음([RefreshToken.familyId]) 토큰을 모두 지운 뒤 거절한다.
+     * 다른 로그인 묶음(다른 기기)은 그대로 둔다.
      * 로그아웃·탈취 감지로 지워진 토큰은 모르는 토큰과 같게 거절한다. 탈퇴한 회원이면 그 회원의 토큰을 모두 지우고 거절한다.
      *
      * 트랜잭션을 걸지 않는다. 탈취 감지의 일괄 삭제는 거절 예외와 함께 롤백되면 안 되므로 저장소 메서드가 각각 커밋한다.
@@ -93,14 +94,17 @@ class AuthService(
         refreshTokenRepository.delete(stored.id!!)
     }
 
+    /** 만료된 리프레시 토큰 행을 지우고 지운 수를 돌려준다. 예약 작업이 하루 한 번 부른다. */
+    fun deleteExpiredRefreshTokens(): Int = refreshTokenRepository.deleteExpired(clock.instant())
+
     /** 로테이션으로 이미 폐기된 토큰이 다시 왔다. */
     private fun reissueRotated(stored: RefreshToken, now: Instant): IssuedTokens {
         val revokedAt = checkNotNull(stored.revokedAt)
         if (now.isAfter(revokedAt.plus(settings.refreshTokenReuseGrace))) {
-            val deleted = refreshTokenRepository.deleteAllByMemberId(stored.memberId)
+            val deleted = refreshTokenRepository.deleteAllByFamilyId(stored.familyId)
             throw AppException(
                 AuthError.AUTH_INVALID_REFRESH_TOKEN,
-                "로테이션된 리프레시 토큰 재사용(탈취 감지) id=${stored.id} memberId=${stored.memberId}, 토큰 ${deleted}개 삭제",
+                "로테이션된 리프레시 토큰 재사용(탈취 감지) id=${stored.id} memberId=${stored.memberId}, 같은 묶음 토큰 ${deleted}개 삭제",
             )
         }
         rejectIfExpired(stored, now)

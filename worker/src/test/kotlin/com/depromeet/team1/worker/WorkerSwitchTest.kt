@@ -10,15 +10,25 @@ import com.depromeet.team1.core.job.ProcessingJob
 import com.depromeet.team1.core.job.ProcessingJobService
 import com.depromeet.team1.core.job.TEST_PROCESSING_JOB_SETTINGS
 import com.depromeet.team1.core.job.processingJobService
+import com.depromeet.team1.core.member.AuthService
+import com.depromeet.team1.core.member.AuthSettings
+import com.depromeet.team1.core.member.FakeAccessTokenIssuer
+import com.depromeet.team1.core.member.FakeMemberRepository
+import com.depromeet.team1.core.member.FakeRefreshTokenRepository
+import com.depromeet.team1.core.member.RefreshToken
 import com.depromeet.team1.worker.job.JobReceiveLoop
 import com.depromeet.team1.worker.job.JobWorkerConfig
 import com.depromeet.team1.worker.schedule.JobRepublishScheduler
+import com.depromeet.team1.worker.schedule.RefreshTokenCleanupScheduler
 import com.depromeet.team1.worker.schedule.SchedulingConfig
 import org.junit.jupiter.api.Test
 import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.core.env.MapPropertySource
+import java.time.Duration
 import java.time.Instant
+import java.util.UUID
 import java.util.function.Supplier
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /** 설정 플래그로 받기 루프와 예약 작업을 켜고 끈다. */
@@ -27,6 +37,15 @@ class WorkerSwitchTest {
     private val jobRepository = FakeProcessingJobRepository()
     private val jobQueue = FakeJobQueue()
     private val service = processingJobService(jobRepository, jobQueue, emptyList(), clock)
+    private val refreshTokenRepository = FakeRefreshTokenRepository()
+    private val authService = AuthService(
+        emptyList(),
+        FakeMemberRepository(),
+        refreshTokenRepository,
+        FakeAccessTokenIssuer(),
+        AuthSettings(refreshTokenReuseGrace = Duration.ofSeconds(30)),
+        clock,
+    )
 
     @Test
     fun `WORKER_ENABLED 가 false 면 받기 루프가 뜨지 않는다`() {
@@ -60,13 +79,48 @@ class WorkerSwitchTest {
         }
     }
 
+    @Test
+    fun `SCHEDULER_ENABLED 가 false 면 만료 토큰 정리 예약 작업이 뜨지 않는다`() {
+        context("scheduler.enabled" to "false").use { context ->
+            assertTrue(context.getBeansOfType(RefreshTokenCleanupScheduler::class.java).isEmpty())
+        }
+    }
+
+    @Test
+    fun `SCHEDULER_ENABLED 가 true 면 만료된 리프레시 토큰을 주기적으로 지운다`() {
+        val expired = refreshTokenRepository.save(
+            RefreshToken.create(1, "a".repeat(64), UUID.randomUUID(), clock.instant()),
+        )
+        clock.advance(RefreshToken.VALIDITY)
+        val live = refreshTokenRepository.save(
+            RefreshToken.create(1, "b".repeat(64), UUID.randomUUID(), clock.instant()),
+        )
+
+        context("scheduler.enabled" to "true", "auth.expired-refresh-token-cleanup-interval" to "PT0.05S").use {
+            awaitUntil { refreshTokenRepository.findByTokenHash(expired.tokenHash) == null }
+        }
+
+        assertNotNull(refreshTokenRepository.findByTokenHash(live.tokenHash))
+    }
+
     private fun context(vararg properties: Pair<String, String>): AnnotationConfigApplicationContext =
         AnnotationConfigApplicationContext().apply {
-            val defaults = mapOf("worker.enabled" to "false", "scheduler.enabled" to "false")
+            val defaults = mapOf(
+                "worker.enabled" to "false",
+                "scheduler.enabled" to "false",
+                "job.republish-interval" to "PT1H",
+                "auth.expired-refresh-token-cleanup-interval" to "PT1H",
+            )
             environment.propertySources.addFirst(MapPropertySource("test", defaults + properties.toMap()))
             registerBean(ProcessingJobService::class.java, Supplier { service })
             registerBean(FakeJobQueue::class.java, Supplier { jobQueue })
-            register(JobWorkerConfig::class.java, SchedulingConfig::class.java, JobRepublishScheduler::class.java)
+            registerBean(AuthService::class.java, Supplier { authService })
+            register(
+                JobWorkerConfig::class.java,
+                SchedulingConfig::class.java,
+                JobRepublishScheduler::class.java,
+                RefreshTokenCleanupScheduler::class.java,
+            )
             refresh()
         }
 }

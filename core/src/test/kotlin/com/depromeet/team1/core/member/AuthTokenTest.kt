@@ -104,17 +104,19 @@ class AuthTokenTest {
     }
 
     @Test
-    fun `재발급으로 폐기되고 유예 시간이 지난 토큰이 다시 오면 거절하고 그 회원의 리프레시 토큰을 모두 지운다`() {
-        val login = login()
-        authService.reissue(login.tokens.refreshToken)
-        login("other-device")
+    fun `재발급으로 폐기되고 유예 시간이 지난 토큰이 다시 오면 거절하고 그 로그인 묶음의 토큰만 지운다`() {
+        val familyA = login("device-a")
+        val familyB = login("device-b")
+        val reissuedA = authService.reissue(familyA.tokens.refreshToken)
+        val afterGrace = authServiceAt(NOW.plus(REUSE_GRACE).plusSeconds(1))
 
-        val error = assertFailsWith<AppException> {
-            authServiceAt(NOW.plus(REUSE_GRACE).plusSeconds(1)).reissue(login.tokens.refreshToken)
-        }
+        val error = assertFailsWith<AppException> { afterGrace.reissue(familyA.tokens.refreshToken) }
 
         assertEquals(AuthError.AUTH_INVALID_REFRESH_TOKEN, error.errorCode)
-        assertTrue(refreshTokenRepository.findAll(login.memberId).isEmpty())
+        assertNull(refreshTokenRepository.findByTokenHash(sha256Hex(familyA.tokens.refreshToken)), "폐기된 A 토큰이 남았다")
+        assertNull(refreshTokenRepository.findByTokenHash(sha256Hex(reissuedA.refreshToken)), "재발급한 A 토큰이 남았다")
+        assertActive(familyB.tokens.refreshToken)
+        assertNotNull(afterGrace.reissue(familyB.tokens.refreshToken))
     }
 
     @Test
@@ -122,7 +124,7 @@ class AuthTokenTest {
         val login = login()
         authService.reissue(login.tokens.refreshToken)
         kakao.register("someone", OAuthUser(AuthProvider.KAKAO, "kakao-2", "다른 회원", null))
-        val someone = authService.login(AuthProvider.KAKAO, "someone")
+        val someone = authService.login(AuthProvider.KAKAO, "someone", REDIRECT_URI)
 
         assertFailsWith<AppException> {
             authServiceAt(NOW.plus(REUSE_GRACE).plusSeconds(1)).reissue(login.tokens.refreshToken)
@@ -138,7 +140,7 @@ class AuthTokenTest {
         val afterGrace = authServiceAt(NOW.plus(REUSE_GRACE).plusSeconds(1))
         assertFailsWith<AppException> { afterGrace.reissue(login.tokens.refreshToken) }
         kakao.register("relogin", OAuthUser(AuthProvider.KAKAO, "kakao-1", "나현", null))
-        val relogin = afterGrace.login(AuthProvider.KAKAO, "relogin")
+        val relogin = afterGrace.login(AuthProvider.KAKAO, "relogin", REDIRECT_URI)
 
         val error = assertFailsWith<AppException> { afterGrace.reissue(reissued.refreshToken) }
 
@@ -287,9 +289,32 @@ class AuthTokenTest {
         authService.logout("not-issued-token")
     }
 
-    private fun login(code: String = "code"): LoginResult {
+    @Test
+    fun `만료된 리프레시 토큰만 지우고 만료 전인 토큰은 폐기 여부와 상관없이 남긴다`() {
+        val expired = login("expired")
+        val expiredRevoked = login("expired-revoked")
+        authService.reissue(expiredRevoked.tokens.refreshToken)
+        val validityEnd = NOW.plus(RefreshToken.VALIDITY)
+        val later = authServiceAt(validityEnd.minusSeconds(60))
+        val live = later.login(AuthProvider.KAKAO, register("live"), REDIRECT_URI)
+        val liveRevoked = later.login(AuthProvider.KAKAO, register("live-revoked"), REDIRECT_URI)
+        later.reissue(liveRevoked.tokens.refreshToken)
+
+        val deleted = authServiceAt(validityEnd).deleteExpiredRefreshTokens()
+
+        assertEquals(3, deleted)
+        assertNull(refreshTokenRepository.findByTokenHash(sha256Hex(expired.tokens.refreshToken)))
+        assertNull(refreshTokenRepository.findByTokenHash(sha256Hex(expiredRevoked.tokens.refreshToken)))
+        assertActive(live.tokens.refreshToken)
+        assertNotNull(refreshTokenRepository.findByTokenHash(sha256Hex(liveRevoked.tokens.refreshToken))?.revokedAt)
+    }
+
+    private fun login(code: String = "code"): LoginResult =
+        authService.login(AuthProvider.KAKAO, register(code), REDIRECT_URI)
+
+    private fun register(code: String): String {
         kakao.register(code, OAuthUser(AuthProvider.KAKAO, "kakao-1", "나현", null))
-        return authService.login(AuthProvider.KAKAO, code)
+        return code
     }
 
     private fun withdraw(memberId: Long) {
@@ -312,5 +337,6 @@ class AuthTokenTest {
     companion object {
         private val NOW = Instant.parse("2026-11-21T03:00:00Z")
         private val REUSE_GRACE = Duration.ofSeconds(30)
+        private const val REDIRECT_URI = "https://web.example.com/auth/kakao/callback"
     }
 }

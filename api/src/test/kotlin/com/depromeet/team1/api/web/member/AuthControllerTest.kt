@@ -12,6 +12,7 @@ import com.depromeet.team1.core.member.LoginResult
 import org.junit.jupiter.api.Test
 import org.mockito.BDDMockito.given
 import org.mockito.Mockito.verify
+import org.mockito.Mockito.verifyNoInteractions
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest
 import org.springframework.context.annotation.Import
@@ -34,11 +35,11 @@ class AuthControllerTest {
 
     @Test
     fun `카카오 인가 코드로 로그인하면 토큰과 약관 동의 필요 여부를 준다`() {
-        given(authService.login(AuthProvider.KAKAO, "kakao-code"))
+        given(authService.login(AuthProvider.KAKAO, "kakao-code", REDIRECT_URI))
             .willReturn(LoginResult(memberId = 42, newMember = true, termsAgreementRequired = true, tokens = TOKENS))
 
         mockMvc
-            .perform(json(post("/api/v1/auth/kakao/login"), """{"code":"kakao-code"}"""))
+            .perform(json(post("/api/v1/auth/kakao/login"), """{"code":"kakao-code","redirectUri":"$REDIRECT_URI"}"""))
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.data.memberId").value(42))
             .andExpect(jsonPath("$.data.newMember").value(true))
@@ -52,18 +53,45 @@ class AuthControllerTest {
     @Test
     fun `인가 코드가 비어 있으면 400 으로 응답한다`() {
         mockMvc
-            .perform(json(post("/api/v1/auth/kakao/login"), """{"code":" "}"""))
+            .perform(json(post("/api/v1/auth/kakao/login"), """{"code":" ","redirectUri":"$REDIRECT_URI"}"""))
             .andExpect(status().isBadRequest)
             .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
     }
 
     @Test
+    fun `리다이렉트 URI 가 없거나 비어 있으면 400 INVALID_INPUT 으로 응답한다`() {
+        for (body in listOf("""{"code":"kakao-code"}""", """{"code":"kakao-code","redirectUri":" "}""")) {
+            mockMvc
+                .perform(json(post("/api/v1/auth/kakao/login"), body))
+                .andExpect(status().isBadRequest)
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+        }
+        verifyNoInteractions(authService)
+    }
+
+    @Test
+    fun `허용하지 않은 리다이렉트 URI 면 400 AUTH_REDIRECT_URI_NOT_ALLOWED 로 응답한다`() {
+        given(authService.login(AuthProvider.KAKAO, "kakao-code", "https://evil.example.com/cb"))
+            .willThrow(AppException(AuthError.AUTH_REDIRECT_URI_NOT_ALLOWED, "test"))
+
+        mockMvc
+            .perform(
+                json(
+                    post("/api/v1/auth/kakao/login"),
+                    """{"code":"kakao-code","redirectUri":"https://evil.example.com/cb"}""",
+                ),
+            )
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("AUTH_REDIRECT_URI_NOT_ALLOWED"))
+    }
+
+    @Test
     fun `카카오가 인가 코드를 거절하면 400 AUTH_INVALID_OAUTH_CODE 로 응답한다`() {
-        given(authService.login(AuthProvider.KAKAO, "used-code"))
+        given(authService.login(AuthProvider.KAKAO, "used-code", REDIRECT_URI))
             .willThrow(AppException(AuthError.AUTH_INVALID_OAUTH_CODE, "test"))
 
         mockMvc
-            .perform(json(post("/api/v1/auth/kakao/login"), """{"code":"used-code"}"""))
+            .perform(json(post("/api/v1/auth/kakao/login"), """{"code":"used-code","redirectUri":"$REDIRECT_URI"}"""))
             .andExpect(status().isBadRequest)
             .andExpect(jsonPath("$.code").value("AUTH_INVALID_OAUTH_CODE"))
     }
@@ -106,6 +134,7 @@ class AuthControllerTest {
     ) = request.contentType(MediaType.APPLICATION_JSON).content(body)
 
     companion object {
+        private const val REDIRECT_URI = "https://web.example.com/auth/kakao/callback"
         private val TOKENS = IssuedTokens(
             accessToken = "access",
             accessTokenExpiresAt = Instant.parse("2026-11-21T03:30:00Z"),

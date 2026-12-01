@@ -12,6 +12,12 @@ data class KakaoLoginRequest(
     @Schema(description = "카카오가 리다이렉트 URI 로 넘겨준 인가 코드")
     @NotBlank
     val code: String,
+    @Schema(
+        description = "인가 코드를 받은 웹 콜백 주소. 인가 요청에 쓴 값과 같아야 하고, 서버 환경별 허용 목록에 글자 그대로 있어야 한다",
+        example = "https://web.example.com/auth/kakao/callback",
+    )
+    @NotBlank
+    val redirectUri: String,
 )
 
 /**

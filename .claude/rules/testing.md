@@ -20,7 +20,6 @@ paths:
 - 목(Mockito)은 컨트롤러 테스트에서 서비스를 대신할 때만 쓴다.
 - 쿼리는 실제 PostgreSQL(`PostgreSqlContainerConfiguration`)에서 실행해 검증한다. `EntityManager`나 Spring Data 리포지토리를 목으로 만들지 않는다. H2를 쓰지 않는다.
 - 외부 연동 클라이언트는 가짜 HTTP 서버로 테스트한다. 실제 LLM을 호출하지 않는다.
-  - 예외: 링크 수집기의 NAT64 테스트(`NAT64로 감싼 공인 IPv4는 위험한 주소로 보지 않는다`)는 문서용 IP(203.0.113.0/24)로 실제 연결을 시도한다. 가짜 서버는 localhost 라 NAT64 주소로 띄울 수 없어서다. 받는 서버가 없어 연결 실패로 끝난다.
 
 ## 가짜 구현과 공용 도구
 

@@ -45,4 +45,7 @@ dependencies {
     testFixturesImplementation("org.springframework:spring-jdbc")
     testFixturesApi("org.springframework.boot:spring-boot-testcontainers")
     testFixturesApi("org.testcontainers:testcontainers-postgresql")
+    // 링크 수집기 테스트의 가짜 DNS 해석기·가짜 서버 응답 규칙(external/link)
+    testFixturesApi("org.apache.httpcomponents.client5:httpclient5")
+    testFixturesApi(libs.mockwebserver)
 }

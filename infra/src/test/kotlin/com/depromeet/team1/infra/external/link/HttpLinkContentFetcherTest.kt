@@ -8,10 +8,8 @@ import com.depromeet.team1.core.item.LinkError
 import com.depromeet.team1.core.item.Platform
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
-import mockwebserver3.QueueDispatcher
 import mockwebserver3.RecordedRequest
 import okio.Buffer
-import org.apache.hc.client5.http.DnsResolver
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -21,11 +19,9 @@ import java.net.ServerSocket
 import java.nio.charset.Charset
 import java.time.Duration
 import java.time.Instant
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
@@ -43,7 +39,7 @@ class HttpLinkContentFetcherTest {
         web.start()
         fetcher = HttpLinkContentFetcher(
             LinkFetchProperties(youtubeOembedUrl = youtube.url("/oembed").toString(), userAgent = TEST_USER_AGENT),
-            dnsResolver = AllHostsToLoopback,
+            dnsResolver = FakeDnsResolver(),
             allowLocalServer = true,
             clock = clock,
         )
@@ -153,7 +149,7 @@ class HttpLinkContentFetcherTest {
                 youtubeOembedUrl = youtube.url("/oembed").toString(),
                 readTimeout = Duration.ofMillis(200),
             ),
-            dnsResolver = AllHostsToLoopback,
+            dnsResolver = FakeDnsResolver(),
         )
         youtube.enqueue(json(200, OEMBED_BODY).newBuilder().headersDelay(2, TimeUnit.SECONDS).build())
 
@@ -524,7 +520,7 @@ class HttpLinkContentFetcherTest {
                 youtubeOembedUrl = youtube.url("/oembed").toString(),
                 readTimeout = Duration.ofMillis(200),
             ),
-            dnsResolver = AllHostsToLoopback,
+            dnsResolver = FakeDnsResolver(),
             allowLocalServer = true,
         )
         web.enqueue(html(200, ARTICLE_HTML).newBuilder().headersDelay(2, TimeUnit.SECONDS).build())
@@ -580,9 +576,11 @@ class HttpLinkContentFetcherTest {
         fetcher.fetch(localUrl("myblog.example/2026/11/a"))
         clock.advance(Duration.ofHours(23))
         fetcher.fetch(localUrl("myblog.example/2026/11/b"))
+        val within24Hours = pages.robotsRequests
         clock.advance(Duration.ofHours(1))
         fetcher.fetch(localUrl("myblog.example/2026/11/c"))
 
+        assertEquals(1, within24Hours)
         assertEquals(2, pages.robotsRequests)
     }
 
@@ -983,7 +981,7 @@ class HttpLinkContentFetcherTest {
     fun `robots_txt가 내부 IP로 해석되는 호스트로 넘기면 따라가지 않고 robots_txt가 없는 것으로 본다`() {
         val guarded = HttpLinkContentFetcher(
             LinkFetchProperties(userAgent = TEST_USER_AGENT),
-            dnsResolver = LoopbackExcept(internalHost = "internal.example"),
+            dnsResolver = FakeDnsResolver().apply { register("internal.example", InetAddress.getByName("10.0.0.5")) },
             allowLocalServer = true,
         )
         pages.robotsByHost["myblog.example"] = redirect(localUrl("internal.example/robots.txt"))
@@ -1045,7 +1043,11 @@ class HttpLinkContentFetcherTest {
 
     @Test
     fun `호스트가 사설망 IP로 해석되면 요청하지 않고 위험한 주소 누락을 돌려준다`() {
-        val guarded = HttpLinkContentFetcher(LinkFetchProperties(), dnsResolver = ResolvesTo("10.0.0.1"))
+        val guarded =
+            HttpLinkContentFetcher(
+                LinkFetchProperties(),
+                dnsResolver = FakeDnsResolver(listOf(InetAddress.getByName("10.0.0.1"))),
+            )
 
         val result = guarded.fetch("http://blog.example/post")
 
@@ -1070,7 +1072,11 @@ class HttpLinkContentFetcherTest {
         )
 
         for (ip in ips) {
-            val guarded = HttpLinkContentFetcher(LinkFetchProperties(), dnsResolver = ResolvesTo(ip))
+            val guarded =
+                HttpLinkContentFetcher(
+                    LinkFetchProperties(),
+                    dnsResolver = FakeDnsResolver(listOf(InetAddress.getByName(ip))),
+                )
 
             val result = guarded.fetch("http://blog.example/post")
 
@@ -1080,7 +1086,8 @@ class HttpLinkContentFetcherTest {
 
     @Test
     fun `http·https가 아니거나 80·443이 아닌 포트이거나 사용자 정보가 든 주소는 요청하지 않는다`() {
-        val guarded = HttpLinkContentFetcher(LinkFetchProperties(), dnsResolver = NeverResolves)
+        val dns = FakeDnsResolver()
+        val guarded = HttpLinkContentFetcher(LinkFetchProperties(), dnsResolver = dns)
         val urls = listOf(
             "ftp://blog.example/post",
             "file:///etc/passwd",
@@ -1097,6 +1104,8 @@ class HttpLinkContentFetcherTest {
 
             assertEquals(FetchMiss.UNSAFE_ADDRESS, result.miss, url)
         }
+        // 주소 형태 검사에서 막혀 DNS 까지 오지 않는다. 오면 루프백이 내부 주소라 결과는 같아도 다른 검사에서 막힌 것이다.
+        assertEquals(emptyList(), dns.resolvedHosts)
     }
 
     @Test
@@ -1118,7 +1127,8 @@ class HttpLinkContentFetcherTest {
 
     @Test
     fun `주소에 쓸 수 없는 글자가 들어 있어 주소로 읽히지 않으면 요청하지 않고 위험한 주소 누락을 돌려준다`() {
-        val guarded = HttpLinkContentFetcher(LinkFetchProperties(), dnsResolver = NeverResolves)
+        val dns = FakeDnsResolver()
+        val guarded = HttpLinkContentFetcher(LinkFetchProperties(), dnsResolver = dns)
         val urls = listOf(
             "http://blog.example/a b",
             "http://blog.example/a|b",
@@ -1131,6 +1141,8 @@ class HttpLinkContentFetcherTest {
 
             assertEquals(FetchMiss.UNSAFE_ADDRESS, result.miss, url)
         }
+        // 주소 형태 검사에서 막혀 DNS 까지 오지 않는다. 오면 루프백이 내부 주소라 결과는 같아도 다른 검사에서 막힌 것이다.
+        assertEquals(emptyList(), dns.resolvedHosts)
     }
 
     @Test
@@ -1165,20 +1177,27 @@ class HttpLinkContentFetcherTest {
     @Test
     fun `NAT64로 감싼 공인 IPv4는 위험한 주소로 보지 않는다`() {
         // IPv6 전용 망의 DNS64 는 IPv4 전용 사이트를 64:ff9b::/96 주소로 돌려준다. 안의 IPv4 는 203.0.113.10(문서용)이다.
-        // 가짜 서버로 돌릴 수 없는 주소라 실제로 연결을 시도한다. 문서용 주소라 받는 서버는 없고, 연결 시간 제한만큼 기다릴 수 있다.
-        val guarded = HttpLinkContentFetcher(LinkFetchProperties(), dnsResolver = ResolvesTo("64:ff9b::cb00:710a"))
+        // 연결 전 검사는 해석한 IP 를 모두 본다. 통과하면 HttpClient 가 앞의 가짜 서버로 연결하므로 NAT64 주소로는 연결하지 않는다.
+        val guarded = HttpLinkContentFetcher(
+            LinkFetchProperties(userAgent = TEST_USER_AGENT),
+            dnsResolver = FakeDnsResolver(
+                listOf(InetAddress.getLoopbackAddress(), InetAddress.getByName("64:ff9b::cb00:710a")),
+            ),
+            allowLocalServer = true,
+        )
+        web.enqueue(html(200, ARTICLE_HTML))
 
-        // 막히지 않으면 연결을 시도하다 실패한다. 연결 실패는 '받을 수 없음' 예외라 예외도 받아 준다.
-        val miss = runCatching { guarded.fetch("http://news.example/a").miss }.getOrNull()
+        val result = guarded.fetch(localUrl("news.example/a"))
 
-        assertNotEquals(FetchMiss.UNSAFE_ADDRESS, miss)
+        assertNull(result.miss)
+        assertEquals(1, pages.pageRequests)
     }
 
     @Test
     fun `IPv6 객체로 온 IPv4-mapped 주소도 안의 IPv4로 검사한다`() {
         // 문자열이 아닌 바이트로 만들면 JDK 가 IPv4 로 바꾸지 않는다. ::ffff:169.254.169.254
         val mapped = Inet6Address.getByAddress(null, ByteArray(10) + byteArrayOf(-1, -1, -87, -2, -87, -2), null)
-        val guarded = HttpLinkContentFetcher(LinkFetchProperties(), dnsResolver = ResolvesTo(mapped))
+        val guarded = HttpLinkContentFetcher(LinkFetchProperties(), dnsResolver = FakeDnsResolver(listOf(mapped)))
 
         val result = guarded.fetch("http://blog.example/post")
 
@@ -1193,7 +1212,7 @@ class HttpLinkContentFetcherTest {
         }
     }
 
-    /** `호스트/경로` 를 가짜 서버 포트의 주소로 만든다. 호스트는 [AllHostsToLoopback] 이 가짜 서버로 보낸다. */
+    /** `호스트/경로` 를 가짜 서버 포트의 주소로 만든다. 호스트는 [FakeDnsResolver] 가 가짜 서버로 보낸다. */
     private fun localUrl(hostAndPath: String): String =
         "http://${hostAndPath.substringBefore('/')}:${web.port}/${hostAndPath.substringAfter('/', "")}"
 
@@ -1281,64 +1300,5 @@ class HttpLinkContentFetcherTest {
               </body>
             </html>
         """.trimIndent()
-    }
-
-    /** 주소 형태 검사에서 막혀 DNS 까지 오지 않아야 하는 테스트에 쓴다. 불리면 테스트가 실패한다. */
-    private object NeverResolves : DnsResolver {
-        override fun resolve(host: String): Array<InetAddress> = throw AssertionError("DNS 를 해석하면 안 된다: $host")
-
-        override fun resolveCanonicalHostname(host: String): String = throw AssertionError("DNS 를 해석하면 안 된다: $host")
-    }
-
-    /** [internalHost] 만 사설망 IP 로, 나머지 호스트는 가짜 서버가 있는 127.0.0.1 로 해석한다. */
-    private class LoopbackExcept(private val internalHost: String) : DnsResolver {
-        override fun resolve(host: String): Array<InetAddress> =
-            arrayOf(if (host == internalHost) InetAddress.getByName("10.0.0.5") else InetAddress.getLoopbackAddress())
-
-        override fun resolveCanonicalHostname(host: String): String = host
-    }
-
-    /** 모든 호스트를 [address] 로 해석한다. 차단되지 않으면 그 IP 로 연결을 시도한다. */
-    private class ResolvesTo(private val address: InetAddress) : DnsResolver {
-        constructor(ip: String) : this(InetAddress.getByName(ip))
-
-        override fun resolve(host: String): Array<InetAddress> = arrayOf(address)
-
-        override fun resolveCanonicalHostname(host: String): String = host
-    }
-
-    /**
-     * `/robots.txt` 에는 [robotsByHost] 에 그 호스트의 응답이 있으면 그것으로, 없으면 [robots] 로 답한다(기본 404, 모두 허용).
-     * 나머지 요청에는 넣어 둔 응답을 차례로 준다.
-     */
-    private class RobotsThenQueue : QueueDispatcher() {
-        @Volatile
-        var robots: MockResponse = MockResponse.Builder().code(404).build()
-
-        val robotsByHost = ConcurrentHashMap<String, MockResponse>()
-
-        @Volatile
-        var pageRequests = 0
-            private set
-
-        @Volatile
-        var robotsRequests = 0
-            private set
-
-        override fun dispatch(request: RecordedRequest): MockResponse {
-            if (request.url.encodedPath == "/robots.txt") {
-                robotsRequests++
-                return robotsByHost[request.url.host] ?: robots
-            }
-            pageRequests++
-            return super.dispatch(request)
-        }
-    }
-
-    /** 모든 호스트를 가짜 서버가 있는 127.0.0.1 로 보낸다. 실제 사이트로는 요청이 나가지 않는다. */
-    private object AllHostsToLoopback : DnsResolver {
-        override fun resolve(host: String): Array<InetAddress> = arrayOf(InetAddress.getLoopbackAddress())
-
-        override fun resolveCanonicalHostname(host: String): String = host
     }
 }

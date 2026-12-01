@@ -9,8 +9,8 @@ import jakarta.persistence.Table
 import java.time.Instant
 
 @Entity
-@Table(name = "conversation")
-class ConversationJpaEntity(
+@Table(name = "chat")
+class ChatJpaEntity(
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     val id: Long?,

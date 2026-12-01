@@ -31,7 +31,11 @@ class MemberJpaEntity(
     val createdAt: Instant,
     val updatedAt: Instant,
     val withdrawnAt: Instant?,
-    /** 약관 동의 이력. 한 건이 {"type", "version", "agreedAt"(UTC ISO-8601)} 인 json 배열이다. */
+    /**
+     * 약관 동의·철회 이력. 한 건이 {"type", "version", "action", "at"(UTC ISO-8601)} 인 json 배열이다.
+     * 회원 행을 저장할 때 덮어쓰지 않도록 삽입할 때만 쓴다. 더하는 것은 [MemberJpaRepository.appendTermsAgreements] 다.
+     */
+    @Column(updatable = false)
     @JdbcTypeCode(SqlTypes.JSON)
     val termsAgreements: List<Map<String, String>>,
 )

@@ -46,9 +46,9 @@ class AuthTokenTest {
         val result = login()
 
         val stored = refreshTokenRepository.findAll(result.memberId).single()
-        assertEquals(sha256Hex(result.tokens.refreshToken), stored.token)
-        assertNotEquals(result.tokens.refreshToken, stored.token)
-        assertEquals(NOW.plus(Duration.ofDays(14)), stored.expiredAt)
+        assertEquals(sha256Hex(result.tokens.refreshToken), stored.tokenHash)
+        assertNotEquals(result.tokens.refreshToken, stored.tokenHash)
+        assertEquals(NOW.plus(Duration.ofDays(14)), stored.expiresAt)
     }
 
     @Test
@@ -99,7 +99,7 @@ class AuthTokenTest {
         assertEquals("access:${login.memberId}:${later.epochSecond}", reissued.accessToken)
         assertEquals(later.plus(Duration.ofDays(14)), reissued.refreshTokenExpiresAt)
         assertNotEquals(login.tokens.refreshToken, reissued.refreshToken)
-        assertEquals(later, refreshTokenRepository.findByToken(sha256Hex(login.tokens.refreshToken))?.revokedAt)
+        assertEquals(later, refreshTokenRepository.findByTokenHash(sha256Hex(login.tokens.refreshToken))?.revokedAt)
         assertActive(reissued.refreshToken)
     }
 
@@ -249,7 +249,7 @@ class AuthTokenTest {
 
         authService.logout(login.tokens.refreshToken)
 
-        assertNull(refreshTokenRepository.findByToken(sha256Hex(login.tokens.refreshToken)))
+        assertNull(refreshTokenRepository.findByTokenHash(sha256Hex(login.tokens.refreshToken)))
     }
 
     @Test
@@ -299,12 +299,12 @@ class AuthTokenTest {
 
     /** 토큰 행이 남아 있고 폐기되지 않았다. */
     private fun assertActive(refreshToken: String) {
-        val stored = assertNotNull(refreshTokenRepository.findByToken(sha256Hex(refreshToken)), "토큰 행이 없다")
+        val stored = assertNotNull(refreshTokenRepository.findByTokenHash(sha256Hex(refreshToken)), "토큰 행이 없다")
         assertNull(stored.revokedAt, "토큰이 폐기됐다")
     }
 
     private fun familyIdOf(refreshToken: String): UUID =
-        assertNotNull(refreshTokenRepository.findByToken(sha256Hex(refreshToken)), "토큰 행이 없다").familyId
+        assertNotNull(refreshTokenRepository.findByTokenHash(sha256Hex(refreshToken)), "토큰 행이 없다").familyId
 
     private fun sha256Hex(value: String): String =
         MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).joinToString("") { "%02x".format(it) }

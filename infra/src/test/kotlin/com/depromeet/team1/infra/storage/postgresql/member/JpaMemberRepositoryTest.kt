@@ -1,17 +1,21 @@
 package com.depromeet.team1.infra.storage.postgresql.member
 
-import com.depromeet.team1.core.item.Category
 import com.depromeet.team1.core.member.AuthProvider
 import com.depromeet.team1.core.member.Member
 import com.depromeet.team1.core.member.MemberCredential
-import com.depromeet.team1.core.member.MemberInterestCategory
 import com.depromeet.team1.core.member.MemberRepository
+import com.depromeet.team1.core.member.TermsAction
 import com.depromeet.team1.core.member.TermsAgreement
 import com.depromeet.team1.core.member.TermsType
 import com.depromeet.team1.infra.storage.postgresql.StorageTest
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.dao.DataIntegrityViolationException
+import java.time.Instant
+import java.util.concurrent.Callable
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
@@ -54,17 +58,6 @@ class JpaMemberRepositoryTest : StorageTest() {
     }
 
     @Test
-    fun `관심 카테고리를 저장하고 회원별로 조회한다`() {
-        val memberId = memberRepository.save(Member.create("나현", null, NOW)).id!!
-        memberRepository.saveInterestCategory(MemberInterestCategory(memberId, Category.PLACE, NOW))
-        memberRepository.saveInterestCategory(MemberInterestCategory(memberId, Category.CONTENT, NOW))
-
-        val found = memberRepository.findInterestCategories(memberId)
-
-        assertEquals(setOf(Category.PLACE, Category.CONTENT), found.map { it.category }.toSet())
-    }
-
-    @Test
     fun `제공자 계정으로 연결을 끊지 않은 로그인 수단을 찾는다`() {
         val oldMemberId = memberRepository.save(Member.create("예전", null, NOW)).id!!
         memberRepository.saveCredential(
@@ -99,42 +92,97 @@ class JpaMemberRepositoryTest : StorageTest() {
     }
 
     @Test
-    fun `약관 동의가 회원 행에 쌓이고 다시 읽힌다`() {
-        val member = memberRepository.save(Member.create("나현", null, NOW))
-        val later = NOW.plusSeconds(60)
-        memberRepository.save(member.agreeToTerms(setOf(TermsType.SERVICE), NOW))
+    fun `약관 동의 철회 다시 동의를 회원 행에 쌓고 마지막 기록으로 판단한다`() {
+        val memberId = memberRepository.save(Member.create("나현", null, NOW)).id!!
+        val agreedOnce =
+            listOf(record(TermsType.SERVICE, TermsAction.AGREED, 0), record(TermsType.PRIVACY, TermsAction.AGREED, 0))
+        memberRepository.appendTermsAgreements(memberId, agreedOnce, NOW)
+        memberRepository.appendTermsAgreements(
+            memberId,
+            listOf(record(TermsType.SERVICE, TermsAction.WITHDRAWN, 60)),
+            NOW,
+        )
+        val withdrawn = memberRepository.findById(memberId)!!
 
-        val agreed = memberRepository.save(
-            memberRepository.findById(member.id!!)!!.agreeToTerms(setOf(TermsType.SERVICE, TermsType.PRIVACY), later),
+        memberRepository.appendTermsAgreements(
+            memberId,
+            listOf(record(TermsType.SERVICE, TermsAction.AGREED, 120)),
+            LATER,
         )
 
+        val agreedAgain = memberRepository.findById(memberId)!!
+        assertEquals(setOf(TermsType.SERVICE), withdrawn.missingRequiredTerms())
+        assertEquals(emptySet(), agreedAgain.missingRequiredTerms())
         assertEquals(
-            listOf(
-                TermsAgreement(TermsType.SERVICE, TermsType.SERVICE.currentVersion, NOW),
-                TermsAgreement(TermsType.PRIVACY, TermsType.PRIVACY.currentVersion, later),
-            ),
-            memberRepository.findById(member.id!!)!!.termsAgreements,
+            agreedOnce + record(TermsType.SERVICE, TermsAction.WITHDRAWN, 60) +
+                record(TermsType.SERVICE, TermsAction.AGREED, 120),
+            agreedAgain.termsAgreements,
         )
-        assertEquals(agreed, memberRepository.findById(member.id!!))
+        assertEquals(LATER, agreedAgain.updatedAt)
     }
 
     @Test
-    fun `약관 동의는 종류와 버전과 UTC 동의 시각을 json 으로 저장한다`() {
-        val member = memberRepository.save(Member.create("나현", null, NOW).agreeToTerms(setOf(TermsType.SERVICE), NOW))
+    fun `약관 기록은 종류와 버전과 동작과 UTC 시각을 json 으로 저장한다`() {
+        val memberId = memberRepository.save(Member.create("나현", null, NOW)).id!!
+
+        memberRepository.appendTermsAgreements(memberId, listOf(record(TermsType.SERVICE, TermsAction.AGREED, 0)), NOW)
 
         val stored = jdbcTemplate.queryForMap(
             """
             select terms_agreements -> 0 ->> 'type' as type, terms_agreements -> 0 ->> 'version' as version,
-                   terms_agreements -> 0 ->> 'agreedAt' as agreed_at, jsonb_array_length(terms_agreements) as size
+                   terms_agreements -> 0 ->> 'action' as action, terms_agreements -> 0 ->> 'at' as at,
+                   jsonb_array_length(terms_agreements) as size
             from member where id = ?
             """.trimIndent(),
-            member.id,
+            memberId,
         )
-
         assertEquals("SERVICE", stored["type"])
         assertEquals(TermsType.SERVICE.currentVersion, stored["version"])
-        assertEquals("2026-11-21T03:00:00Z", stored["agreed_at"])
+        assertEquals("AGREED", stored["action"])
+        assertEquals("2026-11-21T03:00:00Z", stored["at"])
         assertEquals(1, stored["size"])
+    }
+
+    @Test
+    fun `약관 기록을 동시에 붙여도 둘 다 남는다`() {
+        val memberId = memberRepository.save(Member.create("나현", null, NOW)).id!!
+        val records =
+            listOf(record(TermsType.SERVICE, TermsAction.AGREED, 0), record(TermsType.PRIVACY, TermsAction.AGREED, 0))
+        val ready = CountDownLatch(1)
+        val executor = Executors.newFixedThreadPool(records.size)
+
+        try {
+            val futures = records.map { record ->
+                executor.submit(
+                    Callable {
+                        ready.await()
+                        memberRepository.appendTermsAgreements(memberId, listOf(record), NOW)
+                    },
+                )
+            }
+            ready.countDown()
+            futures.forEach { assertEquals(1, it.get(10, TimeUnit.SECONDS)) }
+        } finally {
+            executor.shutdownNow()
+        }
+
+        assertEquals(records.toSet(), memberRepository.findById(memberId)!!.termsAgreements.toSet())
+    }
+
+    @Test
+    fun `회원을 다시 저장해도 약관 기록은 바뀌지 않는다`() {
+        val member = memberRepository.save(Member.create("나현", null, NOW))
+        memberRepository.appendTermsAgreements(
+            member.id!!,
+            listOf(record(TermsType.SERVICE, TermsAction.AGREED, 0)),
+            NOW,
+        )
+
+        memberRepository.save(member.copy(nickname = "바뀐 닉네임", updatedAt = LATER))
+
+        val found = memberRepository.findById(member.id!!)!!
+        assertEquals("바뀐 닉네임", found.nickname)
+        assertEquals(listOf(record(TermsType.SERVICE, TermsAction.AGREED, 0)), found.termsAgreements)
     }
 
     @Test
@@ -142,5 +190,12 @@ class JpaMemberRepositoryTest : StorageTest() {
         val member = memberRepository.save(Member.create("나현", null, NOW))
 
         assertEquals(emptyList(), memberRepository.findById(member.id!!)!!.termsAgreements)
+    }
+
+    private fun record(type: TermsType, action: TermsAction, secondsAfter: Long) =
+        TermsAgreement(type, type.currentVersion, action, NOW.plusSeconds(secondsAfter))
+
+    companion object {
+        private val LATER: Instant = StorageTest.NOW.plusSeconds(600)
     }
 }

@@ -45,7 +45,7 @@ class SavedItemTest {
 
     @Test
     fun `임베딩 차원은 벡터 길이다`() {
-        val embedding = SavedItemEmbedding(1, 1, floatArrayOf(1f, 2f), "model", NOW)
+        val embedding = SavedItemEmbedding(1, 1, floatArrayOf(1f, 2f), "model", 0, NOW)
 
         assertEquals(2, embedding.dimension)
     }

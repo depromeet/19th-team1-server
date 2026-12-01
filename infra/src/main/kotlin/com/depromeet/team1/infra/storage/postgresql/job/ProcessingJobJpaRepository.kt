@@ -14,20 +14,20 @@ import java.time.Instant
  */
 interface ProcessingJobJpaRepository : JpaRepository<ProcessingJobJpaEntity, Long> {
     /**
-     * 전이 1. 진행 중인 ANALYZE 작업이 있으면 부분 유일 인덱스(uk_processing_job_active_analyze)에 걸려 삽입하지 않고 null.
-     * EMBED 는 그 인덱스 대상이 아니라 항상 삽입된다.
+     * 전이 1. 부분 유일 인덱스에 걸리면 삽입하지 않고 null. 진행 중(PENDING·QUEUED·RUNNING)인 ANALYZE 작업이 있으면
+     * uk_processing_job_active_analyze, 대기 중(PENDING·QUEUED)인 EMBED 작업이 있으면 uk_processing_job_pending_embed 에 걸린다.
+     * 두 부분 인덱스를 한 ON CONFLICT 대상으로 적을 수 없어 대상을 적지 않는다. 이 테이블의 유일 제약은 PK 와 이 둘뿐이다.
      */
     @Query(
         value = """
             insert into processing_job (saved_item_id, job_type, reason, status, attempt_count, status_changed_at, created_at)
             values (:savedItemId, :jobType, :reason, 'PENDING', 0, :now, :now)
-            on conflict (saved_item_id) where job_type = 'ANALYZE' and status in ('PENDING', 'QUEUED', 'RUNNING')
-            do nothing
+            on conflict do nothing
             returning id
         """,
         nativeQuery = true,
     )
-    fun insertIfNoActiveAnalyze(
+    fun insertIfNoDuplicate(
         @Param("savedItemId") savedItemId: Long,
         @Param("jobType") jobType: String,
         @Param("reason") reason: String,

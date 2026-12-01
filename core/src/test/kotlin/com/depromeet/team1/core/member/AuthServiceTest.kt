@@ -111,7 +111,31 @@ class AuthServiceTest {
                 Triple(TermsType.SERVICE, TermsType.SERVICE.currentVersion, NOW),
                 Triple(TermsType.PRIVACY, TermsType.PRIVACY.currentVersion, NOW),
             ),
-            termsAgreements(memberId).map { Triple(it.type, it.version, it.agreedAt) }.toSet(),
+            termsAgreements(memberId).map { Triple(it.type, it.version, it.at) }.toSet(),
+        )
+        assertTrue(termsAgreements(memberId).all { it.action == TermsAction.AGREED })
+        assertEquals(NOW, memberRepository.findById(memberId)!!.updatedAt)
+    }
+
+    @Test
+    fun `동의를 철회한 필수 약관은 다음 로그인에서 다시 동의해야 하고 다시 동의하면 기록을 더한다`() {
+        kakao.register("first", OAuthUser(AuthProvider.KAKAO, "kakao-1", "나현", null))
+        kakao.register("second", OAuthUser(AuthProvider.KAKAO, "kakao-1", "나현", null))
+        val memberId = authService.login(AuthProvider.KAKAO, "first").memberId
+        authService.agreeToTerms(memberId, setOf(TermsType.SERVICE, TermsType.PRIVACY))
+        memberRepository.appendTermsAgreements(
+            memberId,
+            listOf(TermsAgreement(TermsType.SERVICE, TermsType.SERVICE.currentVersion, TermsAction.WITHDRAWN, NOW)),
+            NOW,
+        )
+
+        val result = authService.login(AuthProvider.KAKAO, "second")
+        authService.agreeToTerms(memberId, setOf(TermsType.SERVICE, TermsType.PRIVACY))
+
+        assertTrue(result.termsAgreementRequired)
+        assertEquals(
+            listOf(TermsAction.AGREED, TermsAction.AGREED, TermsAction.WITHDRAWN, TermsAction.AGREED),
+            termsAgreements(memberId).map { it.action },
         )
     }
 

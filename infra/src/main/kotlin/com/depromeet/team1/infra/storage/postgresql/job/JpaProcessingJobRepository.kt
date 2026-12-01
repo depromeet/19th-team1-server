@@ -14,7 +14,7 @@ class JpaProcessingJobRepository(private val jobJpaRepository: ProcessingJobJpaR
     @Transactional
     override fun create(job: ProcessingJob): ProcessingJob? {
         require(job.id == null && job.status == JobStatus.PENDING && job.attemptCount == 0) { "새 작업만 만든다" }
-        val id = jobJpaRepository.insertIfNoActiveAnalyze(
+        val id = jobJpaRepository.insertIfNoDuplicate(
             savedItemId = job.savedItemId,
             jobType = job.jobType.name,
             reason = job.reason.name,

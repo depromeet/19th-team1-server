@@ -13,13 +13,16 @@ import com.depromeet.team1.core.item.SavedItemRepository
 import com.depromeet.team1.infra.storage.postgresql.StorageTest
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
+import java.sql.Timestamp
 import java.time.Instant
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class JpaSavedItemRepositoryTest : StorageTest() {
     @Autowired
@@ -154,23 +157,71 @@ class JpaSavedItemRepositoryTest : StorageTest() {
         val id = savedItemRepository.insert(newItem()).id
         val vector = floatArrayOf(0.1f, -2.5f, 3.0f)
 
-        savedItemRepository.saveEmbedding(SavedItemEmbedding(id, 1, vector, "embed-model", NOW))
+        val saved = savedItemRepository.saveEmbedding(SavedItemEmbedding(id, 1, vector, "embed-model", 2, NOW))
 
+        assertTrue(saved)
         val found = assertNotNull(savedItemRepository.findEmbedding(id))
         assertContentEquals(vector, found.vector)
         assertEquals(3, found.dimension)
+        assertEquals(2, found.savedItemVersion)
     }
 
     @Test
-    fun `임베딩을 다시 만들면 덮어쓴다`() {
+    fun `더 높은 저장물 버전으로 임베딩을 다시 만들면 덮어쓴다`() {
         val id = savedItemRepository.insert(newItem()).id
-        savedItemRepository.saveEmbedding(SavedItemEmbedding(id, 1, floatArrayOf(1f), "old", NOW))
+        savedItemRepository.saveEmbedding(SavedItemEmbedding(id, 1, floatArrayOf(1f), "old", 1, NOW))
 
-        savedItemRepository.saveEmbedding(SavedItemEmbedding(id, 1, floatArrayOf(2f, 3f), "new", NOW))
+        val saved = savedItemRepository.saveEmbedding(SavedItemEmbedding(id, 1, floatArrayOf(2f, 3f), "new", 2, NOW))
 
+        assertTrue(saved)
         val found = assertNotNull(savedItemRepository.findEmbedding(id))
         assertContentEquals(floatArrayOf(2f, 3f), found.vector)
         assertEquals("new", found.embeddingModel)
+        assertEquals(2, found.savedItemVersion)
+    }
+
+    @Test
+    fun `더 낮거나 같은 저장물 버전의 임베딩은 기존 행을 덮지 않는다`() {
+        val id = savedItemRepository.insert(newItem()).id
+        savedItemRepository.saveEmbedding(SavedItemEmbedding(id, 1, floatArrayOf(1f), "current", 2, NOW))
+
+        val older = savedItemRepository.saveEmbedding(SavedItemEmbedding(id, 1, floatArrayOf(9f), "older", 1, NOW))
+        val same = savedItemRepository.saveEmbedding(SavedItemEmbedding(id, 1, floatArrayOf(8f), "same", 2, NOW))
+
+        assertFalse(older)
+        assertFalse(same)
+        val found = assertNotNull(savedItemRepository.findEmbedding(id))
+        assertContentEquals(floatArrayOf(1f), found.vector)
+        assertEquals("current", found.embeddingModel)
+        assertEquals(2, found.savedItemVersion)
+    }
+
+    @Test
+    fun `확인 북마크 시작 시점 컬럼은 새 저장물에서 비어 있게 읽힌다`() {
+        val id = savedItemRepository.insert(newItem()).id
+
+        val found = assertNotNull(savedItemRepository.findById(id))
+
+        assertNull(found.confirmedAt)
+        assertNull(found.bookmarkedAt)
+        assertNull(found.videoStartSeconds)
+    }
+
+    @Test
+    fun `확인 북마크 시작 시점 컬럼을 읽는다`() {
+        val id = savedItemRepository.insert(newItem()).id
+        jdbcTemplate.update(
+            "update saved_item set confirmed_at = ?, bookmarked_at = ?, video_start_seconds = 75 where id = ?",
+            Timestamp.from(NOW),
+            Timestamp.from(NOW.plusSeconds(1)),
+            id,
+        )
+
+        val found = assertNotNull(savedItemRepository.findById(id))
+
+        assertEquals(NOW, found.confirmedAt)
+        assertEquals(NOW.plusSeconds(1), found.bookmarkedAt)
+        assertEquals(75, found.videoStartSeconds)
     }
 
     private fun newItem(memberId: Long = 1, createdAt: Instant = NOW): SavedItem = SavedItem.create(

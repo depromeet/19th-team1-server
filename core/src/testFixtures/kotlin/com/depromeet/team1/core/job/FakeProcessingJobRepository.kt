@@ -13,11 +13,12 @@ class FakeProcessingJobRepository : ProcessingJobRepository {
     @Synchronized
     override fun create(job: ProcessingJob): ProcessingJob? {
         require(job.id == null && job.status == JobStatus.PENDING && job.attemptCount == 0) { "새 작업만 만든다" }
-        val hasActiveAnalyze = job.jobType == JobType.ANALYZE &&
-            jobs.values.any {
-                it.savedItemId == job.savedItemId && it.jobType == JobType.ANALYZE && it.status in ACTIVE
-            }
-        if (hasActiveAnalyze) return null
+        // 실제 구현의 부분 유일 인덱스: ANALYZE 는 진행 중, EMBED 는 대기 중인 작업이 있으면 만들지 않는다.
+        val blocking = if (job.jobType == JobType.ANALYZE) ACTIVE else WAITING
+        val duplicate = jobs.values.any {
+            it.savedItemId == job.savedItemId && it.jobType == job.jobType && it.status in blocking
+        }
+        if (duplicate) return null
         val saved = job.copy(id = nextId++)
         jobs[saved.id!!] = saved
         return saved

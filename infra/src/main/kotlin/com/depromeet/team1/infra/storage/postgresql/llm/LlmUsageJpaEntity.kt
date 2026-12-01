@@ -26,6 +26,6 @@ class LlmUsageJpaEntity(
     val inputTokens: Int,
     val outputTokens: Int,
     val processingJobId: Long?,
-    val messageId: Long?,
+    val chatMessageId: Long?,
     val createdAt: Instant,
 )

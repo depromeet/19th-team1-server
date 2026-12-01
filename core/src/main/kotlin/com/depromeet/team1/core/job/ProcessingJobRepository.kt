@@ -8,8 +8,9 @@ import java.time.Instant
  */
 interface ProcessingJobRepository {
     /**
-     * 전이 1(없음 → PENDING). 같은 저장물에 진행 중(PENDING·QUEUED·RUNNING)인 ANALYZE 작업이 있으면
-     * 만들지 않고 null 을 돌려준다. 동시에 요청해도 DB 유일 인덱스가 하나만 통과시킨다. EMBED 작업은 항상 만든다.
+     * 전이 1(없음 → PENDING). 같은 저장물에 진행 중(PENDING·QUEUED·RUNNING)인 ANALYZE 작업, 또는 대기 중(PENDING·QUEUED)인
+     * EMBED 작업이 있으면 만들지 않고 null 을 돌려준다(실패가 아니다). 동시에 요청해도 DB 유일 인덱스가 하나만 통과시킨다.
+     * 실행 중(RUNNING)인 EMBED 작업이 있으면 새로 만든다. 임베딩 작업은 실행할 때 최신 저장물을 읽는다.
      */
     fun create(job: ProcessingJob): ProcessingJob?
 

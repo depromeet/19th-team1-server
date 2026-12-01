@@ -1,5 +1,7 @@
 package com.depromeet.team1.core.member
 
+import java.time.Instant
+
 /**
  * 메모리에 저장하는 [MemberRepository]. 번호 발급과 유일 제약(활성 로그인 수단)을 실제 구현처럼 지킨다.
  * 실제 구현은 유일 제약 위반에 Spring 예외를 던지고, 이 구현은 [IllegalStateException] 을 던진다.
@@ -7,11 +9,15 @@ package com.depromeet.team1.core.member
 class FakeMemberRepository : MemberRepository {
     private val members = mutableMapOf<Long, Member>()
     private val credentials = mutableListOf<MemberCredential>()
-    private val interestCategories = mutableListOf<MemberInterestCategory>()
     private var sequence = 0L
 
+    /** 실제 구현처럼 이미 있는 회원을 저장할 때는 약관 동의 이력을 바꾸지 않는다. */
     override fun save(member: Member): Member {
-        val saved = member.copy(id = member.id ?: ++sequence)
+        val existing = member.id?.let { members[it] }
+        val saved = member.copy(
+            id = member.id ?: ++sequence,
+            termsAgreements = existing?.termsAgreements ?: member.termsAgreements,
+        )
         members[saved.id!!] = saved
         return saved
     }
@@ -42,11 +48,9 @@ class FakeMemberRepository : MemberRepository {
         return saved
     }
 
-    override fun saveInterestCategory(interestCategory: MemberInterestCategory): MemberInterestCategory {
-        interestCategories += interestCategory
-        return interestCategory
+    override fun appendTermsAgreements(memberId: Long, agreements: List<TermsAgreement>, now: Instant): Int {
+        val member = members[memberId] ?: return 0
+        members[memberId] = member.copy(termsAgreements = member.termsAgreements + agreements, updatedAt = now)
+        return 1
     }
-
-    override fun findInterestCategories(memberId: Long): List<MemberInterestCategory> =
-        interestCategories.filter { it.memberId == memberId }
 }

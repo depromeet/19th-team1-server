@@ -48,7 +48,7 @@ class AuthService(
 
     /**
      * 약관에 동의한다. 아직 동의하지 않은 필수 약관이 [termsTypes] 에 모두 있어야 한다. 이미 동의한 약관은 다시 기록하지 않는다.
-     * 동의 이력은 회원 행에 쌓는다. 회원이 없으면(토큰은 유효하나 행이 없음) 로그인이 필요하다고 거절한다.
+     * 동의 기록은 회원 행의 이력 뒤에 붙인다. 회원이 없으면(토큰은 유효하나 행이 없음) 로그인이 필요하다고 거절한다.
      */
     @Transactional
     fun agreeToTerms(memberId: Long, termsTypes: Set<TermsType>) {
@@ -59,8 +59,9 @@ class AuthService(
             throw AppException(AuthError.AUTH_REQUIRED_TERMS_NOT_AGREED, "memberId=$memberId missing=$missing")
         }
 
-        val agreed = member.agreeToTerms(termsTypes, clock.instant())
-        if (agreed !== member) memberRepository.save(agreed)
+        val now = clock.instant()
+        val agreements = member.newTermsAgreements(termsTypes, now)
+        if (agreements.isNotEmpty()) memberRepository.appendTermsAgreements(memberId, agreements, now)
     }
 
     /**
@@ -74,13 +75,13 @@ class AuthService(
      */
     fun reissue(refreshToken: String): IssuedTokens {
         val now = clock.instant()
-        val stored = refreshTokenRepository.findByToken(hash(refreshToken)) ?: throw unknownRefreshToken()
+        val stored = refreshTokenRepository.findByTokenHash(hash(refreshToken)) ?: throw unknownRefreshToken()
         rejectIfWithdrawn(stored.memberId)
         if (stored.revokedAt != null) return reissueRotated(stored, now)
         rejectIfExpired(stored, now)
         // 같은 토큰으로 동시에 재발급하면 조건부 폐기가 하나만 통과시킨다. 진 쪽은 다시 읽어 로테이션된 토큰의 규칙을 적용한다.
         if (!refreshTokenRepository.revoke(stored.id!!, now)) {
-            val current = refreshTokenRepository.findByToken(stored.token) ?: throw unknownRefreshToken()
+            val current = refreshTokenRepository.findByTokenHash(stored.tokenHash) ?: throw unknownRefreshToken()
             return reissueRotated(current, now)
         }
         return issueTokens(stored.memberId, stored.familyId, now)
@@ -88,7 +89,7 @@ class AuthService(
 
     /** 리프레시 토큰 행을 지운다. 모르는 토큰이어도 실패하지 않는다. 다른 기기의 토큰은 그대로 둔다. */
     fun logout(refreshToken: String) {
-        val stored = refreshTokenRepository.findByToken(hash(refreshToken)) ?: return
+        val stored = refreshTokenRepository.findByTokenHash(hash(refreshToken)) ?: return
         refreshTokenRepository.delete(stored.id!!)
     }
 
@@ -117,7 +118,7 @@ class AuthService(
     }
 
     private fun rejectIfExpired(stored: RefreshToken, now: Instant) {
-        if (!now.isBefore(stored.expiredAt)) {
+        if (!now.isBefore(stored.expiresAt)) {
             throw AppException(AuthError.AUTH_INVALID_REFRESH_TOKEN, "만료된 리프레시 토큰 id=${stored.id}")
         }
     }
@@ -128,7 +129,7 @@ class AuthService(
         val accessToken = accessTokenIssuer.issue(memberId, now)
         val refreshToken = newRefreshToken()
         val stored = refreshTokenRepository.save(RefreshToken.create(memberId, hash(refreshToken), familyId, now))
-        return IssuedTokens(accessToken.value, accessToken.expiresAt, refreshToken, stored.expiredAt)
+        return IssuedTokens(accessToken.value, accessToken.expiresAt, refreshToken, stored.expiresAt)
     }
 
     private fun signUp(user: OAuthUser): Member {

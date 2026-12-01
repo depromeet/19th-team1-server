@@ -2,8 +2,17 @@ package com.depromeet.team1.core.member
 
 import java.time.Instant
 
-/** 회원이 약관 한 종류의 한 버전에 동의한 기록. 회원([Member.termsAgreements])에 쌓이고, 고치거나 지우지 않는다. */
-data class TermsAgreement(val type: TermsType, val version: String, val agreedAt: Instant) {
+/**
+ * 약관 한 종류의 한 버전에 동의하거나 철회한 기록 하나. 회원([Member.termsAgreements])에 쌓기만 하고, 고치거나 지우지 않는다.
+ * 종류·버전마다 마지막 기록이 지금 상태다.
+ */
+data class TermsAgreement(
+    val type: TermsType,
+    val version: String,
+    val action: TermsAction,
+    /** 동의하거나 철회한 시각. */
+    val at: Instant,
+) {
     init {
         require(version.isNotBlank() && version.length <= VERSION_MAX) { "약관 버전은 1~${VERSION_MAX}자다" }
     }
@@ -12,6 +21,9 @@ data class TermsAgreement(val type: TermsType, val version: String, val agreedAt
         const val VERSION_MAX = 20
     }
 }
+
+/** 철회 API 는 아직 없다. 철회 기록을 읽을 수 있게만 둔다. */
+enum class TermsAction { AGREED, WITHDRAWN }
 
 /**
  * 약관 종류와 지금 받는 버전. 종류·필수 여부·문구는 scope.md 결정 대기 11 을 따른다.

@@ -33,6 +33,7 @@ class JpaSavedItemRepository(
             memo = item.memo,
             title = item.title,
             ogImageUrl = item.ogImageUrl,
+            videoStartSeconds = item.videoStartSeconds,
             processStatus = item.processStatus.name,
             now = item.createdAt,
         )
@@ -90,8 +91,18 @@ class JpaSavedItemRepository(
         keywordJpaRepository.findBySavedItemIdOrderBySortOrder(savedItemId).map { it.toDomain() }
 
     @Transactional
-    override fun saveEmbedding(embedding: SavedItemEmbedding): SavedItemEmbedding =
-        embeddingJpaRepository.save(embedding.toEntity()).toDomain()
+    override fun saveEmbedding(embedding: SavedItemEmbedding): Boolean {
+        val entity = embedding.toEntity()
+        return embeddingJpaRepository.upsertIfNewer(
+            savedItemId = entity.savedItemId,
+            memberId = entity.memberId,
+            embedding = entity.embedding,
+            dimension = entity.dimension,
+            embeddingModel = entity.embeddingModel,
+            savedItemVersion = entity.savedItemVersion,
+            createdAt = entity.createdAt,
+        ) == 1
+    }
 
     override fun findEmbedding(savedItemId: Long): SavedItemEmbedding? =
         embeddingJpaRepository.findById(savedItemId).orElse(null)?.toDomain()

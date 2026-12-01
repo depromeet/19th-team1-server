@@ -1,7 +1,12 @@
 package com.depromeet.team1.core.member
 
+import java.time.Instant
+
 interface MemberRepository {
-    /** 회원 행을 통째로 저장한다. 약관 동의 이력([Member.termsAgreements])도 함께 저장된다. */
+    /**
+     * 회원 행을 저장한다. 약관 동의 이력([Member.termsAgreements])은 처음 저장(삽입)할 때만 쓰고,
+     * 이미 있는 회원을 저장할 때는 바꾸지 않는다. 이력은 [appendTermsAgreements] 로 더한다.
+     */
     fun save(member: Member): Member
 
     fun findById(id: Long): Member?
@@ -17,7 +22,9 @@ interface MemberRepository {
     /** 회원과 그 회원의 첫 로그인 수단을 함께 저장한다. 같은 제공자 계정의 활성 로그인 수단이 있으면 둘 다 저장하지 않고 실패한다. */
     fun signUp(member: Member, provider: AuthProvider, providerUserId: String): Member
 
-    fun saveInterestCategory(interestCategory: MemberInterestCategory): MemberInterestCategory
-
-    fun findInterestCategories(memberId: Long): List<MemberInterestCategory>
+    /**
+     * 약관 동의 이력 뒤에 [agreements] 를 붙이고 수정 시각을 [now] 로 바꾼다. 행을 읽지 않고 DB 에서 붙여,
+     * 동시에 와도 한쪽 기록이 사라지지 않는다. 갱신한 행 수(회원이 없으면 0)를 돌려준다.
+     */
+    fun appendTermsAgreements(memberId: Long, agreements: List<TermsAgreement>, now: Instant): Int
 }

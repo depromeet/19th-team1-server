@@ -77,6 +77,37 @@ class JpaProcessingJobRepositoryTest : StorageTest() {
     }
 
     @Test
+    fun `대기 중인 EMBED 작업이 있으면 하나 더 만들어도 예외 없이 하나만 남는다`() {
+        val first = jobRepository.create(embed())!!
+        jobRepository.markQueued(first.id!!, NOW)
+
+        val second = jobRepository.create(embed())
+
+        assertNull(second)
+        assertEquals(1, countEmbedJobs())
+    }
+
+    @Test
+    fun `실행 중인 EMBED 작업만 있으면 새 EMBED 작업을 만든다`() {
+        val running = jobRepository.create(embed())!!.id!!
+        jobRepository.start(running, NOW, NOW)
+
+        val next = jobRepository.create(embed())
+
+        assertEquals(JobStatus.PENDING, assertNotNull(next).status)
+        assertEquals(2, countEmbedJobs())
+    }
+
+    @Test
+    fun `다른 저장물의 대기 중인 EMBED 작업은 막지 않는다`() {
+        jobRepository.create(embed())
+
+        val other = jobRepository.create(embed(savedItemId = SAVED_ITEM_ID + 1))
+
+        assertNotNull(other)
+    }
+
+    @Test
     fun `PENDING 작업만 QUEUED 로 바꾼다`() {
         val id = jobRepository.create(analyze())!!.id!!
 
@@ -224,6 +255,15 @@ class JpaProcessingJobRepositoryTest : StorageTest() {
 
     private fun analyze(reason: JobReason = JobReason.INITIAL, savedItemId: Long = SAVED_ITEM_ID, now: Instant = NOW) =
         ProcessingJob.create(savedItemId, JobType.ANALYZE, reason, now)
+
+    private fun embed(savedItemId: Long = SAVED_ITEM_ID) =
+        ProcessingJob.create(savedItemId, JobType.EMBED, JobReason.INITIAL, NOW)
+
+    private fun countEmbedJobs(): Int = jdbcTemplate.queryForObject(
+        "select count(*) from processing_job where saved_item_id = ? and job_type = 'EMBED'",
+        Int::class.java,
+        SAVED_ITEM_ID,
+    )!!
 
     private fun queuedJob(savedItemId: Long = SAVED_ITEM_ID): Long {
         val id = jobRepository.create(analyze(savedItemId = savedItemId))!!.id!!

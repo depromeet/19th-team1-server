@@ -1,7 +1,8 @@
 package com.depromeet.team1.infra.storage.postgresql.chat
 
-import com.depromeet.team1.core.chat.MessageRole
-import com.depromeet.team1.core.chat.MessageStatus
+import com.depromeet.team1.core.chat.ChatMessageFailCode
+import com.depromeet.team1.core.chat.ChatMessageRole
+import com.depromeet.team1.core.chat.ChatMessageStatus
 import jakarta.persistence.Column
 import jakarta.persistence.Entity
 import jakarta.persistence.EnumType
@@ -13,19 +14,24 @@ import jakarta.persistence.Table
 import java.time.Instant
 
 @Entity
-@Table(name = "message")
-class MessageJpaEntity(
+@Table(name = "chat_message")
+class ChatMessageJpaEntity(
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     val id: Long?,
-    val conversationId: Long,
+    val chatId: Long,
     @Enumerated(EnumType.STRING)
     @Column(length = 20)
-    val role: MessageRole,
+    val role: ChatMessageRole,
     @Column(columnDefinition = "text")
     val content: String,
     @Enumerated(EnumType.STRING)
     @Column(length = 20)
-    val status: MessageStatus,
+    val status: ChatMessageStatus,
+    @Enumerated(EnumType.STRING)
+    @Column(length = 30)
+    val failCode: ChatMessageFailCode?,
+    val attempt: Int,
     val createdAt: Instant,
+    val updatedAt: Instant,
 )

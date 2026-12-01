@@ -11,7 +11,7 @@ import java.time.Instant
  * 로그아웃과 탈취 감지는 행을 지운다.
  */
 interface RefreshTokenJpaRepository : JpaRepository<RefreshTokenJpaEntity, Long> {
-    fun findByToken(token: String): RefreshTokenJpaEntity?
+    fun findByTokenHash(tokenHash: String): RefreshTokenJpaEntity?
 
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update RefreshTokenJpaEntity t set t.revokedAt = :now where t.id = :id and t.revokedAt is null")

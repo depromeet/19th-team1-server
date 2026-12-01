@@ -26,6 +26,12 @@ data class SavedItem(
     val summary: String?,
     val categoryData: Map<String, String>?,
     val promptVersion: String?,
+    /** 원문을 처음 연 시각. 없으면 미확인이다. 채팅에서 열어도 찍는다. */
+    val confirmedAt: Instant?,
+    /** 북마크한 시각. 없으면 북마크가 아니다. */
+    val bookmarkedAt: Instant?,
+    /** 유튜브 공유 링크의 시작 시점(초). 서버는 저장만 한다. */
+    val videoStartSeconds: Int?,
     val version: Long,
     val createdAt: Instant,
     val updatedAt: Instant,
@@ -43,6 +49,7 @@ data class SavedItem(
         require(failCode == null || failCode.length <= CODE_MAX) { "실패 코드는 ${CODE_MAX}자 이하다" }
         require(promptVersion == null || promptVersion.length <= CODE_MAX) { "프롬프트 버전은 ${CODE_MAX}자 이하다" }
         require((category == null) == (categorySource == null)) { "카테고리와 카테고리 출처는 함께 채운다" }
+        require(videoStartSeconds == null || videoStartSeconds >= 0) { "영상 시작 시점은 0초 이상이다" }
         require(version >= 0) { "version 은 0 이상이다" }
     }
 
@@ -81,6 +88,9 @@ data class SavedItem(
             summary = null,
             categoryData = null,
             promptVersion = null,
+            confirmedAt = null,
+            bookmarkedAt = null,
+            videoStartSeconds = null,
             version = 0,
             createdAt = now,
             updatedAt = now,

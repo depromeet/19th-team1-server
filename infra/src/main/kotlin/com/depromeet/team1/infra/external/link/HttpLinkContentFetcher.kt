@@ -109,7 +109,12 @@ class HttpLinkContentFetcher(
      * [requestedBefore] 는 이 링크에서 [url] 보다 먼저 요청한 주소들이다. 처음 주소면 비어 있다.
      */
     private fun fetch(url: String, requestedBefore: List<String>): FetchedLink {
-        val uri = UriComponentsBuilder.fromUriString(url).build()
+        // 호스트조차 읽지 못하는 주소(닫히지 않은 `[` 등)는 플랫폼을 정할 수 없어 OTHER 로 두고 요청하지 않는다.
+        val uri = try {
+            UriComponentsBuilder.fromUriString(url).build()
+        } catch (_: IllegalArgumentException) {
+            return missed(url, Platform.OTHER, FetchMiss.UNSAFE_ADDRESS)
+        }
         // 호스트는 대소문자를 가리지 않고, 끝의 점(`musinsa.com.`)은 같은 호스트다.
         val host = uri.host?.lowercase()?.removeSuffix(".").orEmpty()
         val platform = when {
@@ -119,13 +124,13 @@ class HttpLinkContentFetcher(
             else -> Platform.OTHER
         }
         if (host.isUnder(NOT_REQUESTED_DOMAINS)) return notRequested(url, Platform.OTHER)
-        // 요청하는 경로(유튜브, 웹 페이지)로 보내기 전에 주소 형태를 검사한다. 주소로 읽히지 않는 주소는 여기서 정하지 않는다.
+        // 요청하는 경로(유튜브, 웹 페이지)로 보내기 전에 주소 형태를 검사한다. 쓸 수 없는 글자가 들어 있어 주소로 읽히지 않는 주소도 요청하지 않는다.
         val parsed = try {
             URI.create(url)
         } catch (_: IllegalArgumentException) {
             null
         }
-        if (parsed?.isAllowedForm() == false) return missed(url, platform, FetchMiss.UNSAFE_ADDRESS)
+        if (parsed?.isAllowedForm() != true) return missed(url, platform, FetchMiss.UNSAFE_ADDRESS)
         if (platform == Platform.YOUTUBE) {
             // 유튜브는 oEmbed 만 쓴다. 영상이 아닌 주소(채널, 재생목록 등)는 페이지를 요청하지 않는다.
             val videoId = youtubeVideoId(uri, host) ?: return notRequested(url, Platform.YOUTUBE)

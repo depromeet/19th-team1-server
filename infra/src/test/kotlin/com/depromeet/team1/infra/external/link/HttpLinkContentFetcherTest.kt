@@ -1084,6 +1084,34 @@ class HttpLinkContentFetcherTest {
     }
 
     @Test
+    fun `주소에 쓸 수 없는 글자가 들어 있어 주소로 읽히지 않으면 요청하지 않고 위험한 주소 누락을 돌려준다`() {
+        val guarded = HttpLinkContentFetcher(LinkFetchProperties(), dnsResolver = NeverResolves)
+        val urls = listOf(
+            "http://blog.example/a b",
+            "http://blog.example/a|b",
+            "http://blog.example/{post}",
+            "http://[::1/post",
+        )
+
+        for (url in urls) {
+            val result = guarded.fetch(url)
+
+            assertEquals(FetchMiss.UNSAFE_ADDRESS, result.miss, url)
+        }
+    }
+
+    @Test
+    fun `유튜브 영상 주소도 주소로 읽히지 않으면 oEmbed를 요청하지 않는다`() {
+        // 막히지 않으면 oEmbed 를 요청한다. 응답이 없어 기다리지 않게 넣어 둔다.
+        youtube.enqueue(json(200, OEMBED_BODY))
+
+        val result = fetcher.fetch("https://www.youtube.com/watch?v=abc123def45&t=1 2")
+
+        assertEquals(FetchMiss.UNSAFE_ADDRESS, result.miss)
+        assertEquals(0, youtube.requestCount)
+    }
+
+    @Test
     fun `주소에 내부 IP를 직접 써도 기본 해석기에서 막는다`() {
         val guarded = HttpLinkContentFetcher(LinkFetchProperties())
         val urls =

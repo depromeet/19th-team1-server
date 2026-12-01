@@ -28,7 +28,7 @@ import kotlin.test.assertNull
 class HttpLinkContentFetcherTest {
     private val youtube = MockWebServer()
     private val web = MockWebServer()
-    private val pages = RobotsThenQueue()
+    private val pages = RobotsTxtDispatcher()
     private val clock = FixedClock(Instant.parse("2026-11-23T00:00:00Z"))
     private lateinit var fetcher: HttpLinkContentFetcher
 

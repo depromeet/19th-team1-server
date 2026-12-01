@@ -50,7 +50,7 @@ Gradle의 test-fixtures(`src/testFixtures`)에 둔다. 다른 모듈의 테스�
 | 위치 | 두는 것 |
 | --- | --- |
 | `core/src/testFixtures` | 경계 인터페이스의 가짜 구현, 도메인 객체를 만드는 함수 |
-| `infra/src/testFixtures` | 테스트용 PostgreSQL 컨테이너 설정(`PostgreSqlContainerConfiguration`), 저장소 테스트 도우미 |
+| `infra/src/testFixtures` | 테스트용 PostgreSQL 컨테이너 설정(`PostgreSqlContainerConfiguration`), 저장소 테스트 도우미, 외부 연동 테스트 도우미(가짜 DNS 해석기 `FakeDnsResolver`, robots.txt 요청을 페이지 요청과 나눠 답하는 가짜 HTTP 서버 Dispatcher `RobotsTxtDispatcher`) |
 
 가짜 구현을 한 곳에 두면 인터페이스가 바뀔 때 한 곳만 고치면 된다.
 

@@ -42,6 +42,7 @@ import tools.jackson.databind.DeserializationFeature
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import java.io.ByteArrayInputStream
+import java.io.InputStream
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.URI
@@ -233,7 +234,7 @@ class HttpLinkContentFetcher(
                     response.statusCode.is2xxSuccessful -> RobotsRules(
                         ROBOTS_PARSER.parseContent(
                             robotsUrl.toString(),
-                            response.body.readAllBytes(),
+                            response.body.readRobotsTxt(),
                             response.headers.getFirst(HttpHeaders.CONTENT_TYPE),
                             listOf(properties.robotName),
                         ),
@@ -481,6 +482,25 @@ private const val ROBOTS_CACHE_SIZE = 1_000
 
 /** Crawl-delay 상한을 두지 않는다. 링크 하나에 페이지를 한 번만 받으므로, 상한을 넘은 사이트를 모두 금지로 볼 이유가 없다. */
 private val ROBOTS_PARSER = SimpleRobotRulesParser().apply { setMaxCrawlDelay(Long.MAX_VALUE) }
+
+/** robots.txt 를 읽는 상한. RFC 9309 는 500KiB 까지는 해석하라고 하고, 넘는 부분은 무시해도 된다고 한다. */
+private const val ROBOTS_MAX_BYTES = 500 * 1024
+
+/**
+ * robots.txt 를 앞 [ROBOTS_MAX_BYTES] 까지만 읽는다. 잘렸으면 마지막 줄은 중간에서 끊겼을 수 있어 버린다.
+ * 끊긴 `Disallow: /pri` 가 실제 규칙(`/private`)보다 넓게 막는 일을 막는다.
+ */
+private fun InputStream.readRobotsTxt(): ByteArray {
+    val bytes = readNBytes(ROBOTS_MAX_BYTES + 1)
+    if (bytes.size <= ROBOTS_MAX_BYTES) return bytes
+    val lastLineEnd = bytes.lastIndexOf('\n'.code.toByte(), ROBOTS_MAX_BYTES - 1)
+    return bytes.copyOf(lastLineEnd + 1)
+}
+
+private fun ByteArray.lastIndexOf(value: Byte, fromIndex: Int): Int {
+    for (i in fromIndex downTo 0) if (this[i] == value) return i
+    return -1
+}
 
 /** 연결 직전에 해석한 IP 가 서버 안쪽을 가리키면 연결하지 않는다. 리다이렉트된 주소와 다시 해석한 DNS 도 여기를 지난다. */
 private class PublicAddressOnly(private val delegate: DnsResolver, private val allowLoopback: Boolean) : DnsResolver {

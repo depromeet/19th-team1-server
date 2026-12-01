@@ -587,6 +587,20 @@ class HttpLinkContentFetcherTest {
     }
 
     @Test
+    fun `robots_txt는 앞 500KiB까지만 읽고 그 뒤의 규칙은 따르지 않는다`() {
+        // RFC 9309 는 500KiB 까지는 해석하라고 한다. 넘는 부분은 읽지 않으니 거기 적힌 금지 규칙도 모른다.
+        val padding = "# ${"x".repeat(97)}\n".repeat(6_000)
+        pages.robots = robotsTxt("User-agent: *\nDisallow: /early\n${padding}Disallow: /late\n")
+        web.enqueue(html(200, ARTICLE_HTML))
+
+        val early = fetcher.fetch(localUrl("myblog.example/early/post"))
+        val late = fetcher.fetch(localUrl("myblog.example/late/post"))
+
+        assertEquals(FetchMiss.ROBOTS_DISALLOWED, early.miss)
+        assertNull(late.miss)
+    }
+
+    @Test
     fun `robots_txt에 우리 봇 이름의 허용 규칙이 있으면 별표의 금지 규칙보다 그것을 따른다`() {
         pages.robots = robotsTxt("User-agent: TestBot\nAllow: /\n\nUser-agent: *\nDisallow: /")
         web.enqueue(html(200, ARTICLE_HTML))

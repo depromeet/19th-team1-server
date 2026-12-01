@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # next-story.sh 의 고르기 규칙과 session-start.sh 의 조용한 건너뛰기를 가짜 gh·git 으로 검사한다.
+# PRD 받기(fetch-prd.sh)는 test-fetch-prd.sh 가 검사한다. 여기서는 PRD 줄이 한 줄만 나오는지만 본다.
 # 실행: scripts/claude/test-next-story.sh
 set -euo pipefail
 
@@ -135,29 +136,32 @@ expect_missing "$out" "#110" "brief 에는 이슈 목록이 없다"
 expect_contains "$out" "E9-2" "brief 의 다음 스토리"
 
 # --- session-start.sh: 정상, gh 없음, 로그인 전, gh 실패
+# 가짜 gh 는 PRD 요청에 실패하므로 PRD 경고 한 줄이 먼저 나오고, 일감 요약은 그 뒤에 나온다.
+export PRD_DIR="$work/spec"
+prd_only() { [ "$2" = 0 ] && [ "$(grep -vc '^\[PRD\] ' <<<"$1")" = 0 ] && [ "$(grep -c '^\[PRD\] ' <<<"$1")" = 1 ]; }
 out="$(PATH="$work/bin:$PATH" ROADMAP="$work/roadmap.md" "$here/session-start.sh")"
 expect_contains "$out" "E9-2" "세션 시작 요약에 다음 스토리"
 expect_missing "$out" "#110" "세션 시작 요약은 짧게"
 
 nogh="$work/nogh"
 mkdir -p "$nogh"
-for cmd in bash env dirname sed awk grep sort head cat mktemp rm; do
+for cmd in bash env dirname sed awk grep sort head cat mktemp mkdir mv rm; do
   ln -s "$(command -v "$cmd")" "$nogh/$cmd"
 done
 set +e
 out="$(PATH="$nogh" ROADMAP="$work/roadmap.md" "$nogh/bash" "$here/session-start.sh" 2>&1)"; code=$?
 set -e
-[ "$code" = 0 ] && [ -z "$out" ] || fail "gh 없음: code=$code out='$out'"
+prd_only "$out" "$code" || fail "gh 없음: code=$code out='$out'"
 
 set +e
 out="$(PATH="$work/bin:$PATH" FAKE_GH_LOGGED_OUT=1 ROADMAP="$work/roadmap.md" "$here/session-start.sh" 2>&1)"; code=$?
 set -e
-[ "$code" = 0 ] && [ -z "$out" ] || fail "로그인 전: code=$code out='$out'"
+prd_only "$out" "$code" || fail "로그인 전: code=$code out='$out'"
 
 set +e
 out="$(PATH="$work/bin:$PATH" ROADMAP="$work/없는-파일.md" "$here/session-start.sh" 2>&1)"; code=$?
 set -e
-[ "$code" = 0 ] && [ -z "$out" ] || fail "roadmap 읽기 실패: code=$code out='$out'"
+prd_only "$out" "$code" || fail "roadmap 읽기 실패: code=$code out='$out'"
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures 건 실패" >&2

@@ -8,6 +8,7 @@ import java.security.SecureRandom
 import java.time.Clock
 import java.time.Instant
 import java.util.Base64
+import java.util.UUID
 
 /** 소셜 로그인과 가입, 최초 로그인 약관 동의, 토큰 발급·재발급·로그아웃. */
 @Service
@@ -30,32 +31,40 @@ class AuthService(
         val user = client.fetchUser(authorizationCode)
 
         val credential = memberRepository.findActiveCredential(user.provider, user.providerUserId)
-        val memberId = credential?.memberId ?: signUp(user)
+        val member = if (credential == null) {
+            signUp(user)
+        } else {
+            checkNotNull(memberRepository.findById(credential.memberId)) { "로그인 수단의 회원이 없다: ${credential.memberId}" }
+        }
+        val memberId = member.id!!
         return LoginResult(
             memberId = memberId,
             newMember = credential == null,
-            termsAgreementRequired = missingRequiredTerms(memberId).isNotEmpty(),
-            tokens = issueTokens(memberId, clock.instant()),
+            termsAgreementRequired = member.missingRequiredTerms().isNotEmpty(),
+            // 로그인할 때마다 새 토큰 묶음을 시작한다.
+            tokens = issueTokens(memberId, UUID.randomUUID(), clock.instant()),
         )
     }
 
-    /** 약관에 동의한다. 아직 동의하지 않은 필수 약관이 [termsTypes] 에 모두 있어야 한다. 이미 동의한 약관은 다시 기록하지 않는다. */
+    /**
+     * 약관에 동의한다. 아직 동의하지 않은 필수 약관이 [termsTypes] 에 모두 있어야 한다. 이미 동의한 약관은 다시 기록하지 않는다.
+     * 동의 이력은 회원 행에 쌓는다. 회원이 없으면(토큰은 유효하나 행이 없음) 로그인이 필요하다고 거절한다.
+     */
     @Transactional
     fun agreeToTerms(memberId: Long, termsTypes: Set<TermsType>) {
-        val missing = missingRequiredTerms(memberId) - termsTypes
+        val member = memberRepository.findById(memberId)
+            ?: throw AppException(AuthError.AUTH_UNAUTHORIZED, "약관 동의할 회원이 없다 memberId=$memberId")
+        val missing = member.missingRequiredTerms() - termsTypes
         if (missing.isNotEmpty()) {
             throw AppException(AuthError.AUTH_REQUIRED_TERMS_NOT_AGREED, "memberId=$memberId missing=$missing")
         }
 
-        val agreedAt = clock.instant()
-        val agreements = (termsTypes - agreedCurrentTerms(memberId)).map {
-            MemberTermsAgreement(null, memberId, it, it.currentVersion, agreedAt)
-        }
-        if (agreements.isNotEmpty()) memberRepository.saveTermsAgreements(agreements)
+        val agreed = member.agreeToTerms(termsTypes, clock.instant())
+        if (agreed !== member) memberRepository.save(agreed)
     }
 
     /**
-     * 리프레시 토큰으로 새 토큰 쌍을 발급하고 쓴 토큰은 폐기한다(로테이션, revoked_at 기록).
+     * 리프레시 토큰으로 새 토큰 쌍을 발급하고 쓴 토큰은 폐기한다(로테이션, revoked_at 기록). 새 토큰은 쓴 토큰의 묶음([RefreshToken.familyId])을 물려받는다.
      * 로테이션으로 폐기된 토큰이 다시 오면, 폐기된 지 유예 시간([AuthSettings.refreshTokenReuseGrace]) 안이면
      * 동시 재발급으로 보고 새 토큰 쌍을 주고, 지났으면 탈취로 보고 그 회원의 리프레시 토큰을 모두 지운 뒤 거절한다.
      * 로그아웃·탈취 감지로 지워진 토큰은 모르는 토큰과 같게 거절한다. 탈퇴한 회원이면 그 회원의 토큰을 모두 지우고 거절한다.
@@ -65,21 +74,21 @@ class AuthService(
      */
     fun reissue(refreshToken: String): IssuedTokens {
         val now = clock.instant()
-        val stored = refreshTokenRepository.findByTokenHash(hash(refreshToken)) ?: throw unknownRefreshToken()
+        val stored = refreshTokenRepository.findByToken(hash(refreshToken)) ?: throw unknownRefreshToken()
         rejectIfWithdrawn(stored.memberId)
         if (stored.revokedAt != null) return reissueRotated(stored, now)
         rejectIfExpired(stored, now)
         // 같은 토큰으로 동시에 재발급하면 조건부 폐기가 하나만 통과시킨다. 진 쪽은 다시 읽어 로테이션된 토큰의 규칙을 적용한다.
         if (!refreshTokenRepository.revoke(stored.id!!, now)) {
-            val current = refreshTokenRepository.findByTokenHash(stored.tokenHash) ?: throw unknownRefreshToken()
+            val current = refreshTokenRepository.findByToken(stored.token) ?: throw unknownRefreshToken()
             return reissueRotated(current, now)
         }
-        return issueTokens(stored.memberId, now)
+        return issueTokens(stored.memberId, stored.familyId, now)
     }
 
     /** 리프레시 토큰 행을 지운다. 모르는 토큰이어도 실패하지 않는다. 다른 기기의 토큰은 그대로 둔다. */
     fun logout(refreshToken: String) {
-        val stored = refreshTokenRepository.findByTokenHash(hash(refreshToken)) ?: return
+        val stored = refreshTokenRepository.findByToken(hash(refreshToken)) ?: return
         refreshTokenRepository.delete(stored.id!!)
     }
 
@@ -94,7 +103,7 @@ class AuthService(
             )
         }
         rejectIfExpired(stored, now)
-        return issueTokens(stored.memberId, now)
+        return issueTokens(stored.memberId, stored.familyId, now)
     }
 
     /** 탈퇴 처리에서 토큰을 지우지 못했더라도 탈퇴한 회원에게 토큰을 주지 않는다. */
@@ -108,35 +117,24 @@ class AuthService(
     }
 
     private fun rejectIfExpired(stored: RefreshToken, now: Instant) {
-        if (!now.isBefore(stored.expiresAt)) {
+        if (!now.isBefore(stored.expiredAt)) {
             throw AppException(AuthError.AUTH_INVALID_REFRESH_TOKEN, "만료된 리프레시 토큰 id=${stored.id}")
         }
     }
 
     private fun unknownRefreshToken() = AppException(AuthError.AUTH_INVALID_REFRESH_TOKEN, "모르는 리프레시 토큰(발급하지 않았거나 지워짐)")
 
-    private fun issueTokens(memberId: Long, now: Instant): IssuedTokens {
+    private fun issueTokens(memberId: Long, familyId: UUID, now: Instant): IssuedTokens {
         val accessToken = accessTokenIssuer.issue(memberId, now)
         val refreshToken = newRefreshToken()
-        val stored = refreshTokenRepository.save(
-            RefreshToken(null, memberId, hash(refreshToken), now.plus(RefreshToken.VALIDITY), now, null),
-        )
-        return IssuedTokens(accessToken.value, accessToken.expiresAt, refreshToken, stored.expiresAt)
+        val stored = refreshTokenRepository.save(RefreshToken.create(memberId, hash(refreshToken), familyId, now))
+        return IssuedTokens(accessToken.value, accessToken.expiresAt, refreshToken, stored.expiredAt)
     }
 
-    private fun signUp(user: OAuthUser): Long {
+    private fun signUp(user: OAuthUser): Member {
         val member = Member.create(nicknameOf(user), user.email, clock.instant())
-        return memberRepository.signUp(member, user.provider, user.providerUserId).id!!
+        return memberRepository.signUp(member, user.provider, user.providerUserId)
     }
-
-    private fun missingRequiredTerms(memberId: Long): Set<TermsType> =
-        TermsType.entries.filter { it.required }.toSet() - agreedCurrentTerms(memberId)
-
-    /** 지금 받는 버전에 동의한 약관. 버전이 바뀌면 예전 버전 동의는 세지 않는다. */
-    private fun agreedCurrentTerms(memberId: Long): Set<TermsType> = memberRepository.findTermsAgreements(memberId)
-        .filter { it.termsVersion == it.termsType.currentVersion }
-        .map { it.termsType }
-        .toSet()
 
     /** 제공자가 닉네임을 주지 않으면(동의 안 함) 기본 닉네임을 쓰고, 길면 자른다. */
     private fun nicknameOf(user: OAuthUser): String {

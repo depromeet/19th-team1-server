@@ -9,6 +9,8 @@ import jakarta.persistence.GeneratedValue
 import jakarta.persistence.GenerationType
 import jakarta.persistence.Id
 import jakarta.persistence.Table
+import org.hibernate.annotations.JdbcTypeCode
+import org.hibernate.type.SqlTypes
 import java.time.Instant
 
 @Entity
@@ -29,4 +31,7 @@ class MemberJpaEntity(
     val createdAt: Instant,
     val updatedAt: Instant,
     val withdrawnAt: Instant?,
+    /** 약관 동의 이력. 한 건이 {"type", "version", "agreedAt"(UTC ISO-8601)} 인 json 배열이다. */
+    @JdbcTypeCode(SqlTypes.JSON)
+    val termsAgreements: List<Map<String, String>>,
 )

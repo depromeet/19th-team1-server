@@ -111,9 +111,7 @@ class AuthServiceTest {
                 Triple(TermsType.SERVICE, TermsType.SERVICE.currentVersion, NOW),
                 Triple(TermsType.PRIVACY, TermsType.PRIVACY.currentVersion, NOW),
             ),
-            memberRepository.findTermsAgreements(memberId).map {
-                Triple(it.termsType, it.termsVersion, it.agreedAt)
-            }.toSet(),
+            termsAgreements(memberId).map { Triple(it.type, it.version, it.agreedAt) }.toSet(),
         )
     }
 
@@ -136,7 +134,7 @@ class AuthServiceTest {
         val error = assertFailsWith<AppException> { authService.agreeToTerms(memberId, setOf(TermsType.SERVICE)) }
 
         assertEquals(AuthError.AUTH_REQUIRED_TERMS_NOT_AGREED, error.errorCode)
-        assertTrue(memberRepository.findTermsAgreements(memberId).isEmpty())
+        assertTrue(termsAgreements(memberId).isEmpty())
     }
 
     @Test
@@ -146,8 +144,20 @@ class AuthServiceTest {
 
         authService.agreeToTerms(memberId, setOf(TermsType.SERVICE, TermsType.PRIVACY))
 
-        assertEquals(2, memberRepository.findTermsAgreements(memberId).size)
+        assertEquals(2, termsAgreements(memberId).size)
     }
+
+    @Test
+    fun `회원 행이 없으면 약관 동의를 로그인이 필요하다고 거절한다`() {
+        val error = assertFailsWith<AppException> {
+            authService.agreeToTerms(999, setOf(TermsType.SERVICE, TermsType.PRIVACY))
+        }
+
+        assertEquals(AuthError.AUTH_UNAUTHORIZED, error.errorCode)
+    }
+
+    private fun termsAgreements(memberId: Long): List<TermsAgreement> =
+        memberRepository.findById(memberId)!!.termsAgreements
 
     private fun signedUpMemberId(): Long {
         kakao.register("signup", OAuthUser(AuthProvider.KAKAO, "kakao-signup", "나현", null))

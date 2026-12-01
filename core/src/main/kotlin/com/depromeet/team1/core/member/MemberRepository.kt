@@ -1,6 +1,7 @@
 package com.depromeet.team1.core.member
 
 interface MemberRepository {
+    /** 회원 행을 통째로 저장한다. 약관 동의 이력([Member.termsAgreements])도 함께 저장된다. */
     fun save(member: Member): Member
 
     fun findById(id: Long): Member?
@@ -19,9 +20,4 @@ interface MemberRepository {
     fun saveInterestCategory(interestCategory: MemberInterestCategory): MemberInterestCategory
 
     fun findInterestCategories(memberId: Long): List<MemberInterestCategory>
-
-    /** 여러 약관 동의를 함께 저장한다. 같은 회원·약관·버전이 이미 있으면 모두 저장하지 않고 실패한다. */
-    fun saveTermsAgreements(agreements: List<MemberTermsAgreement>)
-
-    fun findTermsAgreements(memberId: Long): List<MemberTermsAgreement>
 }

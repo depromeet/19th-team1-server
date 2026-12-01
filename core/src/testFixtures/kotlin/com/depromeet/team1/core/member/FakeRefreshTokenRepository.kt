@@ -2,7 +2,7 @@ package com.depromeet.team1.core.member
 
 import java.time.Instant
 
-/** 메모리에 저장하는 [RefreshTokenRepository]. 번호 발급, 해시 유일 제약, 조건부 폐기를 실제 구현처럼 지킨다. */
+/** 메모리에 저장하는 [RefreshTokenRepository]. 번호 발급, 토큰(해시) 유일 제약, 조건부 폐기를 실제 구현처럼 지킨다. */
 class FakeRefreshTokenRepository : RefreshTokenRepository {
     private val tokens = mutableMapOf<Long, RefreshToken>()
     private var sequence = 0L
@@ -13,13 +13,13 @@ class FakeRefreshTokenRepository : RefreshTokenRepository {
     var beforeNextRevoke: (() -> Unit)? = null
 
     override fun save(token: RefreshToken): RefreshToken {
-        check(tokens.values.none { it.tokenHash == token.tokenHash && it.id != token.id }) { "토큰 해시 중복" }
+        check(tokens.values.none { it.token == token.token && it.id != token.id }) { "토큰 중복" }
         val saved = token.copy(id = token.id ?: ++sequence)
         tokens[saved.id!!] = saved
         return saved
     }
 
-    override fun findByTokenHash(tokenHash: String): RefreshToken? = tokens.values.find { it.tokenHash == tokenHash }
+    override fun findByToken(token: String): RefreshToken? = tokens.values.find { it.token == token }
 
     override fun revoke(id: Long, now: Instant): Boolean {
         beforeNextRevoke?.let {

@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.dao.DataIntegrityViolationException
 import java.time.Duration
+import java.util.UUID
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -19,13 +20,13 @@ class JpaRefreshTokenRepositoryTest : StorageTest() {
     private lateinit var refreshTokenRepository: RefreshTokenRepository
 
     @Test
-    fun `저장한 토큰을 해시로 찾는다`() {
+    fun `저장한 토큰을 해시값으로 찾는다`() {
         val saved = refreshTokenRepository.save(token(memberId = 1, hash = HASH_A))
 
-        val found = refreshTokenRepository.findByTokenHash(HASH_A)
+        val found = refreshTokenRepository.findByToken(HASH_A)
 
         assertEquals(saved, found)
-        assertNull(refreshTokenRepository.findByTokenHash(HASH_B))
+        assertNull(refreshTokenRepository.findByToken(HASH_B))
     }
 
     @Test
@@ -47,7 +48,7 @@ class JpaRefreshTokenRepositoryTest : StorageTest() {
 
         assertTrue(first)
         assertFalse(second)
-        assertEquals(NOW, refreshTokenRepository.findByTokenHash(HASH_A)?.revokedAt)
+        assertEquals(NOW, refreshTokenRepository.findByToken(HASH_A)?.revokedAt)
     }
 
     @Test
@@ -57,8 +58,8 @@ class JpaRefreshTokenRepositoryTest : StorageTest() {
 
         refreshTokenRepository.delete(saved.id!!)
 
-        assertNull(refreshTokenRepository.findByTokenHash(HASH_A))
-        assertNotNull(refreshTokenRepository.findByTokenHash(HASH_B))
+        assertNull(refreshTokenRepository.findByToken(HASH_A))
+        assertNotNull(refreshTokenRepository.findByToken(HASH_B))
     }
 
     @Test
@@ -71,13 +72,12 @@ class JpaRefreshTokenRepositoryTest : StorageTest() {
         val deleted = refreshTokenRepository.deleteAllByMemberId(1)
 
         assertEquals(2, deleted)
-        assertNull(refreshTokenRepository.findByTokenHash(HASH_A))
-        assertNull(refreshTokenRepository.findByTokenHash(HASH_B))
-        assertNotNull(refreshTokenRepository.findByTokenHash(HASH_C))
+        assertNull(refreshTokenRepository.findByToken(HASH_A))
+        assertNull(refreshTokenRepository.findByToken(HASH_B))
+        assertNotNull(refreshTokenRepository.findByToken(HASH_C))
     }
 
-    private fun token(memberId: Long, hash: String) =
-        RefreshToken(null, memberId, hash, NOW.plus(Duration.ofDays(14)), NOW, null)
+    private fun token(memberId: Long, hash: String) = RefreshToken.create(memberId, hash, UUID.randomUUID(), NOW)
 
     companion object {
         private val HASH_A = "a".repeat(64)

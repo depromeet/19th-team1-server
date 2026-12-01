@@ -163,7 +163,7 @@ worker      com.depromeet.team1.worker
 
 ## 7. 도메인 모델
 
-프리런칭 범위의 테이블 14개와 처리 작업 규칙이다. 범위는 `docs/plan/scope.md`를 따른다.
+프리런칭 범위의 테이블 13개와 처리 작업 규칙이다. 범위는 `docs/plan/scope.md`를 따른다.
 
 ### 공통 규칙
 
@@ -178,11 +178,10 @@ worker      com.depromeet.team1.worker
 
 | 애그리거트 | 테이블 | 역할 |
 | --- | --- | --- |
-| 회원 | member | 공통 회원 정보 |
+| 회원 | member | 공통 회원 정보와 약관 동의 이력(`terms_agreements` json) |
 | 회원 | member_credential | 로그인 수단. 회원 1 : N |
 | 회원 | member_interest_category | 홈 관심사 카드가 없어져 쓰지 않는다. 테이블은 그대로 둔다 |
-| 회원 | member_terms_agreement | 약관 동의 이력. 동의할 때마다 행 추가 |
-| 인증 | refresh_token | 리프레시 토큰의 해시. 원문은 저장하지 않음 |
+| 인증 | refresh_token | 리프레시 토큰의 해시. 원문은 저장하지 않음. 한 번의 로그인에서 시작된 토큰은 같은 묶음(`family_id`) |
 | 저장물 | saved_item | 링크 한 건과 수집·분석 결과 |
 | 저장물 | saved_item_keyword | 저장물별 주제어 3~5개 |
 | 저장물 | saved_item_embedding | 저장물별 검색 벡터. 1 : 1 |
@@ -206,7 +205,6 @@ worker      com.depromeet.team1.worker
 erDiagram
     member ||--o{ member_credential : "로그인 수단"
     member ||--o{ member_interest_category : "관심 카테고리"
-    member ||--o{ member_terms_agreement : "약관 동의"
     member ||--o{ refresh_token : "리프레시 토큰"
     member ||--o{ saved_item : "저장"
     saved_item ||--o{ saved_item_keyword : "주제어"
@@ -225,6 +223,7 @@ erDiagram
         varchar acquisition_channel "NULL"
         varchar status
         timestamptz withdrawn_at "NULL"
+        jsonb terms_agreements
     }
     member_credential {
         bigint id PK
@@ -237,18 +236,12 @@ erDiagram
         bigint member_id PK
         varchar category PK
     }
-    member_terms_agreement {
-        bigint id PK
-        bigint member_id
-        varchar terms_type "UK(member_id, terms_version)"
-        varchar terms_version
-        timestamptz agreed_at
-    }
     refresh_token {
         bigint id PK
         bigint member_id
-        varchar token_hash "UK"
-        timestamptz expires_at
+        varchar token "UK"
+        timestamptz expired_at
+        uuid family_id
         timestamptz revoked_at "NULL"
     }
     saved_item {
@@ -330,8 +323,7 @@ erDiagram
 | --- | --- | --- | --- | --- |
 | member_credential.member_id | member | N : 1 | 같은 애그리거트 | 탈퇴 시 `revoked_at` 기록, 행은 보관 |
 | member_interest_category.member_id | member | N : 1 | 같은 애그리거트 | 보관 |
-| member_terms_agreement.member_id | member | N : 1 | 같은 애그리거트 | 보관 |
-| refresh_token.member_id | member | N : 1 | 다른 애그리거트(인증) | 로그아웃하면 그 행, 탈취를 감지하면 회원의 행을 모두 지운다. 탈퇴 처리는 E2-2 |
+| refresh_token.member_id | member | N : 1 | 다른 애그리거트(인증) | 로그아웃하면 그 행, 탈취를 감지하면 회원의 행을 모두 지운다. 묶음(`family_id`) 단위 삭제는 다음 인증 스토리에서 만든다. 탈퇴 처리는 E2-2 |
 | saved_item.member_id | member | N : 1 | 다른 애그리거트(ID 참조) | 탈퇴해도 보관 |
 | saved_item_keyword.saved_item_id | saved_item | N : 1 | 같은 애그리거트 | 재분석 때 교체 |
 | saved_item_embedding.saved_item_id | saved_item | 1 : 1 | 같은 애그리거트 | EMBED가 다시 만듦 |
@@ -359,6 +351,7 @@ erDiagram
 | created_at | timestamptz | N | 가입 시각 |
 | updated_at | timestamptz | N | |
 | withdrawn_at | timestamptz | Y | 탈퇴 시각 |
+| terms_agreements | jsonb | N | 약관 동의 이력. 기본값 `[]`. 동의할 때마다 `{"type": 약관 종류, "version": 버전, "agreedAt": 동의 시각(UTC)}`을 하나씩 더하고, 고치거나 지우지 않는다. 같은 종류·같은 버전은 한 번만 들어간다(도메인이 막음). 종류(`core`의 `TermsType`)와 지금 버전은 코드가 갖고, 종류·필수 여부는 `scope.md` 결정 대기 11. 버전이 바뀌면 다시 동의받는다 |
 
 #### member_credential
 
@@ -378,23 +371,14 @@ erDiagram
 | category | varchar(30) | N | 기본 카테고리 코드 |
 | created_at | timestamptz | N | |
 
-#### member_terms_agreement
-
-| 컬럼 | 타입 | NULL | 설명 |
-| --- | --- | --- | --- |
-| member_id | bigint | N | 참조 member |
-| terms_type | varchar(30) | N | 약관 종류 코드(`core`의 `TermsType`). 종류·필수 여부는 `scope.md` 결정 대기 11 |
-| terms_version | varchar(20) | N | 동의한 약관 버전. 버전이 바뀌면 다시 동의받는다 |
-| agreed_at | timestamptz | N | 동의 시각 |
-
 #### refresh_token
 
 | 컬럼 | 타입 | NULL | 설명 |
 | --- | --- | --- | --- |
 | member_id | bigint | N | 참조 member |
-| token_hash | varchar(64) | N | 토큰 원문의 SHA-256(16진수). 원문은 저장하지 않음 |
-| expires_at | timestamptz | N | 만료 시각 |
-| created_at | timestamptz | N | 발급 시각 |
+| token | varchar(64) | N | 리프레시 토큰. 원문이 아니라 SHA-256 해시(16진수 64자)를 넣는다 |
+| expired_at | timestamptz | N | 만료되는 시각 (발급 뒤 14일) |
+| family_id | uuid | N | 한 번의 로그인에서 시작된 토큰 묶음. 로그인하면 새 값, 재발급하면 쓰던 토큰의 값을 물려받는다. 묶음 단위 삭제는 다음 인증 스토리에서 만든다. 지금 탈취 감지는 회원의 토큰을 모두 지운다 |
 | revoked_at | timestamptz | Y | 재발급(로테이션)으로 폐기한 시각. 이 시각부터 유예 시간 안에 다시 오면 새 토큰 쌍을 주고, 지나서 오면 탈취로 본다. 로그아웃·탈취 감지는 기록하지 않고 행을 지운다 |
 
 #### saved_item
@@ -511,10 +495,7 @@ erDiagram
 | 테이블 | 인덱스·제약 | 쓰임 |
 | --- | --- | --- |
 | member_credential | UNIQUE (provider, provider_user_id) WHERE revoked_at IS NULL | 로그인. 탈퇴 후 같은 카카오 계정으로 재가입 가능 |
-| member_credential | (member_id) | 탈퇴 처리 |
-| member_terms_agreement | UNIQUE (member_id, terms_type, terms_version) | 같은 버전 중복 동의 방지, 회원별 조회 |
-| refresh_token | UNIQUE (token_hash) | 재발급·로그아웃 |
-| refresh_token | (member_id) | 탈취 감지 때 회원의 토큰을 폐기 여부와 무관하게 모두 삭제 |
+| refresh_token | UNIQUE (token) | 재발급·로그아웃 (`uk_refresh_token`) |
 | saved_item | UNIQUE (member_id, normalized_url_hash) WHERE deleted_at IS NULL | 중복 저장 방지. 삭제 후 재저장은 새 행 |
 | saved_item | (member_id, category, created_at DESC, id DESC) WHERE deleted_at IS NULL | 카테고리별 목록, 카테고리별 개수 |
 | saved_item | (member_id, created_at DESC, id DESC) WHERE deleted_at IS NULL | 전체 목록, 처리 중 표시 |
@@ -535,6 +516,7 @@ erDiagram
 - ANALYZE 작업 삽입은 `ON CONFLICT (saved_item_id) WHERE job_type = 'ANALYZE' AND status IN ('PENDING','QUEUED','RUNNING') DO NOTHING`. 삽입된 행이 없으면 API가 409.
 - 저장물 삽입은 `ON CONFLICT (member_id, normalized_url_hash) WHERE deleted_at IS NULL DO NOTHING`. 부분 인덱스 조건까지 적어야 동작한다. 삽입된 행이 없으면 처리 작업을 만들지 않고 기존 저장물을 "이미 저장됨"으로 돌려준다.
 - 목록 페이지네이션은 (created_at, id) 커서.
+- 탈퇴 처리(`member_credential.member_id`)와 탈취 감지(`refresh_token.member_id`)처럼 드물게 쓰는 조회에는 인덱스를 두지 않는다(결정 32).
 
 ### 처리 작업 상태 전이
 
@@ -624,6 +606,8 @@ stateDiagram-v2
 | 28 | 처리 중 카테고리 수정은 409 | PROCESSING에 갇히는 경로 차단 |
 | 29 | 임베딩 실패는 재생성 | 완료로 보이는데 검색 안 되는 저장물 방지 |
 | 30 | saved_item 컬럼 최소화 | item_type, resolved_url, description, site_name, categorized_at, analysis_model, analyzed_at은 두지 않음. 필요하면 컬럼 추가 |
+| 31 | 약관 동의는 테이블 대신 `member.terms_agreements` json | 약관 둘, 회원 100명 규모라 테이블로 나눌 이유가 없고, 로그인 때 회원 조회 한 번으로 동의 여부를 판단해 조회가 하나 준다. 중복 동의는 DB 유일 인덱스 대신 도메인이 막는다 |
+| 32 | 드물게 쓰는 조회에는 인덱스를 두지 않음 | 탈퇴·탈취 감지 때만 쓰는 회원별 조회는 프리런칭 규모(회원 100명)에서 인덱스 없이 충분하다 |
 
 ### 이번에 넣지 않은 것
 
@@ -664,7 +648,7 @@ stateDiagram-v2
 
 - **LLM 사용량 상한**(`core`의 `LlmUsageGuard`): LLM 호출은 `LlmService`를 거친다. 상한 검사 → 호출 → 사용량 기록 순서다. 사용자별 상한과 전체 상한을 따로 두고, 단위는 하루(한국 시간 자정 기준)의 입력·출력 토큰 합이다. 넘으면 호출하지 않고 `LLM_LIMIT_EXCEEDED`를 던진다. 벤더 호출 한도 초과(429)는 `LLM_RATE_LIMITED`, 그 밖의 호출 실패는 `LLM_UNAVAILABLE`로 구분한다. 응답에 텍스트가 없어도 사용량이 왔으면 쓴 토큰을 기록한 뒤 `LLM_UNAVAILABLE`로 끝낸다. 상한에 걸린 처리 작업은 재시도하지 않고 실패로 끝낸다(아래 비동기 처리 흐름).
 - **현재 사용자**: 컨트롤러는 `@CurrentMemberId memberId: Long`으로 "현재 사용자 ID"만 받는다. 해석은 `api`의 `web/common/CurrentMemberIdArgumentResolver` 한 곳에서 액세스 토큰의 회원 번호(sub)로 한다. 프로필별 헤더 방식은 두지 않는다. `local`도 카카오 로그인으로 토큰을 받는다.
-- **인증**: 웹은 `Authorization: Bearer <액세스 토큰>`으로 요청한다. 검증은 Spring Security Resource Server(`api/config/SecurityConfig`)가 infra 의 `JwtDecoder` 빈으로 한다. `/actuator/health`, Swagger, `POST /api/v1/auth/**`(로그인·재발급·로그아웃)만 토큰 없이 부르고, 인증 API 에서는 Authorization 헤더를 읽지 않는다. 인증 실패는 401 이고, 만료는 `AUTH_TOKEN_EXPIRED`, 없음·위조는 `AUTH_UNAUTHORIZED`다(`web/common/AuthenticationErrorEntryPoint`). 웹은 만료 코드를 받으면 재발급하고, 재발급이 `AUTH_INVALID_REFRESH_TOKEN`이면 재로그인을 안내한다. 재발급으로 폐기된 리프레시 토큰이 다시 오면, 폐기된 지 유예 시간(기본 30초, `AUTH_REFRESH_TOKEN_REUSE_GRACE`) 안이면 동시 재발급으로 보고 새 토큰 쌍을 주고, 지났으면 탈취로 보고 그 회원의 리프레시 토큰을 모두 지운 뒤 401 이다. 로그아웃하면 그 토큰 행을 지우고, 지워진 토큰은 모르는 토큰과 같게 401 이다. 탈퇴한 회원의 리프레시 토큰이 오면 그 회원의 토큰을 모두 지우고 401 이다.
+- **인증**: 웹은 `Authorization: Bearer <액세스 토큰>`으로 요청한다. 검증은 Spring Security Resource Server(`api/config/SecurityConfig`)가 infra 의 `JwtDecoder` 빈으로 한다. `/actuator/health`, Swagger, `POST /api/v1/auth/**`(로그인·재발급·로그아웃)만 토큰 없이 부르고, 인증 API 에서는 Authorization 헤더를 읽지 않는다. 인증 실패는 401 이고, 만료는 `AUTH_TOKEN_EXPIRED`, 없음·위조는 `AUTH_UNAUTHORIZED`다(`web/common/AuthenticationErrorEntryPoint`). 웹은 만료 코드를 받으면 재발급하고, 재발급이 `AUTH_INVALID_REFRESH_TOKEN`이면 재로그인을 안내한다. 리프레시 토큰은 해시로 찾고(`RefreshTokenRepository.findByToken`), 재발급한 토큰은 쓰던 토큰의 묶음(`familyId`)을 물려받는다. 로그인하면 새 묶음을 시작한다. 재발급으로 폐기된 리프레시 토큰이 다시 오면, 폐기된 지 유예 시간(기본 30초, `AUTH_REFRESH_TOKEN_REUSE_GRACE`) 안이면 동시 재발급으로 보고 새 토큰 쌍을 주고, 지났으면 탈취로 보고 그 회원의 리프레시 토큰을 모두 지운 뒤 401 이다. 로그아웃하면 그 토큰 행을 지우고, 지워진 토큰은 모르는 토큰과 같게 401 이다. 탈퇴한 회원의 리프레시 토큰이 오면 그 회원의 토큰을 모두 지우고 401 이다. 약관 동의 이력은 회원 모델(`Member.termsAgreements`)이 갖고, 로그인 응답의 약관 동의 필요 여부는 회원을 읽어 지금 버전의 필수 약관에 모두 동의했는지로 정한다.
 - **꺼내기**: 인사이트(대시보드 · 컬렉션)와 채팅 검색이다. 둘 다 저장물 조회와 열람 로그 기록을 공통으로 쓴다. 채팅 검색의 임베딩은 PostgreSQL에 `bytea`로 저장하고 유사도는 앱에서 계산한다.
 
 ### 비동기 처리 흐름

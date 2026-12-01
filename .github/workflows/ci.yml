@@ -91,6 +91,8 @@ jobs:
         run: scripts/test-check-docs.sh
       - name: 다음 스토리 고르기 테스트
         run: scripts/claude/test-next-story.sh
+      - name: PRD 받기 테스트
+        run: scripts/claude/test-fetch-prd.sh
       - name: 이미지 정리 스크립트 테스트
         run: scripts/ci/test-cleanup-images.sh
       - name: 문서 정합성 결과 스크립트 테스트

@@ -5,10 +5,11 @@ import org.springframework.data.jpa.repository.Modifying
 import org.springframework.data.jpa.repository.Query
 import org.springframework.data.repository.query.Param
 import java.time.Instant
+import java.util.UUID
 
 /**
  * 리프레시 토큰. 로테이션 폐기는 "아직 폐기되지 않음" 조건을 붙인 UPDATE 로 해서, 동시에 쓰인 토큰은 한 번만 폐기된다.
- * 로그아웃과 탈취 감지는 행을 지운다.
+ * 로그아웃, 탈취 감지(로그인 묶음 단위), 탈퇴한 회원의 토큰(회원 단위), 만료 정리는 행을 지운다.
  */
 interface RefreshTokenJpaRepository : JpaRepository<RefreshTokenJpaEntity, Long> {
     fun findByTokenHash(tokenHash: String): RefreshTokenJpaEntity?
@@ -20,4 +21,13 @@ interface RefreshTokenJpaRepository : JpaRepository<RefreshTokenJpaEntity, Long>
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("delete from RefreshTokenJpaEntity t where t.memberId = :memberId")
     fun deleteAllByMemberId(@Param("memberId") memberId: Long): Int
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("delete from RefreshTokenJpaEntity t where t.familyId = :familyId")
+    fun deleteAllByFamilyId(@Param("familyId") familyId: UUID): Int
+
+    /** 조회 없이 DELETE 한 문장으로 지운다. */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("delete from RefreshTokenJpaEntity t where t.expiresAt <= :now")
+    fun deleteExpired(@Param("now") now: Instant): Int
 }

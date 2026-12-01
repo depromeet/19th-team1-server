@@ -33,7 +33,7 @@ class KakaoOAuthClientTest {
             KakaoProperties(
                 clientId = "test-client-id",
                 clientSecret = "test-client-secret",
-                redirectUri = "https://web.example.com/login/kakao",
+                allowedRedirectUris = listOf(REDIRECT_URI, LOCAL_REDIRECT_URI),
                 authBaseUrl = baseUrl,
                 apiBaseUrl = baseUrl,
                 connectTimeout = Duration.ofMillis(500),
@@ -57,7 +57,7 @@ class KakaoOAuthClientTest {
             ),
         )
 
-        val user = client.fetchUser("auth-code")
+        val user = client.fetchUser("auth-code", REDIRECT_URI)
 
         assertEquals(OAuthUser(AuthProvider.KAKAO, "4012345678", "나현", "user@example.com"), user)
     }
@@ -67,7 +67,7 @@ class KakaoOAuthClientTest {
         server.enqueue(json(200, """{"access_token":"kakao-access","token_type":"bearer","expires_in":21599}"""))
         server.enqueue(json(200, """{"id":1}"""))
 
-        client.fetchUser("auth-code")
+        client.fetchUser("auth-code", REDIRECT_URI)
 
         val tokenRequest = server.takeRequest()
         assertEquals("POST", tokenRequest.method)
@@ -77,7 +77,7 @@ class KakaoOAuthClientTest {
                 "grant_type" to "authorization_code",
                 "client_id" to "test-client-id",
                 "client_secret" to "test-client-secret",
-                "redirect_uri" to "https://web.example.com/login/kakao",
+                "redirect_uri" to REDIRECT_URI,
                 "code" to "auth-code",
             ),
             formOf(tokenRequest.body!!.utf8()),
@@ -93,7 +93,7 @@ class KakaoOAuthClientTest {
         server.enqueue(json(200, """{"access_token":"kakao-access","token_type":"bearer","expires_in":21599}"""))
         server.enqueue(json(200, """{"id":4012345678,"kakao_account":{}}"""))
 
-        val user = client.fetchUser("auth-code")
+        val user = client.fetchUser("auth-code", REDIRECT_URI)
 
         assertNull(user.nickname)
         assertNull(user.email)
@@ -103,7 +103,7 @@ class KakaoOAuthClientTest {
     fun `카카오가 인가 코드를 거절하면 잘못된 인가 코드로 실패한다`() {
         server.enqueue(json(400, """{"error":"invalid_grant","error_code":"KOE320"}"""))
 
-        val error = assertFailsWith<AppException> { client.fetchUser("used-code") }
+        val error = assertFailsWith<AppException> { client.fetchUser("used-code", REDIRECT_URI) }
 
         assertEquals(AuthError.AUTH_INVALID_OAUTH_CODE, error.errorCode)
     }
@@ -113,7 +113,7 @@ class KakaoOAuthClientTest {
         server.enqueue(json(200, """{"access_token":"kakao-access","token_type":"bearer","expires_in":21599}"""))
         server.enqueue(json(500, """{"msg":"internal error","code":-1}"""))
 
-        val error = assertFailsWith<AppException> { client.fetchUser("auth-code") }
+        val error = assertFailsWith<AppException> { client.fetchUser("auth-code", REDIRECT_URI) }
 
         assertEquals(AuthError.AUTH_OAUTH_UNAVAILABLE, error.errorCode)
     }
@@ -123,7 +123,7 @@ class KakaoOAuthClientTest {
         server.enqueue(json(200, """{"access_token":"kakao-access","token_type":"bearer","expires_in":21599}"""))
         server.enqueue(json(500, """{"msg":"kakao-body-marker","code":-1}"""))
 
-        val error = assertFailsWith<AppException> { client.fetchUser("auth-code") }
+        val error = assertFailsWith<AppException> { client.fetchUser("auth-code", REDIRECT_URI) }
 
         assertEquals(AuthError.AUTH_OAUTH_UNAVAILABLE, error.errorCode)
         val messages = generateSequence<Throwable>(error) { it.cause }.mapNotNull { it.message }.toList()
@@ -141,7 +141,7 @@ class KakaoOAuthClientTest {
         )
         val impatientClient = clientWithReadTimeout(Duration.ofMillis(300))
 
-        val error = assertFailsWith<AppException> { impatientClient.fetchUser("auth-code") }
+        val error = assertFailsWith<AppException> { impatientClient.fetchUser("auth-code", REDIRECT_URI) }
 
         assertEquals(AuthError.AUTH_OAUTH_UNAVAILABLE, error.errorCode)
     }
@@ -152,14 +152,43 @@ class KakaoOAuthClientTest {
             KakaoProperties(
                 clientId = "",
                 clientSecret = "",
-                redirectUri = "",
+                allowedRedirectUris = emptyList(),
                 authBaseUrl = server.url("/").toString().removeSuffix("/"),
             ),
         )
 
-        val error = assertFailsWith<AppException> { unconfigured.fetchUser("auth-code") }
+        val error = assertFailsWith<AppException> { unconfigured.fetchUser("auth-code", REDIRECT_URI) }
 
         assertEquals(AuthError.AUTH_OAUTH_UNAVAILABLE, error.errorCode)
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun `허용 목록에 있는 다른 리다이렉트 URI 로 받으면 그 주소로 교환한다`() {
+        server.enqueue(json(200, """{"access_token":"kakao-access"}"""))
+        server.enqueue(json(200, """{"id":1}"""))
+
+        client.fetchUser("auth-code", LOCAL_REDIRECT_URI)
+
+        assertEquals(LOCAL_REDIRECT_URI, formOf(server.takeRequest().body!!.utf8())["redirect_uri"])
+    }
+
+    @Test
+    fun `허용 목록에 없는 리다이렉트 URI 면 카카오를 부르지 않고 거절한다`() {
+        val notAllowed = listOf(
+            "https://evil.example.com/auth/kakao/callback",
+            "$REDIRECT_URI/extra",
+            "$REDIRECT_URI?next=/",
+            REDIRECT_URI.uppercase(),
+            " $REDIRECT_URI",
+            "",
+        )
+
+        for (redirectUri in notAllowed) {
+            val error = assertFailsWith<AppException>(redirectUri) { client.fetchUser("auth-code", redirectUri) }
+
+            assertEquals(AuthError.AUTH_REDIRECT_URI_NOT_ALLOWED, error.errorCode, redirectUri)
+        }
         assertEquals(0, server.requestCount)
     }
 
@@ -168,6 +197,11 @@ class KakaoOAuthClientTest {
         .addHeader("Content-Type", "application/json;charset=UTF-8")
         .body(body)
         .build()
+
+    companion object {
+        private const val REDIRECT_URI = "https://web.example.com/auth/kakao/callback"
+        private const val LOCAL_REDIRECT_URI = "http://localhost:3000/auth/kakao/callback"
+    }
 
     private fun formOf(body: String): Map<String, String> = body.split("&").associate {
         val (key, value) = it.split("=", limit = 2)

@@ -10,6 +10,12 @@ class FakeOAuthClient(override val provider: AuthProvider = AuthProvider.KAKAO) 
         users[code] = user
     }
 
-    override fun fetchUser(authorizationCode: String): OAuthUser =
-        users[authorizationCode] ?: throw AppException(AuthError.AUTH_INVALID_OAUTH_CODE, "code=$authorizationCode")
+    /** 테스트 확인용. 받은 리다이렉트 URI 를 순서대로 남긴다. */
+    val redirectUris = mutableListOf<String>()
+
+    override fun fetchUser(authorizationCode: String, redirectUri: String): OAuthUser {
+        redirectUris += redirectUri
+        return users[authorizationCode]
+            ?: throw AppException(AuthError.AUTH_INVALID_OAUTH_CODE, "code=$authorizationCode")
+    }
 }

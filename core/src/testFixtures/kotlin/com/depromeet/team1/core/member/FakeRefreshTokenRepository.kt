@@ -1,6 +1,7 @@
 package com.depromeet.team1.core.member
 
 import java.time.Instant
+import java.util.UUID
 
 /** 메모리에 저장하는 [RefreshTokenRepository]. 번호 발급, 토큰 해시 유일 제약, 조건부 폐기를 실제 구현처럼 지킨다. */
 class FakeRefreshTokenRepository : RefreshTokenRepository {
@@ -38,6 +39,16 @@ class FakeRefreshTokenRepository : RefreshTokenRepository {
 
     override fun deleteAllByMemberId(memberId: Long): Int {
         val ids = tokens.values.filter { it.memberId == memberId }.map { it.id!! }
+        ids.forEach(tokens::remove)
+        return ids.size
+    }
+
+    override fun deleteAllByFamilyId(familyId: UUID): Int = deleteWhere { it.familyId == familyId }
+
+    override fun deleteExpired(now: Instant): Int = deleteWhere { !it.expiresAt.isAfter(now) }
+
+    private fun deleteWhere(condition: (RefreshToken) -> Boolean): Int {
+        val ids = tokens.values.filter(condition).map { it.id!! }
         ids.forEach(tokens::remove)
         return ids.size
     }

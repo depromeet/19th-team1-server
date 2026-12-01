@@ -77,11 +77,48 @@ class JpaRefreshTokenRepositoryTest : StorageTest() {
         assertNotNull(refreshTokenRepository.findByTokenHash(HASH_C))
     }
 
+    @Test
+    fun `같은 로그인 묶음의 토큰을 폐기 여부와 무관하게 모두 지우고 다른 묶음은 남긴다`() {
+        val family = UUID.randomUUID()
+        refreshTokenRepository.save(RefreshToken.create(1, HASH_A, family, NOW))
+        val rotated = refreshTokenRepository.save(RefreshToken.create(1, HASH_B, family, NOW))
+        refreshTokenRepository.revoke(rotated.id!!, NOW)
+        refreshTokenRepository.save(RefreshToken.create(1, HASH_C, UUID.randomUUID(), NOW))
+
+        val deleted = refreshTokenRepository.deleteAllByFamilyId(family)
+
+        assertEquals(2, deleted)
+        assertNull(refreshTokenRepository.findByTokenHash(HASH_A))
+        assertNull(refreshTokenRepository.findByTokenHash(HASH_B))
+        assertNotNull(refreshTokenRepository.findByTokenHash(HASH_C))
+    }
+
+    @Test
+    fun `만료된 토큰만 지우고 만료 전인 토큰은 폐기 여부와 상관없이 남긴다`() {
+        val expiresAt = NOW.plus(RefreshToken.VALIDITY)
+        refreshTokenRepository.save(token(memberId = 1, hash = HASH_A))
+        val expiredRevoked = refreshTokenRepository.save(token(memberId = 1, hash = HASH_B))
+        refreshTokenRepository.revoke(expiredRevoked.id!!, NOW)
+        val later = NOW.plusSeconds(60)
+        refreshTokenRepository.save(RefreshToken.create(1, HASH_C, UUID.randomUUID(), later))
+        val liveRevoked = refreshTokenRepository.save(RefreshToken.create(1, HASH_D, UUID.randomUUID(), later))
+        refreshTokenRepository.revoke(liveRevoked.id!!, later)
+
+        val deleted = refreshTokenRepository.deleteExpired(expiresAt)
+
+        assertEquals(2, deleted)
+        assertNull(refreshTokenRepository.findByTokenHash(HASH_A))
+        assertNull(refreshTokenRepository.findByTokenHash(HASH_B))
+        assertNotNull(refreshTokenRepository.findByTokenHash(HASH_C))
+        assertNotNull(refreshTokenRepository.findByTokenHash(HASH_D)?.revokedAt)
+    }
+
     private fun token(memberId: Long, hash: String) = RefreshToken.create(memberId, hash, UUID.randomUUID(), NOW)
 
     companion object {
         private val HASH_A = "a".repeat(64)
         private val HASH_B = "b".repeat(64)
         private val HASH_C = "c".repeat(64)
+        private val HASH_D = "d".repeat(64)
     }
 }

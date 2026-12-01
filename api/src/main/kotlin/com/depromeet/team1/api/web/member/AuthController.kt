@@ -21,17 +21,20 @@ class AuthController(private val authService: AuthService) {
     @Operation(
         summary = "카카오 로그인",
         description = "카카오 인가 코드로 로그인한다. 처음 보는 카카오 계정이면 가입시킨다. " +
-            "termsAgreementRequired 가 참이면 약관 동의를 받는다. 인가 코드를 쓸 수 없으면 400 AUTH_INVALID_OAUTH_CODE.",
+            "termsAgreementRequired 가 참이면 약관 동의를 받는다. redirectUri 가 서버의 허용 목록에 글자 그대로 없으면 " +
+            "카카오를 부르지 않고 400 AUTH_REDIRECT_URI_NOT_ALLOWED. 인가 코드를 쓸 수 없으면 400 AUTH_INVALID_OAUTH_CODE.",
     )
     @PostMapping("/kakao/login")
     fun kakaoLogin(@Valid @RequestBody request: KakaoLoginRequest): ApiResponse<LoginResponse> =
-        ApiResponse(LoginResponse.from(authService.login(AuthProvider.KAKAO, request.code)))
+        ApiResponse(LoginResponse.from(authService.login(AuthProvider.KAKAO, request.code, request.redirectUri)))
 
     @Operation(
         summary = "토큰 재발급",
         description = "리프레시 토큰으로 새 액세스·리프레시 토큰을 받는다. 쓴 리프레시 토큰은 폐기된다. " +
             "쓸 수 없는 토큰(만료·로그아웃·탈취 감지로 지워짐·발급한 적 없음)이면 401 AUTH_INVALID_REFRESH_TOKEN 이고 다시 로그인한다. " +
-            "재발급에 이미 쓴 토큰이 30초(설정값) 안에 다시 오면 새 토큰 쌍을 주고, 지나서 오면 탈취로 보고 그 회원의 리프레시 토큰을 모두 지운다.",
+            "재발급에 이미 쓴 토큰이 30초(설정값) 안에 다시 오면 새 토큰 쌍을 주고, 지나서 오면 탈취로 보고 " +
+            "그 토큰과 같은 로그인(같은 기기의 로그인 한 번)에서 이어진 리프레시 토큰을 모두 지운다. 다른 기기의 로그인은 그대로 둔다. " +
+            "탈퇴한 회원의 토큰이면 그 회원의 리프레시 토큰을 모두 지운다.",
     )
     @PostMapping("/reissue")
     fun reissue(@Valid @RequestBody request: RefreshTokenRequest): ApiResponse<TokenResponse> =

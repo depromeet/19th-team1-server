@@ -24,7 +24,7 @@ spring:
   flyway:
     locations: classpath:db/migration
 
-# 카카오 로그인 앱 정보(kakao.*)는 환경변수 KAKAO_CLIENT_ID, KAKAO_CLIENT_SECRET, KAKAO_REDIRECT_URI 로만 받는다.
+# 카카오 로그인 앱 정보(kakao.*)는 환경변수 KAKAO_CLIENT_ID, KAKAO_CLIENT_SECRET, KAKAO_ALLOWED_REDIRECT_URIS(쉼표 구분)로만 받는다.
 # 여기에 ${...} 로 적지 않는다. 값이 없을 때 자리표시자 문자열이 그대로 들어가 비어 있는지 검사할 수 없다.
 # 비어 있으면 dev·prod 는 기동하지 않고, local 은 경고를 남기고 뜬 뒤 로그인 요청만 실패한다(KakaoConfiguration).
 
@@ -63,8 +63,12 @@ worker:
   concurrency: ${WORKER_CONCURRENCY:4}
 
 scheduler:
-  # 예약 작업(멈춘 작업 재발행)을 켠다.
+  # 예약 작업(멈춘 작업 재발행, 만료된 리프레시 토큰 정리)을 켠다.
   enabled: ${SCHEDULER_ENABLED:true}
+
+auth:
+  # 만료된 리프레시 토큰 행을 지우는 주기. 폐기된 행도 만료 전에는 탈취 감지에 쓰므로 남긴다.
+  expired-refresh-token-cleanup-interval: P1D
 
 management:
   endpoints:

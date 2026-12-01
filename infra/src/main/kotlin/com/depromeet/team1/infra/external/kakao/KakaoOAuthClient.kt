@@ -32,19 +32,24 @@ class KakaoOAuthClient(private val properties: KakaoProperties) : OAuthClient {
         )
         .build()
 
-    override fun fetchUser(authorizationCode: String): OAuthUser {
+    override fun fetchUser(authorizationCode: String, redirectUri: String): OAuthUser {
         // local 에서는 앱 정보 없이도 뜬다(KakaoConfiguration). 이때는 카카오를 부르지 않고 실패시킨다.
         if (!properties.isConfigured()) throw unavailable("로그인", "앱 정보 없음")
-        val accessToken = requestToken(authorizationCode)
+        if (!properties.isAllowedRedirectUri(redirectUri)) {
+            // 요청 값은 남기지 않는다. 사용자가 보낸 값이라 로그에 무엇이 들어올지 모른다.
+            log.warn("허용 목록에 없는 카카오 리다이렉트 URI 로 로그인 요청")
+            throw AppException(AuthError.AUTH_REDIRECT_URI_NOT_ALLOWED, "kakao redirect uri not allowed")
+        }
+        val accessToken = requestToken(authorizationCode, redirectUri)
         return requestUser(accessToken).toOAuthUser()
     }
 
-    private fun requestToken(authorizationCode: String): String {
+    private fun requestToken(authorizationCode: String, redirectUri: String): String {
         val form = LinkedMultiValueMap<String, String>().apply {
             add("grant_type", "authorization_code")
             add("client_id", properties.clientId)
             add("client_secret", properties.clientSecret)
-            add("redirect_uri", properties.redirectUri)
+            add("redirect_uri", redirectUri)
             add("code", authorizationCode)
         }
         val response = call("토큰 발급") {

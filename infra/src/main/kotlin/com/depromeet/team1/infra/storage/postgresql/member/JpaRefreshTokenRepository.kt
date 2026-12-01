@@ -5,6 +5,7 @@ import com.depromeet.team1.core.member.RefreshTokenRepository
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Transactional
 import java.time.Instant
+import java.util.UUID
 
 @Repository
 class JpaRefreshTokenRepository(private val jpaRepository: RefreshTokenJpaRepository) : RefreshTokenRepository {
@@ -24,4 +25,10 @@ class JpaRefreshTokenRepository(private val jpaRepository: RefreshTokenJpaReposi
 
     @Transactional
     override fun deleteAllByMemberId(memberId: Long): Int = jpaRepository.deleteAllByMemberId(memberId)
+
+    @Transactional
+    override fun deleteAllByFamilyId(familyId: UUID): Int = jpaRepository.deleteAllByFamilyId(familyId)
+
+    @Transactional
+    override fun deleteExpired(now: Instant): Int = jpaRepository.deleteExpired(now)
 }

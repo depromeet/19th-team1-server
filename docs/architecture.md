@@ -14,10 +14,10 @@
 
 - **서비스**: 저장만 하고 다시 쓰지 않는 정보를 "저장 → 다시 꺼내기 → 재사용"하게 만든다.
 - **방향**: 사용자가 저장한 링크로 관심사를 해석하고, 목적이 생기면 내 저장물에서 찾아 묶어 준다. 입력은 링크만 받는다. 이미지 입력은 프리런칭 범위 밖이다.
-- **일정·인력**: UT 11/28, 프리런칭 12/12. 서버 2명, 퇴근 후 작업.
-- **규모**: 프리런칭 사용자 30명 이하. 이후 확장을 전제로 한다.
+- **일정·인력**: 프리런칭 12/12(웹). 서버 2명, 퇴근 후 작업.
+- **규모**: 이후 확장을 전제로 한다.
 - **비용**: 서버·LLM 비용을 팀이 직접 부담한다. 서버는 최소 사양으로 시작한다.
-- **핵심 지표**: 자발 재열람 (알림을 통하지 않고 검색·목록으로 다시 여는 것).
+- **핵심 지표**: 방문(주간 재방문율). 지표와 이벤트는 [metrics.md](metrics.md)에 있다.
 - **스택**: JDK 25, Kotlin 2.3, Spring Boot 4.1(Spring MVC, 가상 스레드), Gradle 9, PostgreSQL 16, Amazon SQS(작업 큐), Swagger(springdoc). 정확한 버전은 `gradle/libs.versions.toml`과 Gradle wrapper 설정이 원본이다.
 
 ## 2. 설계 원칙
@@ -109,25 +109,23 @@ flowchart TB
 ```
 core        com.depromeet.team1.core
 ├── item/               저장물
-│   ├── Item.kt, ItemStatus.kt …     도메인 모델 (프레임워크 어노테이션 없음)
-│   ├── ItemService.kt               서비스 (업무 흐름, 트랜잭션 경계)
-│   ├── ItemRepository.kt            경계 인터페이스
-│   └── ItemError.kt                 기능별 에러 코드
-├── intake/             가져오기 묶음
-├── processing/         처리 작업, 분석기·작업 큐 인터페이스
-├── retrieval/          꺼내기 (인사이트, 채팅 검색)
-├── viewlog/            열람 로그
-├── user/               사용자
+│   ├── SavedItem.kt, Category.kt …        도메인 모델 (프레임워크 어노테이션 없음)
+│   ├── SavedItemRepository.kt             경계 인터페이스
+│   ├── LinkContentFetcher.kt              경계 인터페이스 (링크 수집)
+│   └── LinkError.kt                       기능별 에러 코드
+├── job/                처리 작업, 작업 큐 · 작업 수행 인터페이스, 처리 작업 서비스
+├── chat/               대화, 메시지, 관련 저장물
+├── member/             회원, 로그인 수단, 리프레시 토큰, 약관 동의, 인증 서비스
 ├── llm/                LLM 호출 인터페이스, 사용량 상한
-└── common/             공통 에러 타입, 공용 값
+├── metric/             지표용 행동 이벤트
+└── common/error/       공통 에러 타입
 
 infra       com.depromeet.team1.infra
 ├── storage/postgresql/
-│   ├── item/           ItemJpaEntity, ItemJpaRepository(Spring Data), JpaItemRepository(구현), 변환 함수
-│   ├── …               (core 의 기능 이름과 맞춘다)
-│   └── config/         JPA 설정
+│   ├── item/           SavedItemJpaEntity, Spring Data 저장소, JpaSavedItemRepository(구현), 변환 함수
+│   └── chat/ job/ llm/ member/ metric/   (core 의 기능 이름과 맞춘다)
 ├── external/
-│   ├── llm/            LLM 클라이언트, 분석기 구현
+│   ├── llm/gemini/     Gemini LLM 클라이언트
 │   ├── link/           링크 본문·메타데이터 수집 구현
 │   ├── queue/          SQS 작업 큐 구현
 │   └── kakao/          카카오 로그인 구현(OAuthClient)
@@ -136,9 +134,9 @@ infra       com.depromeet.team1.infra
 └── resources/db/migration/   Flyway 스크립트
 
 api         com.depromeet.team1.api    (실행 클래스 ApiApplication 만 com.depromeet.team1 에 둔다)
-├── web/<feature>/      컨트롤러, 요청·응답 DTO
+├── web/member/         인증 · 내 정보 컨트롤러, 요청·응답 DTO
 ├── web/common/         응답 포맷, 예외 변환, 현재 사용자 해석
-└── config/             Swagger 등 설정
+└── config/             보안, Swagger, LLM 등 설정
 
 worker      com.depromeet.team1.worker
 ├── job/                작업 큐 수신, 작업 실행
@@ -386,7 +384,7 @@ erDiagram
 | normalized_url_hash | varchar(64) | N | normalized_url의 SHA-256. 중복 판정 인덱스용 |
 | platform | varchar(30) | N | `YOUTUBE`, `BLOG`(블로그 전체), `NOTION`, `OTHER`. 저장 때 URL 문자열로 판별, 모르면 `OTHER`. 워커가 수집한 최종 주소와 페이지의 블로그 표시(JSON-LD)를 보고 고침 |
 | collect_level | varchar(20) | N | `AUTO`, `PARTIAL`, `LINK_MEMO`(`scope.md` 수집 수준). 플랫폼이 아니라 수집 경로로 정해서, 같은 platform도 주소에 따라 다름(유튜브 영상은 AUTO, 채널은 LINK_MEMO). 단축 링크를 풀면 함께 고침 |
-| memo | varchar(200) | Y | 사용자 한 줄 메모. 수집 수준이 LINK_MEMO인 저장물에서 분류 재료 |
+| memo | varchar(200) | Y | 모든 저장물에 선택으로 받는 사용자 메모. 분류와 채팅 검색 재료 |
 | title | varchar(500) | Y | 수집 단계에서 먼저 채움. 처리 중에도 화면에 표시 |
 | og_image_url | varchar(2048) | Y | 원본 대표 이미지 주소. 파일은 복사하지 않음 |
 | process_status | varchar(20) | N | 화면용 `PENDING`, `PROCESSING`, `DONE`, `FAILED`. 최초 처리·재시도만 반영 |
@@ -400,7 +398,7 @@ erDiagram
 | bookmarked_at | timestamptz | Y | 북마크한 시각. 비어 있으면 북마크 아님 |
 | video_start_seconds | int | Y | 유튜브 공유 링크의 시작 시점(초). 서버는 저장만 한다 |
 | version | bigint | N | 낙관적 잠금 |
-| created_at | timestamptz | N | 저장 시각. 홈 "최근" 집계 기준 |
+| created_at | timestamptz | N | 저장 시각 |
 | updated_at | timestamptz | N | |
 | deleted_at | timestamptz | Y | 소프트 딜리트 |
 
@@ -488,9 +486,9 @@ erDiagram
 
 | 컬럼 | 타입 | NULL | 설명 |
 | --- | --- | --- | --- |
-| event_name | varchar(50) | N | `user_active`, `home_viewed`, `home_card_clicked`, `item_viewed`, `item_original_opened`, `chat_question_sent` |
+| event_name | varchar(50) | N | `user_active`, `item_viewed`, `item_original_opened`, `chat_question_sent` ([metrics.md](metrics.md) 3절) |
 | member_id | bigint | N | 단순 값. 도메인 테이블과 조인하지 않음 |
-| properties | jsonb | Y | `cardCount`, `entryPath`, `resultCount` |
+| properties | jsonb | Y | `entryPath`, `resultCount` |
 | occurred_at | timestamptz | N | 서버 기록 이벤트는 서버 시각 |
 
 ### 인덱스와 제약
@@ -509,7 +507,7 @@ erDiagram
 | processing_job | UNIQUE (saved_item_id) WHERE job_type = 'EMBED' AND status IN ('PENDING','QUEUED') | 저장물당 대기 중인 EMBED 작업은 하나. 실행 중인 작업은 묶지 않는다 (`uk_processing_job_pending_embed`) |
 | chat | (member_id) | 회원의 대화. 지운 대화의 메시지도 하루 질문 수에 세므로 남긴다 (`idx_chat_member`) |
 | chat | UNIQUE (member_id) WHERE deleted_at IS NULL | 살아 있는 대화는 회원당 하나 (`uk_chat_member_active`) |
-| chat_message | (chat_id, id) | 메시지 순서, 최근 N개 맥락 (`idx_chat_message_chat`) |
+| chat_message | (chat_id, id) | 메시지 순서 (`idx_chat_message_chat`) |
 | chat_message | UNIQUE (chat_id) WHERE status = 'GENERATING' | 만드는 중인 답변은 대화당 하나 (`uk_chat_message_generating`) |
 | chat_message_reference | PK (chat_message_id, saved_item_id) | 답변의 관련 저장물 |
 | llm_usage | (member_id, created_at) | 사용자별 기간 상한 |
@@ -560,15 +558,15 @@ stateDiagram-v2
 
 - 받은 메시지의 작업이 DONE·FAILED면 아무것도 하지 않고 메시지를 지운다. 저장물이 삭제돼 있으면 작업을 FAILED(`ITEM_DELETED`)로 끝낸다.
 - 실패 판정의 기준은 DB `attempt_count`다. 재발행된 메시지는 SQS 수신 횟수가 0부터 다시 시작한다. SQS 최대 수신 횟수는 DB 상한보다 크게 두고, DLQ는 알람용 안전망이다.
-- 재시도해도 소용없는 실패(404, 지원하지 않는 형식, LLM 사용량 상한 `LLM_LIMIT`)는 바로 FAILED.
+- 재시도해도 소용없는 실패(404, 지원하지 않는 형식, LLM 사용량 상한 `LLM_LIMIT_EXCEEDED`)는 바로 FAILED.
 - 가시성 제한 시간 > 수집 타임아웃 + LLM 타임아웃 + 여유. 구체적인 값은 남은 질문 5.
 - 카테고리 수정은 `process_status`가 DONE·FAILED이고 진행 중 ANALYZE 작업이 없을 때만 허용(아니면 409). 재시도 API도 같다. 수정 UPDATE는 `category`, `category_source = USER`를 바꾸고 `category_data`를 NULL로 비운다.
 - 결과 저장은 작업 시작 때 읽은 `version`으로 하는 조건부 UPDATE(`WHERE id = ? AND version = ?`, `version + 1`, `updated_at` 갱신). 저장할 때 엔티티를 새로 읽어 필드를 복사하지 않는다.
 - `version`이 어긋나면 다시 읽어, 삭제됐으면 버리고, 아니면 사용자가 정한 값(`category_source = USER`인 `category`, `memo`)을 빼고 LLM 결과를 반영한다.
 - 임베딩 실패는 저장물 화면 상태를 바꾸지 않는다. 최종 실패하면 스케줄러가 "DONE인데 임베딩 없는 저장물"을 찾아 EMBED를 다시 만든다.
-- 재분석도 링크를 다시 수집한다(본문을 저장하지 않으므로). 카테고리 수정 재분석이 실패해도 `process_status`는 DONE이고 `category_data`만 비어 있다. 확인 중 (12/1)
+- 재분석도 링크를 다시 수집한다(본문을 저장하지 않으므로). 카테고리를 바꿀 때 다시 분석할지는 미정이다([scope.md](plan/scope.md) 결정 대기 12).
 - LLM 사용량은 호출마다 별도 커밋으로 기록한다. 상한은 호출 전 합계로 검사하는 느슨한 상한이다.
-- 생성 후 N분이 지난 GENERATING 메시지는 FAILED로 본다.
+- 상태가 마지막으로 바뀐 지 30초가 지난 GENERATING 메시지는 FAILED로 본다(아래 채팅 · 저장물 구현 규칙).
 
 ### 구현 규칙
 
@@ -626,7 +624,7 @@ stateDiagram-v2
 | 19 | 답변의 관련 저장물은 테이블(`chat_message_reference`) | 저장물의 현재 제목·이미지를 조인. 답변에 쓴 것과 관련 자료를 `cited`로 나눔 |
 | 20 | 메시지 `seq` 없음 | id 정렬로 충분 |
 | 21 | 지운 대화는 남기고 살아 있는 대화는 회원당 하나(부분 유일 인덱스) | 새 대화를 시작하면 지금 대화를 지운다. 지난 대화 목록이 생겨도 테이블은 그대로. 제목은 보관만 |
-| 22 | `analytics` 스키마, 이벤트 6개 | 도메인이 조인하지 않는다는 규칙을 구조로 |
+| 22 | `analytics` 스키마, 이벤트 4개 | 도메인이 조인하지 않는다는 규칙을 구조로 |
 | 23 | `acquisition_channel` | 가입 경로를 받을 예정 |
 | 24 | `created_at`·`status` 통일 | 시각·상태 컬럼 이름을 하나로 |
 | 25 | 소프트 딜리트 | `scope.md` 탈퇴·삭제 데이터 보관 |
@@ -658,8 +656,6 @@ stateDiagram-v2
 
 | # | 질문 | 누구와 | 테이블 영향 |
 | --- | --- | --- | --- |
-| 2 | 메모를 저장 뒤에도 고칠 수 있나 | 디자인 | 고치면 LINK_MEMO에서만 재분석 |
-| 3 | LINK_MEMO 메모를 저장 전에 받나 | 디자인 | 단축 링크는 저장 뒤 메모 요청 |
 | 4 | 처리 중 카테고리 수정 버튼을 화면이 막아 주나 | 디자인·웹 | 없음 (서버는 409) |
 | 5 | SQS 가시성 제한 시간, 최대 수신 횟수, DB 재시도 상한, 재발행 N분 값 | 서버 | 없음 (설정값) |
 
@@ -673,7 +669,7 @@ stateDiagram-v2
 | `OAuthClient` | 소셜 로그인 인가 코드 + 웹 콜백 주소 → 제공자 사용자 정보 | 제공자별 구현. 지금은 카카오만 (구글은 결정 대기 5) |
 | `AccessTokenIssuer` | 액세스 토큰 발급 | HS256 JWT. 검증은 같은 키의 `JwtDecoder` 빈으로 api 의 Resource Server 가 한다 |
 | `ItemAnalyzer` | 저장물 → 요약·카테고리·주제어 | 텍스트 LLM 분석기 |
-| `LlmClient` | LLM 텍스트 생성 | 기본 Claude, 사용량을 다 쓰면 Gemini로 넘어가기로 정했다. 지금 구현은 Gemini(`external/llm/gemini`)뿐이고 Claude 구현과 넘어가는 처리는 다음 스토리에서 만든다 |
+| `LlmClient` | LLM 텍스트 생성 | 구현은 Gemini(`external/llm/gemini`) 하나다. 어느 모델을 쓸지는 PRD OQ-25에서 논의 중이다 |
 | `JobQueue` | 작업 발행·받기·메시지 삭제 | SQS |
 | `JobHandler` | 작업 종류(ANALYZE, EMBED)별 수행. 외부 호출만 하고 저장할 것은 결과로 돌려준다. 작업 완료와 결과 저장은 서비스가 한 트랜잭션으로 묶는다 | E4-6(`ANALYZE`), E6-2(`EMBED`)에서 만든다. 둘 곳은 그때 정한다 |
 | `LinkContentFetcher` | 링크 본문·메타데이터 수집 | 플랫폼별 HTTP 수집기 |
@@ -739,7 +735,7 @@ sequenceDiagram
 - **임베딩**: 분석이 끝나면 같은 트랜잭션에서 임베딩 작업을 만든다. 임베딩 실패는 저장물의 화면 상태를 바꾸지 않고, 최종 실패하면 스케줄러가 다시 만든다.
 - **동시 처리 수**: 워커의 동시 처리 수에 상한(`WORKER_CONCURRENCY`)을 두고, 한 번에 받는 메시지 수를 비어 있는 처리 칸 수로 제한한다. API와 같은 프로세스에서 돌고 DB 커넥션을 나눠 쓰기 때문이다.
 - 분석(LLM 호출)은 트랜잭션 밖에서 한다. 실행 잡기와 결과 저장이 각각 따로 커밋된다. ([.claude/rules/architecture.md](../.claude/rules/architecture.md)의 트랜잭션)
-- **처리 상태 전달**: 웹이 처리 상태를 폴링한다. 서버가 화면으로 밀어 주지 않는다. 확인 중 (12/1)
+- **처리 상태 전달**: 웹이 처리 상태를 폴링한다. 서버가 화면으로 밀어 주지 않는다.
 - **큐 교체 경계**: 큐 서비스를 바꾸면 `JobQueue` 구현만 바꾼다. 실행 잡기와 작업을 수행하는 서비스는 그대로 쓴다.
 
 ### 예약 작업
@@ -752,12 +748,12 @@ sequenceDiagram
 | 임베딩이 없는 완료 저장물의 임베딩 작업 재생성 | 수 분 간격 |
 | 만료된 리프레시 토큰 삭제 (`RefreshTokenCleanupScheduler`). `expires_at`이 지난 행을 조회 없이 DELETE 한 문장으로 지운다. 폐기된 행도 만료 전에는 남긴다 | 하루 한 번 (`auth.expired-refresh-token-cleanup-interval`) |
 
-집계는 사용자 30명 × 수백 건 규모라 쿼리로 처리한다. 배치 프레임워크는 쓰지 않는다.
+집계는 프리런칭 규모(사용자 수십 명 × 저장물 수백 건)라 쿼리로 처리한다. 배치 프레임워크는 쓰지 않는다.
 
 ## 9. 공통 규약
 
 - **API 경로**: `/api/v1/...`
-- **응답 포맷** `[제안]`: HTTP 상태 코드를 그대로 쓰고, 본문은 아래 형태로 통일한다. 형식은 `api`의 `web/common`(`ApiResponse`, `ErrorResponse`)에 있다.
+- **응답 포맷**: HTTP 상태 코드를 그대로 쓰고, 본문은 아래 형태로 통일한다. 형식은 `api`의 `web/common`(`ApiResponse`, `ErrorResponse`)에 있다.
   - 성공: `{ "data": { ... } }`
   - 실패: `{ "code": "ITEM_NOT_FOUND", "message": "..." }`
 - **에러 처리**
@@ -766,7 +762,7 @@ sequenceDiagram
   - 서비스는 `AppException(에러 코드, 상세)`를 던진다.
   - 응답 메시지는 에러 코드에 정의된 문구만 쓴다. 상세 사유는 로그에만 남긴다.
   - 변환은 `api`의 `GlobalExceptionHandler` 한 곳에서 한다. 500대 응답은 ERROR, 나머지는 WARN으로 기록한다. 모니터링을 붙이면 ERROR를 알림 기준으로 삼는다.
-- **API 문서**: springdoc으로 `/swagger-ui.html`에 생성하되 참고용이다. API 규격을 무엇으로 관리할지는 정하지 않았다(11장). `prod` 프로필에서는 꺼 둔다.
+- **API 문서**: API 규격의 원본은 spec 레포(`depromeet/19th-team1-spec`)의 `be/` 폴더다. springdoc이 `/swagger-ui.html`에 만드는 문서는 참고용이고, `prod` 프로필에서는 꺼 둔다.
 - **상태 확인**: actuator의 `/actuator/health`만 연다. 배포 후 확인과 외부 상태 점검에 쓴다. 힙 덤프·환경변수 같은 엔드포인트는 비밀값이 드러날 수 있어 열지 않는다.
 - **로그**: LLM에 보낸 내용과 받은 응답 원문, 사용자가 저장한 내용은 로그에 남기지 않는다. 저장물·작업 번호만 남긴다.
 - **테스트**: 계층별 방식과 규칙은 [docs/testing.md](testing.md)에 둔다.
@@ -778,7 +774,7 @@ sequenceDiagram
 
 | 결정 | 이유 |
 | --- | --- |
-| API·스케줄러·워커를 한 프로세스로 | 서버 비용이 메모리 크기로 정해진다. 프로세스를 나누면 서버 등급이 올라가는데 30명 규모에서 얻는 것이 없다. 역할 플래그로 나중에 나눌 수 있다 |
+| API·스케줄러·워커를 한 프로세스로 | 서버 비용이 메모리 크기로 정해진다. 프로세스를 나누면 서버 등급이 올라가는데 프리런칭 규모(사용자 수십 명 × 저장물 수백 건)에서 얻는 것이 없다. 역할 플래그로 나중에 나눌 수 있다 |
 | 배포 중 끊김 허용 | 무중단 배포의 복잡도를 감수할 규모가 아니다. 중단된 처리 작업은 SQS 재전송과 스케줄러 재발행으로 다시 처리된다 |
 | 환경은 local / dev / prod | 개발 서버를 먼저 두고, 운영 환경은 개발 환경에서 테스트하며 정한다 |
 | 멀티모듈 4개 (`core`, `infra`, `api`, `worker`) | 지키려는 규칙을 컴파일러가 강제하게 한다. 코드 대부분을 에이전트가 쓰므로, 문서로만 둔 규칙보다 컴파일 오류가 확실하다 |
@@ -805,7 +801,7 @@ sequenceDiagram
 | SQS 수신은 `worker`의 루프가 `JobQueue`로, 리스너 어노테이션(`@SqsListener`) 미사용 | 리스너를 쓰면 진입점이 `infra`에 생기거나 `worker`가 AWS 라이브러리를 알아야 해서 모듈 규칙과 어긋난다 |
 | 처리 결과는 작업 시작 때 읽은 저장물 버전으로 조건부 저장, 어긋나면 사용자 값을 빼고 반영 | 사용자가 정한 카테고리와 메모가 분석 결과에 덮이지 않게 한다. 저장할 때 새로 읽어 복사하면 잠금이 무력해진다 |
 | 처리 중인 저장물의 카테고리 수정·재시도는 409 | 처리 중 상태에 갇히는 경로를 막는다 |
-| 처리 상태는 웹이 폴링. 확인 중 (12/1) | 화면이 열려 있을 때만 필요한 갱신이다. SSE는 서버가 여러 대가 되면 이벤트를 모든 서버에 퍼뜨릴 장치가 따로 필요하다 |
+| 처리 상태는 웹이 폴링 | 화면이 열려 있을 때만 필요한 갱신이다. SSE는 서버가 여러 대가 되면 이벤트를 모든 서버에 퍼뜨릴 장치가 따로 필요하다 |
 | 입력은 링크만, 이미지 입력 제외 | 프리런칭 범위에서 뺐다([scope.md](plan/scope.md) 범위 밖) |
 | 링크 본문은 저장하지 않고 분석에만 쓴다 | 서비스에 필요한 건 본문에서 뽑은 제목·요약·주제어·카테고리별 정보·임베딩이고, 본문 원문은 분석이 끝나면 쓸 곳이 없다. 남의 글 원문을 서버에 쌓으면 저작권·약관 위험(결정 대기 1)이 커지고, 개인정보 최소 수집 원칙(2장)과도 어긋난다. 재분석이 필요하면 링크를 다시 수집한다 |
 | 저장물 삭제는 소프트 딜리트 | 사용자에게서는 사라지고, 데이터는 남겨 분석에 쓴다 |
@@ -813,7 +809,7 @@ sequenceDiagram
 | 푸시는 프리런칭에서 뺌 | 프리런칭 범위에서 뺐다([scope.md](plan/scope.md) 범위 밖). 웹팀은 웹 푸시를 구현하지 않고, 앱 푸시는 앱(프리런칭 이후)에서 다룬다 |
 | 인증은 JWT(Spring Security OAuth2 Resource Server). 토큰은 응답 본문으로 주고 리프레시는 해시로 저장해 로테이션 | 앱이 붙어도 웹과 같은 API를 쓴다. 서명·검증은 Spring Security가 하고 라이브러리 버전은 BOM이 관리한다. 리프레시 원문을 저장하지 않아 DB가 유출돼도 토큰을 쓸 수 없고, 로테이션으로 탈취된 토큰의 재사용을 막는다. 토큰 세부(만료 시간, 전달 방식)는 관례대로 두고 웹 요청이 오면 바꾼다 |
 | 웹과 API는 같은 도메인 아래 서브도메인 | 같은 사이트로 취급돼 인증 쿠키가 서드파티 쿠키 차단(Safari 등)에 걸리지 않는다. 웹팀이 리프레시 토큰을 httpOnly 쿠키로 받기를 원할 때도 막히지 않는다. 도메인은 하나만 사면 되고, 인증서도 같은 도메인 아래에서 관리한다 |
-| 임베딩은 PostgreSQL `bytea`에 저장하고 유사도는 앱에서 계산 | 사용자 30명 × 수백 건이면 앱 계산으로 충분하고, DB나 확장을 더하지 않아도 된다. 한계가 오면 pgvector를 붙인다 |
+| 임베딩은 PostgreSQL `bytea`에 저장하고 유사도는 앱에서 계산 | 프리런칭 규모(사용자 수십 명 × 저장물 수백 건)면 앱 계산으로 충분하고, DB나 확장을 더하지 않아도 된다. 한계가 오면 pgvector를 붙인다 |
 | 개발 서버는 AWS Lightsail 한 대에 앱·PostgreSQL·Caddy를 Docker Compose로 | 요금이 고정이고 숨은 항목이 없다. 작업 큐가 SQS라 AWS 계정은 어차피 필요하다. EC2(서버·디스크·IP 따로 과금), NCP(2GB 상품 없음), Oracle 무료 서버(ARM, 재고 부족, 무료 한도 변동)를 검토했다. ECS·Kubernetes 대신 Compose를 쓰는 이유는 서버 2명이 관리할 것이 가장 적어서다 |
 | 개발 서버의 DB는 앱과 같은 서버의 컨테이너 | 관리형 DB는 서버 한 대 분의 비용이 더 든다 |
 
@@ -823,10 +819,6 @@ sequenceDiagram
 | --- | --- | --- | --- |
 | 1 | DB 백업 | 일 1회 덤프를 서버 밖에 보관 | 서버 |
 | 2 | 모듈 안 패키지 배치 | 기능 우선 (6장) | 서버 |
-| 3 | 주제 저장 형태 | `item_topic` 별도 테이블 | 서버 / 테이블 설계(E0-4) |
-| 4 | 응답 포맷 | 9장 형태로 구현해 두었다. 웹팀 확인 후 확정 | 서버 + 웹 |
-| 5 | API 규격 관리 방식 | 문서로 관리하고 Swagger는 참고용으로 두는 안. 웹·디자인과 함께 쓰는 에이전트용 레포를 만들지와 같이 정한다 | 팀 / 다음 회의 |
-| 6 | 열람 진입 경로 전달 방식 | 상세 조회 파라미터 | 서버 + 웹 |
 | 10 | 링크 본문 수집 방식 | 차단 사이트 처리, 내부망 주소 호출 방지 필요. 수집 범위는 결정 대기 1 | 서버 (E4-3) |
 | 11 | 탈퇴자·삭제된 저장물 데이터 보관 | 결정 대기 11 | 팀 |
 | 12 | 서브도메인 호스트 이름 | — | 서버 + 웹 |
@@ -839,7 +831,7 @@ sequenceDiagram
 | 추가 DB (캐시, 검색, 벡터) | 하나 늘 때마다 서버 메모리가 는다. 임베딩 검색은 PostgreSQL과 앱 계산으로 한다 | 검색이 느려지면 pgvector부터. 다른 DB는 `infra`의 `storage`에 패키지 추가 |
 | 이미지 입력 | 프리런칭 범위 밖. 작업 큐(SQS)만 미리 고려했다 | 이미지 입력을 받을 때. `core`에 경계 인터페이스 추가 |
 | 푸시 (웹·앱) | 프리런칭 범위 밖. 웹팀은 웹 푸시를 구현하지 않는다 | 앱 출시 후. 그때 알림 발송 경계 인터페이스를 설계한다 |
-| SSE·WebSocket | 처리 상태는 웹이 폴링한다. 확인 중 (12/1) | 화면 실시간 갱신이 필요해질 때 |
+| SSE·WebSocket | 처리 상태는 웹이 폴링한다 | 화면 실시간 갱신이 필요해질 때 |
 | 워커·스케줄러 분리 배포 | 서버 비용 | 부하가 생기면. `worker`를 실행 모듈로 전환 |
 | 스케줄 중복 실행 잠금 | 환경마다 서버가 1대 | 서버를 2대 이상으로 늘릴 때 |
 | 정적 분석 (detekt) | 안정 버전(1.x)이 JDK 25에서 실행되지 않는다. 포맷 검사는 ktlint로 한다 | detekt 2.0 정식 출시 후 |

@@ -24,7 +24,7 @@ class ChatController(private val chatService: ChatService) {
         summary = "C-1 채팅 화면 불러오기",
         description = "대화가 없어도 200 이고 chatId 가 null 이다. limit 은 1~100(기본 50).",
     )
-    @GetMapping("/current")
+    @GetMapping("/now")
     fun current(
         @Parameter(hidden = true) @CurrentMemberId memberId: Long,
         @Parameter(description = "이 메시지보다 앞의 메시지를 받는다. 없으면 가장 최근부터") @RequestParam(required = false) before: Long?,

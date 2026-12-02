@@ -21,6 +21,7 @@ import org.apache.hc.client5.http.impl.io.ManagedHttpClientConnectionFactory
 import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuilder
 import org.apache.hc.client5.http.utils.URIUtils
 import org.apache.hc.core5.http.config.Http1Config
+import org.apache.hc.core5.http.io.EofSensorInputStream
 import org.apache.hc.core5.util.TimeValue
 import org.apache.hc.core5.util.Timeout
 import org.jsoup.Jsoup
@@ -325,12 +326,16 @@ class HttpLinkContentFetcher(
                         "status=${response.statusCode.value()}",
                     )
                     // PDF·이미지 등은 HTML 로 읽으면 깨진 글자가 본문이 된다. 내용을 읽지 않는다.
-                    !response.headers.getFirst(HttpHeaders.CONTENT_TYPE).isHtmlOrUnknown() -> NotHtml
+                    !response.headers.getFirst(HttpHeaders.CONTENT_TYPE).isHtmlOrUnknown() -> {
+                        response.body.discardRest()
+                        NotHtml
+                    }
                     // 끝없이 보내는 응답에 메모리를 다 쓰지 않게 앞부분만 읽는다. 제목·설명·대표 이미지는 보통 앞쪽 head 에 있다.
-                    else -> RawPage(
-                        response.headers.getFirst(HttpHeaders.CONTENT_TYPE),
-                        response.body.readNBytes(PAGE_MAX_BYTES),
-                    )
+                    else -> {
+                        val body = response.body
+                        RawPage(response.headers.getFirst(HttpHeaders.CONTENT_TYPE), body.readNBytes(PAGE_MAX_BYTES))
+                            .also { body.discardRest() }
+                    }
                 }
             }
         } ?: return privateNotion(url)
@@ -674,6 +679,14 @@ private class RobotsRules(val rules: BaseRobotRules) : RobotsResponse
 private class Redirect(val location: String) :
     WebResponse,
     RobotsResponse
+
+/**
+ * 남은 본문을 받지 않고 연결을 버린다. 응답을 닫을 때 Spring 은 연결을 다시 쓰려고 남은 본문을 끝까지 읽는데
+ * (`HttpComponentsClientHttpResponse.close`), 큰 파일이면 그동안 전체 시간 상한을 다 쓴다. 끝까지 읽은 본문이면 아무 일도 하지 않는다.
+ */
+private fun InputStream.discardRest() {
+    (this as? EofSensorInputStream)?.abort()
+}
 
 /** HTML 이 아닌 응답. 내용은 읽지 않았다. */
 private object NotHtml : WebResponse

@@ -26,6 +26,8 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+private const val MEGABYTE = 1024 * 1024
+
 class HttpLinkContentFetcherTest {
     private val youtube = MockWebServer()
     private val web = MockWebServer()
@@ -555,6 +557,41 @@ class HttpLinkContentFetcherTest {
 
         assertEquals("글 제목", result.title)
         assertNull(result.ogImageUrl)
+    }
+
+    @Test
+    fun `HTML이 아니거나 3MB를 넘는 응답은 남은 본문을 받지 않고 끝낸다`() {
+        // 1MB씩 0.5초 간격으로 보낸다. 끝까지 받으면 PDF는 4초, HTML은 3초가 넘게 걸린다.
+        web.enqueue(
+            MockResponse.Builder()
+                .code(200)
+                .addHeader("Content-Type", "application/pdf")
+                .body("%PDF-".padEnd(8 * MEGABYTE, 'a'))
+                .throttleBody(MEGABYTE.toLong(), 500, TimeUnit.MILLISECONDS)
+                .build(),
+        )
+        web.enqueue(
+            MockResponse.Builder()
+                .code(200)
+                .addHeader("Content-Type", "text/html;charset=UTF-8")
+                .body("<html><head><title>글 제목</title></head><body>".padEnd(9 * MEGABYTE, 'a'))
+                .throttleBody(3L * MEGABYTE, 500, TimeUnit.MILLISECONDS)
+                .build(),
+        )
+
+        val notHtml = timed { fetcher.fetch(web.url("/files/big.pdf").toString()) }
+        val page = timed { fetcher.fetch(web.url("/post/big").toString()) }
+
+        assertEquals(FetchMiss.NOT_HTML, notHtml.first.miss)
+        assertTrue(notHtml.second < Duration.ofSeconds(2), "PDF ${notHtml.second}")
+        assertEquals("글 제목", page.first.title)
+        assertTrue(page.second < Duration.ofMillis(1_500), "HTML ${page.second}")
+    }
+
+    private fun <T> timed(block: () -> T): Pair<T, Duration> {
+        val started = System.nanoTime()
+        val result = block()
+        return result to Duration.ofNanos(System.nanoTime() - started)
     }
 
     @Test

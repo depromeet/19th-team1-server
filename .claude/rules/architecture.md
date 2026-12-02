@@ -13,7 +13,7 @@
 
 ## 위치와 이름
 
-- 각 모듈 안은 기능 단위 패키지로 나눈다(`item/`, `intake/` …). `infra`·`api`·`worker`의 패키지 이름은 `core`의 기능 이름을 따른다.
+- 각 모듈 안은 기능 단위 패키지로 나눈다(`item/`, `intake/` …). `infra`·`api`·`worker`의 패키지 이름은 `core`의 기능 이름을 따른다. `infra`의 `external` 아래는 연동 대상 이름을 쓴다(`llm/`, `link/`, `queue/`, `kakao/`). 연동 대상이 없는 경계 구현(임시 구현 등)은 `core`의 기능 이름을 쓴다(`chat/`).
 - 경계 인터페이스는 `core`에, 구현은 `infra`에 둔다. 구현 이름은 기술 이름 + 인터페이스 이름이다. (`ItemRepository` → `JpaItemRepository`)
 - JPA 엔티티는 `infra`의 `storage` 패키지에 두고 이름을 `JpaEntity`로 끝낸다.
 - 컨트롤러는 `api`의 `web/<기능>/`에 두고 이름을 `Controller`로 끝낸다. 요청·응답 DTO는 `api`에만 둔다.

@@ -62,16 +62,18 @@ done
 
 sha=0123456789abcdef0123456789abcdef01234567
 
-# 7. spec 을 받았으면 머리에 받은 커밋을 링크로 적는다
+# 7. spec 을 받았으면 머리에 대조한 spec 레포 시점(커밋)을 링크로 적는다
 run "$work/pass.json" false "$sha"
-has "spec: [depromeet/19th-team1-spec@0123456](https://github.com/depromeet/19th-team1-spec/commit/$sha)" || fail "spec 커밋 줄이 없음: $(cat "$work/out.md")"
+# shellcheck disable=SC2016 # 백틱은 마크다운의 코드 표시라 그대로 비교한다
+has "spec 레포 기준: [0123456](https://github.com/depromeet/19th-team1-spec/commit/$sha) 시점의 \`PRD.md\`, \`be/*.md\` 전체와 대조" || fail "spec 기준 줄이 없음: $(cat "$work/out.md")"
 
 # 8. spec 을 받지 못했으면 spec 쪽만 검사 못 함으로 적고, 서버 문서 결과는 그대로 적는다
 run "$work/pass.json" false ""
-has "spec 문서(PRD · be/): 검사 못 함 (받지 못함)" || fail "spec 검사 못 함 문구가 없음"
+# shellcheck disable=SC2016
+has 'spec 레포(`PRD.md`, `be/*.md`): 검사 못 함 (받지 못함)' || fail "spec 검사 못 함 문구가 없음"
 has "어긋난 곳 없음." || fail "spec 을 받지 못했을 때 서버 문서 결과가 없음"
 run "$work/pass.json" false "$sha"
-if has "spec 문서(PRD · be/): 검사 못 함"; then fail "spec 을 받았는데 검사 못 함 문구가 있음"; fi
+if has "검사 못 함 (받지 못함)"; then fail "spec 을 받았는데 검사 못 함 문구가 있음"; fi
 
 # 9. 출처가 섞여 있어도 서버 문서 → API 스펙 → PRD 순서로 절을 나누고, 절마다 고칠 곳을 안내한다
 cat > "$work/mixed.json" << 'JSON'

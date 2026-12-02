@@ -18,9 +18,12 @@ echo "<!-- doc-review -->"
 echo "## 문서 정합성 검사 (Codex)"
 echo
 if [[ -n "$SPEC_SHA" ]]; then
-  echo "spec: [$spec_repo@${SPEC_SHA:0:7}](https://github.com/$spec_repo/commit/$SPEC_SHA)"
+  # 커밋 하나가 spec 레포의 모든 문서 상태를 정한다. 그 시점의 PRD.md 와 be/*.md 전체와 대조했다는 뜻이다.
+  # shellcheck disable=SC2016 # 백틱은 마크다운의 코드 표시라 그대로 출력한다
+  echo "spec 레포 기준: [${SPEC_SHA:0:7}](https://github.com/$spec_repo/commit/$SPEC_SHA) 시점의 \`PRD.md\`, \`be/*.md\` 전체와 대조"
 else
-  echo "spec 문서(PRD · be/): 검사 못 함 (받지 못함)"
+  # shellcheck disable=SC2016
+  echo 'spec 레포(`PRD.md`, `be/*.md`): 검사 못 함 (받지 못함)'
 fi
 echo
 

@@ -20,9 +20,10 @@ permissions:
   contents: read
 
 # 같은 PR 에 새로 푸시하면 진행 중인 이전 검사를 취소한다. 결과가 쓰이는 것은 마지막 커밋의 검사뿐이다.
-# develop 푸시는 푸시마다 비교 범위가 달라 커밋마다 따로 돈다. 취소하면 그 푸시의 변경을 검사하지 않고 지나간다.
+# develop 푸시는 푸시마다 비교 범위가 달라 실행마다 따로 돈다. 취소하면 그 푸시의 변경을 검사하지 않고 지나간다.
+# 커밋 해시로 묶지 않는다. 강제 푸시로 되돌리면 서로 다른 두 푸시가 같은 커밋을 가리킬 수 있다.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.sha) || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.run_id) || github.ref }}
   cancel-in-progress: true
 
 env:

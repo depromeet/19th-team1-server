@@ -38,7 +38,7 @@
 | 가져오기 | 링크 단건 저장 | 카카오톡·플랫폼 일괄 가져오기(결정 대기 2, 4) |
 | 분석 | 처리 작업 + SQS + 워커, 재시도, LLM 상한. 링크 본문·메타데이터 수집, 텍스트 LLM 분석, 임베딩 | 플랫폼별 수집 범위(결정 대기 1) |
 | 꺼내기 | 인사이트(대시보드 · 컬렉션), 채팅 검색, 열람 로그 | — |
-| 예약 작업 | 멈춘 작업 회수·남은 작업 재발행, 만료된 리프레시 토큰 정리 | — |
+| 예약 작업 | 멈춘 작업 회수·남은 작업 재발행, 만료된 리프레시 토큰 정리, 멈춘 채팅 답변 실패 처리 | — |
 | 인증 | 카카오 로그인, JWT 액세스·리프레시 토큰(응답 본문 전달, 리프레시 로테이션), "현재 사용자" 추상화 | 구글 로그인(결정 대기 5) |
 | 탈퇴 | 카카오 연결 끊기. 데이터는 프리런칭 기간 동안 보관 | 보관 근거·기간·프리런칭 후 처리(결정 대기 11) |
 
@@ -46,6 +46,7 @@
 
 - **한 프로세스**: API, 스케줄러, 워커가 같은 애플리케이션에서 돈다. 산출물은 컨테이너 이미지 1개다.
 - **역할 켜고 끄기**: 워커와 스케줄러는 설정 플래그(`WORKER_ENABLED`, `SCHEDULER_ENABLED`)로 켜고 끈다. 같은 이미지를 컨테이너 두 개로 띄워 역할을 나누는 것이 코드 변경 없이 가능하다.
+  - 예외: 채팅 답변 실행기(`worker/job/ExecutorChatAnswerRunner`)는 플래그와 상관없이 켠다. 질문을 받은 프로세스가 커밋 뒤 바로 답변을 만들어야 해서다(작업 큐를 거치지 않는다). 서버가 재시작해 만드는 중이던 답변이 사라지면 30초 실패 처리(예약 작업과 채팅 화면 읽기)가 `FAILED`로 끝낸다.
 - **환경**: `local`(각자 PC, Docker Compose) / `dev`(개발 서버) / `prod`(운영 서버). 개발 서버를 먼저 띄웠다. 운영 환경 구성은 정하지 않았다. 개발 환경에서 테스트하며 정한다(11장).
 - **개발 서버**: AWS Lightsail 서버 한 대(2GB)에 앱·PostgreSQL·Caddy(HTTPS) 컨테이너를 Docker Compose로 띄운다. 구성은 [deployment.md](deployment.md) 7절에 있다.
 - **도메인**: 웹과 API를 같은 도메인 아래 서브도메인으로 둔다. 도메인과 호스트 이름은 정하지 않았다(11장). 그 전까지 개발 서버는 `sslip.io` 임시 주소를 쓴다.
@@ -114,7 +115,7 @@ core        com.depromeet.team1.core
 │   ├── LinkContentFetcher.kt              경계 인터페이스 (링크 수집)
 │   └── LinkError.kt                       기능별 에러 코드
 ├── job/                처리 작업, 작업 큐 · 작업 수행 인터페이스, 처리 작업 서비스
-├── chat/               대화, 메시지, 관련 저장물
+├── chat/               대화, 메시지, 관련 저장물, 하루 질문 한도, 채팅 서비스, 답변기 · 답변 실행기 인터페이스
 ├── member/             회원, 로그인 수단, 리프레시 토큰, 약관 동의, 인증 서비스
 ├── llm/                LLM 호출 인터페이스, 사용량 상한
 ├── metric/             지표용 행동 이벤트
@@ -130,6 +131,7 @@ infra       com.depromeet.team1.infra
 │   │   └── gemini/     Gemini LLM 클라이언트(대체)
 │   ├── link/           링크 본문·메타데이터 수집 구현
 │   ├── queue/          SQS 작업 큐 구현
+│   ├── chat/           임시 답변기(LLM 없이 최근 저장물로 답함, E6-4에서 실제 구현으로 바꾼다)
 │   └── kakao/          카카오 로그인 구현(OAuthClient)
 ├── security/
 │   └── jwt/            액세스 토큰 발급 구현(AccessTokenIssuer), JWT 서명 키, 검증용 JwtDecoder 빈
@@ -137,11 +139,12 @@ infra       com.depromeet.team1.infra
 
 api         com.depromeet.team1.api    (실행 클래스 ApiApplication 만 com.depromeet.team1 에 둔다)
 ├── web/member/         인증 · 내 정보 컨트롤러, 요청·응답 DTO
+├── web/chat/           채팅 컨트롤러, 요청·응답 DTO
 ├── web/common/         응답 포맷, 예외 변환, 현재 사용자 해석
 └── config/             보안, Swagger, LLM 등 설정
 
 worker      com.depromeet.team1.worker
-├── job/                작업 큐 수신, 작업 실행
+├── job/                작업 큐 수신, 작업 실행, 채팅 답변 실행기
 └── schedule/           정해진 시각에 도는 작업
 ```
 
@@ -580,18 +583,24 @@ stateDiagram-v2
 
 ### 채팅 · 저장물 구현 규칙
 
-채팅, 확인 · 북마크, 임베딩 스토리가 지킬 규칙이다. 스키마(V9)는 들어가 있고, 이 규칙을 쓰는 서비스 · 스케줄러는 아직 없다.
+채팅, 확인 · 북마크, 임베딩 스토리가 지킬 규칙이다. 저장물 규칙을 쓰는 서비스는 아직 없다.
 
 **채팅**
 
-- 질문과 답변 두 행은 한 트랜잭션으로 넣는다. 그 트랜잭션에서 회원의 살아 있는 대화 행을 `for update`로 잠근다. 새 대화 시작도 같은 행을 잠그고 지운다.
-- 답변을 만드는 동안에는 새 대화를 시작할 수 없다. 새 대화 시작이 동시에 두 번 와서 유일 제약에 걸리면 성공으로 처리한다.
+- 서비스는 셋이다. 서비스는 기능당 하나로 시작한다는 규칙의 예외이고, 이유는 아래와 같다.
+  - `ChatService`: C-1 ~ C-5. 진입점이 부르는 서비스다.
+  - `ChatWriteService`: 대화를 잠그고 함께 바꾸는 트랜잭션(질문 · 다시 묻기 · 새 대화). 실행기 시작을 커밋 뒤로 빼려고 나눴다. 같은 빈 안에서 부르면 `@Transactional`이 걸리지 않는다(`JobCompletionService`와 같은 이유).
+  - `ChatAnswerService`: 답변 만들기와 30초 실패 처리. `ChatService`가 실행기(`ChatAnswerRunner`)를 부르고 실행기가 답변 만들기를 부르므로, 한 클래스에 두면 서로를 의존한다.
+- 질문과 답변 두 행은 한 트랜잭션으로 넣는다(`ChatWriteService`). 그 트랜잭션에서 회원의 살아 있는 대화 행을 `for update`로 잠근다. 대화가 없으면 `insert … on conflict do nothing`으로 만든 뒤 잠가, 동시에 와도 대화는 하나만 생긴다. 새 대화 시작과 다시 묻기도 같은 행을 잠근다.
+- 답변을 만드는 동안에는 새 질문을 보내거나 새 대화를 시작할 수 없다(409). 새 대화 시작이 동시에 두 번 오면 뒤의 요청은 지울 대화가 없어 그대로 성공한다.
+- 답변은 커밋 뒤 같은 프로세스에서 비동기로 만든다(`ChatAnswerRunner`, 작업 큐를 거치지 않는다). 동시에 만드는 수는 `chat.answer-concurrency`를 넘지 않고, 넘은 답변은 칸이 빌 때까지 기다린다. 실행기는 `WORKER_ENABLED`와 상관없이 켠다(4장). 웹은 답변을 폴링한다.
+- 답변기(`ChatAnswerer`)는 트랜잭션 밖에서 부른다. 지금은 임시 답변기(`infra/external/chat`)가 최근 저장물 최대 2개로 답한다. 검색(E6-2)과 답변 생성(E6-4)에서 바꾼다.
 - 답변을 저장할 때는 `chat_message`를 `status = 'GENERATING' and attempt = :받은 번호` 조건으로 먼저 갱신하고, 1건일 때만 같은 트랜잭션에서 관련 저장물을 넣는다. 0건이면 버려진 시도로 보고 결과를 버린다. 스스로 실패 처리할 때도 같은 조건을 쓴다.
-- 30초 실패 처리는 조회 없이 UPDATE 한 문장으로 한다: `where status = 'GENERATING' and updated_at < now() - interval '30 seconds'`. 시각은 DB 기준이다.
+- 30초 실패 처리는 조회 없이 UPDATE 한 문장으로 한다: `where status = 'GENERATING' and updated_at < now() - interval '30 seconds'`. 시각은 DB 기준이다. 예약 작업(`ChatStaleAnswerScheduler`)이 모든 대화에 돌리고, 채팅 화면 불러오기(C-1) · 답변 하나(C-3)를 읽을 때와 질문(C-2) · 다시 묻기(C-4) · 새 대화(C-5) 전에도 그 대화에 돌린다. 예약 작업이 꺼져 있어도 멈춘 답변이 응답에 `GENERATING`으로 남거나 409를 계속 내지 않게 하기 위해서다.
 - LLM 호출 제한 시간은 30초보다 짧게(20초 안팎) 둔다.
 - LLM이 돌려준 저장물 번호는 검색으로 찾은 후보 안에 있는 것만 저장한다.
 - 다시 묻기는 새 행을 만들지 않는다. 대화의 마지막 메시지가 `ERROR` 실패일 때만, 그 행을 `GENERATING`으로 되돌리고 `attempt`를 1 올리고 관련 저장물 행을 지운다. `LIMIT_EXCEEDED`에는 다시 묻기가 없다.
-- 하루 질문 수는 `role = 'ASSISTANT'`이고 `status in ('DONE', 'GENERATING')`인 행을 센다. 지운 대화의 메시지도 센다. 날짜 경계는 앱에서 한국 시간으로 계산해 넘긴다.
+- 하루 질문 수는 `role = 'ASSISTANT'`이고 `status in ('DONE', 'GENERATING')`인 행을 센다. 지운 대화의 메시지도 센다. 날짜는 답변 행을 만든 시각(`created_at`)으로 정하고, 경계는 앱에서 한국 시간 자정으로 계산해 넘긴다. 다시 묻기는 같은 행을 쓰므로, 어제 실패한 답변을 오늘 다시 물어 받으면 어제 몫으로 센다.
 - 버려진 시도의 LLM 호출도 `llm_usage`에 기록한다. 질문 벡터 호출(`EMBED`)에도 `chat_message_id`를 채운다.
 - 찾은 저장물 중 답변에 쓴 것이 하나도 없으면 "찾지 못했어요" 안내만 저장하고 관련 저장물 행은 넣지 않는다.
 
@@ -623,7 +632,7 @@ stateDiagram-v2
 | 16 | 임베딩 bytea, 앱 계산 | 회원당 수백 건. pgvector는 필요할 때 |
 | 17 | `prompt_version` | 옛 기준 행만 골라 재분석 |
 | 18 | `llm_usage` 별도 커밋, 느슨한 상한 | 롤백돼도 쓴 토큰이 남아야 함 |
-| 19 | 답변의 관련 저장물은 테이블(`chat_message_reference`) | 저장물의 현재 제목·이미지를 조인. 답변에 쓴 것과 관련 자료를 `cited`로 나눔 |
+| 19 | 답변의 관련 저장물은 테이블(`chat_message_reference`) | 읽을 때 저장물을 조인해 지금 제목 · 저장일 · 원문 주소를 준다. 지운 저장물은 지운 것으로 보인다. 답변에 쓴 것과 관련 자료를 `cited`로 나눔 |
 | 20 | 메시지 `seq` 없음 | id 정렬로 충분 |
 | 21 | 지운 대화는 남기고 살아 있는 대화는 회원당 하나(부분 유일 인덱스) | 새 대화를 시작하면 지금 대화를 지운다. 지난 대화 목록이 생겨도 테이블은 그대로. 제목은 보관만 |
 | 22 | `analytics` 스키마, 이벤트 4개 | 도메인이 조인하지 않는다는 규칙을 구조로 |
@@ -675,6 +684,8 @@ stateDiagram-v2
 | `JobQueue` | 작업 발행·받기·메시지 삭제 | SQS |
 | `JobHandler` | 작업 종류(ANALYZE, EMBED)별 수행. 외부 호출만 하고 저장할 것은 결과로 돌려준다. 작업 완료와 결과 저장은 서비스가 한 트랜잭션으로 묶는다 | E4-6(`ANALYZE`), E6-2(`EMBED`)에서 만든다. 둘 곳은 그때 정한다 |
 | `LinkContentFetcher` | 링크 → 제목·작성자·설명·본문·대표 이미지와 플랫폼·수집 수준. 외부 오류(시간 초과, 오류 응답, 호출 한도 초과)는 `LinkError` 예외로 던지고, 받지 않기로 한 경우(요청 안 함, 비공개 노션, robots.txt 금지, 위험한 주소, HTML 아님, 리다이렉트 초과)는 수집 누락으로 돌려준다. 카테고리는 정하지 않는다 | `external/link`의 HTTP 수집기. 유튜브는 oEmbed, 그 외는 웹 페이지 HTML |
+| `ChatAnswerer` | 질문 → 답변 글 + 관련 저장물(답변에 쓴 것 · 관련 자료) | 지금은 임시 답변기(`external/chat`). 검색 · LLM 답변은 E6-2 · E6-4 |
+| `ChatAnswerRunner` | 커밋된 답변을 같은 프로세스에서 비동기로 만든다 | `worker/job/ExecutorChatAnswerRunner`(가상 스레드, 동시 실행 수 상한) |
 
 - **LLM 사용량 상한**(`core`의 `LlmUsageGuard`): LLM 호출은 `LlmService`를 거친다. 상한 검사 → 호출 → 사용량 기록 순서다. 사용자별 상한과 전체 상한을 따로 두고, 단위는 하루(한국 시간 자정 기준)의 입력·출력 토큰 합이다. 넘으면 호출하지 않고 `LLM_LIMIT_EXCEEDED`를 던진다. 상한은 Claude와 Gemini의 토큰을 합쳐 센다. 벤더 호출 한도 초과(429)는 `LLM_RATE_LIMITED`, 그 밖의 호출 실패는 `LLM_UNAVAILABLE`로 구분하고, 이런 일시 오류는 Gemini로 넘기지 않는다. Claude 크레딧 소진은 Anthropic 오류 문서 기준으로 HTTP 402(오류 유형과 상관없이), 429 중 `error.details.error_code`가 `enforced_spend_limit_reached`인 것(월 지출 한도), 400 `invalid_request_error` 중 Console에서 정한 지출 한도에 닿았다는 메시지이거나 선불 잔액이 부족하다는 메시지("credit balance is too low", 공식 문서에는 없다)인 것으로 판정하고 Gemini로 다시 호출한다. 사용량 기록의 모델은 실제로 응답한 모델이다. 응답에 텍스트가 없어도 사용량이 왔으면 쓴 토큰을 기록한 뒤 `LLM_UNAVAILABLE`로 끝낸다. 상한에 걸린 처리 작업은 재시도하지 않고 실패로 끝낸다(아래 비동기 처리 흐름).
 - **현재 사용자**: 컨트롤러는 `@CurrentMemberId memberId: Long`으로 "현재 사용자 ID"만 받는다. 해석은 `api`의 `web/common/CurrentMemberIdArgumentResolver` 한 곳에서 액세스 토큰의 회원 번호(sub)로 한다. 프로필별 헤더 방식은 두지 않는다. `local`도 카카오 로그인으로 토큰을 받는다.
@@ -748,6 +759,7 @@ sequenceDiagram
 | --- | --- |
 | 멈춘 처리 작업 재발행 | 수 분 간격 |
 | 임베딩이 없는 완료 저장물의 임베딩 작업 재생성 | 수 분 간격 |
+| 30초 넘게 만드는 중인 채팅 답변을 `ERROR`로 끝냄 (`ChatStaleAnswerScheduler`). UPDATE 한 문장이다(위 채팅 규칙) | 10초 간격 (`chat.stale-answer-check-interval`) |
 | 만료된 리프레시 토큰 삭제 (`RefreshTokenCleanupScheduler`). `expires_at`이 지난 행을 조회 없이 DELETE 한 문장으로 지운다. 폐기된 행도 만료 전에는 남긴다 | 하루 한 번 (`auth.expired-refresh-token-cleanup-interval`) |
 
 집계는 프리런칭 규모(사용자 수십 명 × 저장물 수백 건)라 쿼리로 처리한다. 배치 프레임워크는 쓰지 않는다.
@@ -759,7 +771,7 @@ sequenceDiagram
   - 성공: `{ "data": { ... } }`
   - 실패: `{ "code": "ITEM_NOT_FOUND", "message": "..." }`
 - **에러 처리**
-  - 도메인은 HTTP를 모른다. 에러 코드는 분류(`ErrorCategory`: `BAD_REQUEST`, `UNAUTHORIZED`, `NOT_FOUND`, `CONFLICT`, `INTERNAL`)만 가지고, HTTP 상태는 `api`가 분류를 보고 정한다. 분류는 쓸 곳이 생길 때 추가한다(외부 연동 실패 등).
+  - 도메인은 HTTP를 모른다. 에러 코드는 분류(`ErrorCategory`: `BAD_REQUEST`, `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `CONFLICT`, `INTERNAL`)만 가지고, HTTP 상태는 `api`가 분류를 보고 정한다. 분류는 쓸 곳이 생길 때 추가한다(외부 연동 실패 등).
   - 에러 코드는 `ErrorCode`를 구현한 기능별 enum으로 `core`의 해당 기능 패키지에 둔다. 응답의 `code`는 enum 이름이고, 기능 간 겹치지 않게 기능 이름으로 시작한다 (예: `ITEM_NOT_FOUND`). 공통 코드는 `core/common/error/CommonError`.
   - 서비스는 `AppException(에러 코드, 상세)`를 던진다.
   - 응답 메시지는 에러 코드에 정의된 문구만 쓴다. 상세 사유는 로그에만 남긴다.

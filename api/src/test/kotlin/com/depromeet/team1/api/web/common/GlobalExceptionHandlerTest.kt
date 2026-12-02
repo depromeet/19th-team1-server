@@ -50,6 +50,14 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    fun `권한 없음 분류의 AppException 은 403 으로 응답한다`() {
+        mockMvc
+            .perform(get("/sample/forbidden"))
+            .andExpect(status().isForbidden)
+            .andExpect(jsonPath("$.code").value("AUTH_TERMS_AGREEMENT_REQUIRED"))
+    }
+
+    @Test
     fun `예상하지 못한 예외는 500 으로 응답하고 내부 메시지를 노출하지 않는다`() {
         mockMvc
             .perform(get("/sample/unexpected"))
@@ -92,6 +100,9 @@ class GlobalExceptionHandlerTest {
 
         @GetMapping("/sample/unauthorized")
         fun unauthorized(): ApiResponse<Unit> = throw AppException(AuthError.AUTH_INVALID_REFRESH_TOKEN, "sample")
+
+        @GetMapping("/sample/forbidden")
+        fun forbidden(): ApiResponse<Unit> = throw AppException(AuthError.AUTH_TERMS_AGREEMENT_REQUIRED, "sample")
 
         @GetMapping("/sample/unexpected")
         fun unexpected(): ApiResponse<Unit> = throw IllegalStateException("내부 상태 메시지")

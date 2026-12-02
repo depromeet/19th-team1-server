@@ -9,6 +9,9 @@ enum class ErrorCategory {
 
     /** 인증이 없거나 쓸 수 없다(토큰 없음·위조·만료, 쓸 수 없는 리프레시 토큰). */
     UNAUTHORIZED,
+
+    /** 인증은 됐지만 이 일을 할 수 없다(필수 약관 동의가 남음). */
+    FORBIDDEN,
     NOT_FOUND,
     CONFLICT,
     INTERNAL,

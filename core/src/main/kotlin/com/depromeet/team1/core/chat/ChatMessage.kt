@@ -21,9 +21,54 @@ data class ChatMessage(
         if (role == ChatMessageRole.USER) {
             require(status == ChatMessageStatus.DONE) { "사용자 메시지는 항상 DONE 이다" }
             require(content.isNotBlank()) { "질문은 비어 있을 수 없다" }
+            require(content.length <= QUESTION_MAX) { "질문은 ${QUESTION_MAX}자 이하다" }
         }
         require((status == ChatMessageStatus.FAILED) == (failCode != null)) { "실패한 답변만 실패 사유가 있다" }
         require(attempt >= 0) { "시도 번호는 0 이상이다" }
+    }
+
+    /** 다시 묻기를 보여 줄지. 대화의 마지막 메시지가 [ChatMessageFailCode.ERROR] 실패일 때만 참이다. */
+    fun isRetryable(lastMessageId: Long?): Boolean = id != null && id == lastMessageId && isErrorFailure()
+
+    /** 같은 답변을 다시 만든다. 시도 번호를 올려, 앞선 시도가 늦게 끝나도 결과를 쓰지 못하게 한다. */
+    fun retry(now: Instant): ChatMessage {
+        check(isErrorFailure()) { "ERROR 로 실패한 답변만 다시 물을 수 있다 id=$id status=$status failCode=$failCode" }
+        return copy(
+            content = "",
+            status = ChatMessageStatus.GENERATING,
+            failCode = null,
+            attempt = attempt + 1,
+            updatedAt = now,
+        )
+    }
+
+    private fun isErrorFailure() =
+        role == ChatMessageRole.ASSISTANT && status == ChatMessageStatus.FAILED && failCode == ChatMessageFailCode.ERROR
+
+    companion object {
+        const val QUESTION_MAX = 500
+
+        /** 앞뒤 공백을 뺀 길이가 1 ~ [QUESTION_MAX] 자인지. */
+        fun isValidQuestion(content: String): Boolean = content.trim().length in 1..QUESTION_MAX
+
+        fun question(chatId: Long, content: String, now: Instant): ChatMessage =
+            ChatMessage(null, chatId, ChatMessageRole.USER, content.trim(), ChatMessageStatus.DONE, null, 0, now, now)
+
+        fun answer(chatId: Long, now: Instant): ChatMessage =
+            ChatMessage(null, chatId, ChatMessageRole.ASSISTANT, "", ChatMessageStatus.GENERATING, null, 0, now, now)
+
+        /** 하루 한도를 넘어 만들지 않은 답변. 다시 묻기는 없다. */
+        fun limitExceededAnswer(chatId: Long, now: Instant): ChatMessage = ChatMessage(
+            null,
+            chatId,
+            ChatMessageRole.ASSISTANT,
+            "",
+            ChatMessageStatus.FAILED,
+            ChatMessageFailCode.LIMIT_EXCEEDED,
+            0,
+            now,
+            now,
+        )
     }
 }
 

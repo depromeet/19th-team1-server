@@ -31,7 +31,7 @@ class GeminiLlmClient(private val properties: GeminiProperties) : LlmClient {
         .build()
 
     override fun generate(request: LlmRequest): LlmResponse {
-        // local 에서는 키 없이도 뜬다(GeminiConfiguration). 이때는 Gemini 를 부르지 않고 실패시킨다.
+        // local 에서는 키 없이도 뜬다(LlmClientConfiguration). 이때는 Gemini 를 부르지 않고 실패시킨다.
         if (!properties.isConfigured()) throw unavailable("키 없음")
         val response = call {
             restClient.post()

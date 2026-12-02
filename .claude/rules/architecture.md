@@ -13,7 +13,7 @@
 
 ## 위치와 이름
 
-- 각 모듈 안은 기능 단위 패키지로 나눈다(`item/`, `intake/` …). `infra`·`api`·`worker`의 패키지 이름은 `core`의 기능 이름을 따른다.
+- 각 모듈 안은 기능 단위 패키지로 나눈다(`item/`, `intake/` …). `infra`·`api`·`worker`의 패키지 이름은 `core`의 기능 이름을 따른다. `infra`의 `external` 아래는 연동 대상 이름을 쓴다(`llm/`, `link/`, `queue/`, `kakao/`). 연동 대상이 없는 경계 구현(임시 구현 등)은 `core`의 기능 이름을 쓴다(`chat/`).
 - 경계 인터페이스는 `core`에, 구현은 `infra`에 둔다. 구현 이름은 기술 이름 + 인터페이스 이름이다. (`ItemRepository` → `JpaItemRepository`)
 - JPA 엔티티는 `infra`의 `storage` 패키지에 두고 이름을 `JpaEntity`로 끝낸다.
 - 컨트롤러는 `api`의 `web/<기능>/`에 두고 이름을 `Controller`로 끝낸다. 요청·응답 DTO는 `api`에만 둔다.
@@ -39,6 +39,7 @@
 ## 서비스와 조회
 
 - 서비스는 기능당 하나로 시작한다(`ItemService`). 조회용과 변경용으로 미리 나누지 않는다.
+- 트랜잭션 경계나 순환 호출 때문에 나눠야 하면 나누고, 이유를 docs/architecture.md에 적는다.
 - 목록·검색처럼 보여 주기만 하는 조회는 저장소 인터페이스가 조회 모델(`ItemSummary` 등)을 바로 돌려준다. 조회 모델은 `core`에 둔다.
 - 규칙 검사나 상태 변경이 있는 흐름은 도메인 모델을 거친다.
 

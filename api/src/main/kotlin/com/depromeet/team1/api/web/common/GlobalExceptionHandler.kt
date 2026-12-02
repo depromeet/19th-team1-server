@@ -67,5 +67,6 @@ class GlobalExceptionHandler {
         ErrorCategory.CONFLICT -> HttpStatus.CONFLICT
         ErrorCategory.INTERNAL -> HttpStatus.INTERNAL_SERVER_ERROR
         ErrorCategory.UNAUTHORIZED -> HttpStatus.UNAUTHORIZED
+        ErrorCategory.FORBIDDEN -> HttpStatus.FORBIDDEN
     }
 }

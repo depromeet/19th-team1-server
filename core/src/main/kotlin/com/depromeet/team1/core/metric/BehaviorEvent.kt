@@ -17,8 +17,6 @@ data class BehaviorEvent(
 /** [code] 가 DB 에 저장되는 이벤트 이름이다. */
 enum class BehaviorEventName(val code: String) {
     USER_ACTIVE("user_active"),
-    HOME_VIEWED("home_viewed"),
-    HOME_CARD_CLICKED("home_card_clicked"),
     ITEM_VIEWED("item_viewed"),
     ITEM_ORIGINAL_OPENED("item_original_opened"),
     CHAT_QUESTION_SENT("chat_question_sent"),

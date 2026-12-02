@@ -1,7 +1,7 @@
 package com.depromeet.team1.core.llm
 
 /**
- * LLM 텍스트 생성. 벤더마다 구현을 두고 하나만 빈으로 띄운다(`docs/architecture.md` 경계 인터페이스).
+ * LLM 텍스트 생성. 벤더마다 구현을 두고, 벤더를 넘기는 처리까지 감싼 구현 하나만 빈으로 띄운다(`docs/architecture.md` 경계 인터페이스).
  *
  * 직접 부르지 않고 [LlmService] 를 거친다. 사용량 상한 검사와 사용량 기록이 거기서 이뤄진다.
  * 외부 오류는 [LlmError] 의 [com.depromeet.team1.core.common.error.AppException] 으로 바꿔 던진다.

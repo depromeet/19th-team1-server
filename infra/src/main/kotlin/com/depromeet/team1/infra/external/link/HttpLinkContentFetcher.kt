@@ -375,6 +375,10 @@ class HttpLinkContentFetcher(
             "twitter.com",
             "pinterest.com",
             "pinterest.co.kr",
+            "facebook.com",
+            "threads.net",
+            "threads.com",
+            "tiktok.com",
             // 지도
             "map.kakao.com",
             "map.naver.com",

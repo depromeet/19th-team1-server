@@ -62,8 +62,14 @@ worker:
   # 동시에 처리하는 작업 수.
   concurrency: ${WORKER_CONCURRENCY:4}
 
+chat:
+  # 같은 프로세스에서 동시에 만드는 채팅 답변 수. 넘으면 칸이 빌 때까지 기다린다. WORKER_ENABLED 와 상관없이 쓴다.
+  answer-concurrency: 8
+  # 30초 넘게 만드는 중인 답변을 실패로 끝내는 예약 작업의 주기.
+  stale-answer-check-interval: PT10S
+
 scheduler:
-  # 예약 작업(멈춘 작업 재발행, 만료된 리프레시 토큰 정리)을 켠다.
+  # 예약 작업(멈춘 작업 재발행, 만료된 리프레시 토큰 정리, 멈춘 채팅 답변 정리)을 켠다.
   enabled: ${SCHEDULER_ENABLED:true}
 
 auth:

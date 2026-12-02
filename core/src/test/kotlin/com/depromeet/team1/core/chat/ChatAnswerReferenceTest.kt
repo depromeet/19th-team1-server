@@ -1,0 +1,100 @@
+package com.depromeet.team1.core.chat
+
+import com.depromeet.team1.core.item.CollectLevel
+import com.depromeet.team1.core.item.Platform
+import org.junit.jupiter.api.Test
+import java.time.Instant
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class ChatAnswerReferenceTest {
+    @Test
+    fun `지운 저장물은 제목과 주소를 비우고 저장일과 답변에 쓴 여부는 그대로 둔다`() {
+        val reference = reference(collectLevel = CollectLevel.LINK_MEMO, deletedAt = SAVED_AT)
+
+        assertTrue(reference.deleted)
+        assertNull(reference.title)
+        assertNull(reference.originalUrl)
+        assertFalse(reference.memoOnly)
+        assertEquals(SAVED_AT, reference.savedAt)
+        assertTrue(reference.cited)
+    }
+
+    @Test
+    fun `메모만 있는 저장물은 메모 뱃지를 달고 제목에 메모를 준다`() {
+        val reference = reference(collectLevel = CollectLevel.LINK_MEMO, title = null, memo = "릴스 레시피")
+
+        assertTrue(reference.memoOnly)
+        assertEquals("릴스 레시피", reference.title)
+    }
+
+    @Test
+    fun `내용을 받은 저장물은 지금 제목을 준다`() {
+        val reference = reference(collectLevel = CollectLevel.AUTO, title = "노션 회의록 템플릿", memo = "메모")
+
+        assertFalse(reference.memoOnly)
+        assertEquals("노션 회의록 템플릿", reference.title)
+    }
+
+    @Test
+    fun `시작 시점이 있는 유튜브 영상은 주소에 시작 시점을 붙인다`() {
+        assertEquals(
+            "https://youtu.be/abc?t=90",
+            reference(
+                platform = Platform.YOUTUBE,
+                originalUrl = "https://youtu.be/abc",
+                videoStartSeconds = 90,
+            ).originalUrl,
+        )
+        assertEquals(
+            "https://www.youtube.com/watch?v=abc&t=90",
+            reference(
+                platform = Platform.YOUTUBE,
+                originalUrl = "https://www.youtube.com/watch?v=abc",
+                videoStartSeconds = 90,
+            ).originalUrl,
+        )
+    }
+
+    @Test
+    fun `주소에 이미 시작 시점이 있으면 그대로 준다`() {
+        val url = "https://youtu.be/abc?t=90"
+
+        assertEquals(url, reference(platform = Platform.YOUTUBE, originalUrl = url, videoStartSeconds = 90).originalUrl)
+    }
+
+    @Test
+    fun `시작 시점이 없으면 주소를 그대로 준다`() {
+        assertEquals(
+            "https://youtu.be/abc",
+            reference(platform = Platform.YOUTUBE, originalUrl = "https://youtu.be/abc").originalUrl,
+        )
+    }
+
+    private fun reference(
+        platform: Platform = Platform.BLOG,
+        collectLevel: CollectLevel = CollectLevel.AUTO,
+        title: String? = "제목",
+        memo: String? = null,
+        originalUrl: String = "https://blog.example.com/1",
+        videoStartSeconds: Int? = null,
+        deletedAt: Instant? = null,
+    ) = ChatAnswerReference.of(
+        savedItemId = 1,
+        cited = true,
+        savedAt = SAVED_AT,
+        title = title,
+        memo = memo,
+        originalUrl = originalUrl,
+        platform = platform,
+        collectLevel = collectLevel,
+        videoStartSeconds = videoStartSeconds,
+        deletedAt = deletedAt,
+    )
+
+    companion object {
+        private val SAVED_AT = Instant.parse("2026-11-20T01:00:00Z")
+    }
+}

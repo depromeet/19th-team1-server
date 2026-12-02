@@ -1,5 +1,13 @@
 package com.depromeet.team1.worker
 
+import com.depromeet.team1.core.chat.Chat
+import com.depromeet.team1.core.chat.ChatAnswerRunner
+import com.depromeet.team1.core.chat.ChatAnswerService
+import com.depromeet.team1.core.chat.ChatMessage
+import com.depromeet.team1.core.chat.ChatMessageStatus
+import com.depromeet.team1.core.chat.FakeChatAnswerer
+import com.depromeet.team1.core.chat.FakeChatMessageRepository
+import com.depromeet.team1.core.chat.FakeChatRepository
 import com.depromeet.team1.core.common.FixedClock
 import com.depromeet.team1.core.common.awaitUntil
 import com.depromeet.team1.core.job.FakeJobQueue
@@ -16,8 +24,10 @@ import com.depromeet.team1.core.member.FakeAccessTokenIssuer
 import com.depromeet.team1.core.member.FakeMemberRepository
 import com.depromeet.team1.core.member.FakeRefreshTokenRepository
 import com.depromeet.team1.core.member.RefreshToken
+import com.depromeet.team1.worker.job.ChatAnswerRunnerConfig
 import com.depromeet.team1.worker.job.JobReceiveLoop
 import com.depromeet.team1.worker.job.JobWorkerConfig
+import com.depromeet.team1.worker.schedule.ChatStaleAnswerScheduler
 import com.depromeet.team1.worker.schedule.JobRepublishScheduler
 import com.depromeet.team1.worker.schedule.RefreshTokenCleanupScheduler
 import com.depromeet.team1.worker.schedule.SchedulingConfig
@@ -28,6 +38,7 @@ import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 import java.util.function.Supplier
+import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -46,6 +57,34 @@ class WorkerSwitchTest {
         AuthSettings(refreshTokenReuseGrace = Duration.ofSeconds(30)),
         clock,
     )
+    private val chatRepository = FakeChatRepository()
+    private val chatMessageRepository = FakeChatMessageRepository(chatRepository, clock)
+    private val chatAnswerService = ChatAnswerService(chatRepository, chatMessageRepository, FakeChatAnswerer(), clock)
+
+    @Test
+    fun `WORKER_ENABLED 가 false 여도 채팅 답변 실행기는 뜬다`() {
+        context("worker.enabled" to "false", "scheduler.enabled" to "false").use { context ->
+            assertEquals(1, context.getBeansOfType(ChatAnswerRunner::class.java).size)
+        }
+    }
+
+    @Test
+    fun `SCHEDULER_ENABLED 가 false 면 멈춘 답변 정리 예약 작업이 뜨지 않는다`() {
+        context("scheduler.enabled" to "false").use { context ->
+            assertTrue(context.getBeansOfType(ChatStaleAnswerScheduler::class.java).isEmpty())
+        }
+    }
+
+    @Test
+    fun `SCHEDULER_ENABLED 가 true 면 30초 넘게 만드는 중인 답변을 주기적으로 실패로 끝낸다`() {
+        val chatId = chatRepository.save(Chat.create(1, clock.instant())).id!!
+        val answer = chatMessageRepository.save(ChatMessage.answer(chatId, clock.instant()))
+        clock.advance(Duration.ofSeconds(31))
+
+        context("scheduler.enabled" to "true", "chat.stale-answer-check-interval" to "PT0.05S").use {
+            awaitUntil { chatMessageRepository.findById(answer.id!!)!!.status == ChatMessageStatus.FAILED }
+        }
+    }
 
     @Test
     fun `WORKER_ENABLED 가 false 면 받기 루프가 뜨지 않는다`() {
@@ -110,12 +149,17 @@ class WorkerSwitchTest {
                 "scheduler.enabled" to "false",
                 "job.republish-interval" to "PT1H",
                 "auth.expired-refresh-token-cleanup-interval" to "PT1H",
+                "chat.answer-concurrency" to "2",
+                "chat.stale-answer-check-interval" to "PT1H",
             )
             environment.propertySources.addFirst(MapPropertySource("test", defaults + properties.toMap()))
             registerBean(ProcessingJobService::class.java, Supplier { service })
             registerBean(FakeJobQueue::class.java, Supplier { jobQueue })
             registerBean(AuthService::class.java, Supplier { authService })
+            registerBean(ChatAnswerService::class.java, Supplier { chatAnswerService })
             register(
+                ChatAnswerRunnerConfig::class.java,
+                ChatStaleAnswerScheduler::class.java,
                 JobWorkerConfig::class.java,
                 SchedulingConfig::class.java,
                 JobRepublishScheduler::class.java,

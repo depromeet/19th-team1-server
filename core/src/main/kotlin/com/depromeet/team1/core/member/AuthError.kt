@@ -11,4 +11,7 @@ enum class AuthError(override val message: String, override val category: ErrorC
     AUTH_TOKEN_EXPIRED("로그인 시간이 지났습니다.", ErrorCategory.UNAUTHORIZED),
     AUTH_INVALID_REFRESH_TOKEN("로그인이 만료되었습니다. 다시 로그인해 주세요.", ErrorCategory.UNAUTHORIZED),
     AUTH_REQUIRED_TERMS_NOT_AGREED("필수 약관에 모두 동의해야 합니다.", ErrorCategory.BAD_REQUEST),
+
+    /** 외부 AI 로 보내는 기능(채팅 질문 · 다시 묻기)을 필수 약관 동의 없이 부름. 이름은 be/api-chat.md 그대로다. */
+    AUTH_TERMS_AGREEMENT_REQUIRED("약관에 동의해야 쓸 수 있습니다.", ErrorCategory.FORBIDDEN),
 }

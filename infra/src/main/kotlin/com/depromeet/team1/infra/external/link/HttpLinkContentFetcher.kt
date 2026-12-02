@@ -7,6 +7,7 @@ import com.depromeet.team1.core.item.FetchedLink
 import com.depromeet.team1.core.item.LinkContentFetcher
 import com.depromeet.team1.core.item.LinkError
 import com.depromeet.team1.core.item.Platform
+import com.depromeet.team1.core.item.SavedItem
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonProperty
 import crawlercommons.robots.BaseRobotRules
@@ -16,8 +17,12 @@ import org.apache.hc.client5.http.DnsResolver
 import org.apache.hc.client5.http.SystemDefaultDnsResolver
 import org.apache.hc.client5.http.config.ConnectionConfig
 import org.apache.hc.client5.http.impl.classic.HttpClients
+import org.apache.hc.client5.http.impl.io.ManagedHttpClientConnectionFactory
 import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuilder
 import org.apache.hc.client5.http.utils.URIUtils
+import org.apache.hc.core5.http.config.Http1Config
+import org.apache.hc.core5.http.io.EofSensorInputStream
+import org.apache.hc.core5.util.TimeValue
 import org.apache.hc.core5.util.Timeout
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
@@ -53,6 +58,10 @@ import java.nio.charset.CharacterCodingException
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 /**
  * 링크 수집기. 유튜브는 oEmbed(유튜브 공식 미리보기 API)로, 그 외는 웹 페이지 HTML 로 받는다. oEmbed 응답 DTO 는 이 파일 밖으로 내보내지 않는다.
@@ -83,10 +92,20 @@ class HttpLinkContentFetcher(
                     .setConnectionManager(
                         PoolingHttpClientConnectionManagerBuilder.create()
                             .setDnsResolver(PublicAddressOnly(dnsResolver, allowLoopback = allowLocalServer))
+                            // 노션은 8KB 넘는 헤더 한 줄(Content-Security-Policy)을 보낸다. 기본 상한(8,192바이트)이면 받지 못한다.
+                            .setConnectionFactory(
+                                ManagedHttpClientConnectionFactory.builder()
+                                    .http1Config(Http1Config.custom().setMaxLineLength(HEADER_LINE_MAX_BYTES).build())
+                                    .build(),
+                            )
+                            .setMaxConnTotal(properties.maxConnections)
+                            .setMaxConnPerRoute(properties.maxConnections)
                             .setDefaultConnectionConfig(
                                 ConnectionConfig.custom()
                                     .setConnectTimeout(Timeout.of(properties.connectTimeout))
                                     .setSocketTimeout(Timeout.of(properties.readTimeout))
+                                    // 쉬던 연결은 상대가 이미 끊었을 수 있어 다시 쓰기 전에 살아 있는지 본다.
+                                    .setValidateAfterInactivity(IDLE_CONNECTION_CHECK_AFTER)
                                     .build(),
                             )
                             .build(),
@@ -103,7 +122,30 @@ class HttpLinkContentFetcher(
         .defaultHeader(HttpHeaders.USER_AGENT, properties.userAgent)
         .build()
 
-    override fun fetch(url: String): FetchedLink = fetch(url, requestedBefore = emptyList())
+    /** 링크 하나를 받는 일을 따로 돌려 [LinkFetchProperties.totalTimeout] 에서 멈춘다. 가상 스레드라 링크마다 스레드를 만들어도 된다. */
+    private val fetchExecutor = Executors.newVirtualThreadPerTaskExecutor()
+
+    /**
+     * 한 링크에 쓰는 전체 시간을 [LinkFetchProperties.totalTimeout] 으로 묶는다. 연결·읽기 제한은 요청마다 걸려서,
+     * 조금씩 계속 보내는 서버나 이어지는 리다이렉트·연결 풀 대기는 그것만으로 끊기지 않는다.
+     * 넘기면 받던 일을 인터럽트한다. 가상 스레드에서 막혀 있던 소켓 읽기는 인터럽트되면 소켓이 닫히고 끝난다.
+     */
+    override fun fetch(url: String): FetchedLink {
+        val task = fetchExecutor.submit<FetchedLink> { fetch(url, requestedBefore = emptyList()) }
+        val link = try {
+            task.get(properties.totalTimeout.toNanos(), TimeUnit.NANOSECONDS)
+        } catch (_: TimeoutException) {
+            task.cancel(true)
+            throw AppException(LinkError.LINK_UNAVAILABLE, "total timeout")
+        } catch (e: ExecutionException) {
+            throw e.cause ?: e
+        } catch (e: InterruptedException) {
+            task.cancel(true)
+            Thread.currentThread().interrupt()
+            throw AppException(LinkError.LINK_UNAVAILABLE, "interrupted")
+        }
+        return link.fitted()
+    }
 
     /**
      * [url] 을 받는다. 다른 주소로 넘기는 응답은 한 링크에서 [MAX_REDIRECTS] 번까지 따라간다.
@@ -283,7 +325,17 @@ class HttpLinkContentFetcher(
                         response.statusCode.toLinkError() ?: LinkError.LINK_UNAVAILABLE,
                         "status=${response.statusCode.value()}",
                     )
-                    else -> RawPage(response.headers.getFirst(HttpHeaders.CONTENT_TYPE), response.body.readAllBytes())
+                    // PDF·이미지 등은 HTML 로 읽으면 깨진 글자가 본문이 된다. 내용을 읽지 않는다.
+                    !response.headers.getFirst(HttpHeaders.CONTENT_TYPE).isHtmlOrUnknown() -> {
+                        response.body.discardRest()
+                        NotHtml
+                    }
+                    // 끝없이 보내는 응답에 메모리를 다 쓰지 않게 앞부분만 읽는다. 제목·설명·대표 이미지는 보통 앞쪽 head 에 있다.
+                    else -> {
+                        val body = response.body
+                        RawPage(response.headers.getFirst(HttpHeaders.CONTENT_TYPE), body.readNBytes(PAGE_MAX_BYTES))
+                            .also { body.discardRest() }
+                    }
                 }
             }
         } ?: return privateNotion(url)
@@ -296,6 +348,7 @@ class HttpLinkContentFetcher(
                     uri.resolveLocation(outcome.location) ?: return missed(url, platform, FetchMiss.UNSAFE_ADDRESS)
                 return fetch(next.toString(), requestedBefore + url)
             }
+            NotHtml -> return missed(url, platform, FetchMiss.NOT_HTML)
             is RawPage -> outcome
         }
         val document = Jsoup.parse(ByteArrayInputStream(page.body), page.charset(), url)
@@ -305,7 +358,7 @@ class HttpLinkContentFetcher(
             platform = if (platform == Platform.OTHER && document.declaresBlog()) Platform.BLOG else platform,
             collectLevel = CollectLevel.AUTO,
             title = document.meta("property", "og:title") ?: document.title().ifBlank { null },
-            author = document.meta("name", "author"),
+            author = document.meta("name", "author") ?: accountInUrl(url),
             description = document.meta("property", "og:description") ?: document.meta("name", "description"),
             body = document.bodyText(),
             ogImageUrl = document.selectFirst("meta[property=og:image]")?.absUrl("content")?.ifBlank { null },
@@ -322,6 +375,10 @@ class HttpLinkContentFetcher(
             "twitter.com",
             "pinterest.com",
             "pinterest.co.kr",
+            "facebook.com",
+            "threads.net",
+            "threads.com",
+            "tiktok.com",
             // 지도
             "map.kakao.com",
             "map.naver.com",
@@ -334,10 +391,13 @@ class HttpLinkContentFetcher(
             "ohou.se",
             // 뉴스
             "news.naver.com",
+            // 클로드 아티팩트·대화 공유. PRD 가져오기의 '지원하지 않는 링크'(12/2 논의)
+            "claude.ai",
+            "claude.site",
         )
 
         /** 블로그. 도메인과 그 하위 도메인이 BLOG 다. 목록에 없어도 페이지가 JSON-LD 로 블로그라고 밝히면 BLOG 다. */
-        val BLOG_DOMAINS = setOf(NAVER_BLOG_HOST, "tistory.com", "velog.io", "brunch.co.kr", "medium.com")
+        val BLOG_DOMAINS = setOf(NAVER_BLOG_HOST, TISTORY_HOST, VELOG_HOST, "brunch.co.kr", "medium.com")
 
         /** 노션. 공개 페이지(`*.notion.site`)와 노션 앱 주소다. */
         val NOTION_DOMAINS = setOf("notion.site", "notion.so", "app.notion.com")
@@ -346,6 +406,25 @@ class HttpLinkContentFetcher(
         val YOUTUBE_DOMAINS = setOf("youtube.com", "youtube-nocookie.com")
     }
 }
+
+/**
+ * 받은 값의 길이를 맞춘다. 모든 경로(유튜브, 웹 페이지)의 결과가 여기를 지난다.
+ * 제목은 저장 칸([SavedItem.TITLE_MAX])에 맞춘다. 넘기면 저장할 때 예외가 나 작업이 실패한다.
+ * 설명은 분석 입력이 너무 길어지지 않게 자른다. 본문은 LLM 실험(#47)이 넣은 길이와 같게 자른다.
+ * 대표 이미지 주소는 잘리면 쓸 수 없어, 저장 칸([SavedItem.OG_IMAGE_URL_MAX])을 넘거나 http·https 가 아니면 버린다.
+ */
+private fun FetchedLink.fitted(): FetchedLink = copy(
+    title = title?.take(SavedItem.TITLE_MAX),
+    description = description?.take(DESCRIPTION_MAX),
+    body = body?.take(BODY_MAX),
+    ogImageUrl = ogImageUrl?.takeIf { it.length <= SavedItem.OG_IMAGE_URL_MAX && it.isWebUrl() },
+)
+
+private fun String.isWebUrl(): Boolean = WEB_SCHEMES.any { startsWith("$it://", ignoreCase = true) }
+
+private const val DESCRIPTION_MAX = 2_000
+
+private const val BODY_MAX = 6_000
 
 /** 없는 글로 보는 응답 상태. */
 private val NOT_FOUND_STATUSES = setOf(404, 410)
@@ -389,6 +468,19 @@ private val NOTION_PAGE_ID_SUFFIX = Regex("-?[0-9a-f]{32}$")
 
 /** robots.txt 가 없는 것과 같은 결과(모두 허용). RFC 9309 는 리다이렉트를 5번 넘게 따라가도 못 받으면 이렇게 봐도 된다고 한다. */
 private val ROBOTS_UNAVAILABLE: BaseRobotRules = SimpleRobotRules(SimpleRobotRules.RobotRulesMode.ALLOW_ALL)
+
+/**
+ * 응답 헤더 한 줄의 상한. Apache HttpCore 5.4 의 기본값은 8,192바이트다(`Http1Config.DEFAULT.maxLineLength`).
+ * 노션 공개 페이지의 Content-Security-Policy 한 줄이 8,637~10,772바이트였다(12/2, 노션 링크 6개 측정).
+ * 넉넉히 두되 끝없는 헤더에 메모리를 다 쓰지 않게 막는다.
+ */
+private const val HEADER_LINE_MAX_BYTES = 64 * 1024
+
+/** 이만큼 쉰 연결은 다시 쓰기 전에 살아 있는지 본다. */
+private val IDLE_CONNECTION_CHECK_AFTER: TimeValue = TimeValue.ofSeconds(2)
+
+/** 웹 페이지를 읽는 상한. 11/22 측정에서 가장 큰 페이지는 748KB 였다. */
+private const val PAGE_MAX_BYTES = 3 * 1024 * 1024
 
 /** 한 링크에서 따라가는 리다이렉트 수. 단축 주소 → https → 최종 주소처럼 이어져도 이 안에 든다. */
 private const val MAX_REDIRECTS = 5
@@ -592,6 +684,26 @@ private class Redirect(val location: String) :
     WebResponse,
     RobotsResponse
 
+/**
+ * 남은 본문을 받지 않고 연결을 버린다. 응답을 닫을 때 Spring 은 연결을 다시 쓰려고 남은 본문을 끝까지 읽는데
+ * (`HttpComponentsClientHttpResponse.close`), 큰 파일이면 그동안 전체 시간 상한을 다 쓴다. 끝까지 읽은 본문이면 아무 일도 하지 않는다.
+ */
+private fun InputStream.discardRest() {
+    (this as? EofSensorInputStream)?.abort()
+}
+
+/** HTML 이 아닌 응답. 내용은 읽지 않았다. */
+private object NotHtml : WebResponse
+
+/**
+ * Content-Type 이 HTML(`text/html`, `application/xhtml+xml`)이거나 없는지. 없으면 브라우저처럼 HTML 로 읽어 본다.
+ * charset 등 매개변수는 보지 않는다(모르는 charset 이어도 HTML 이다).
+ */
+private fun String?.isHtmlOrUnknown(): Boolean =
+    isNullOrBlank() || substringBefore(';').trim().lowercase() in HTML_MEDIA_TYPES
+
+private val HTML_MEDIA_TYPES = setOf("text/html", "application/xhtml+xml")
+
 /** 변환하지 않은 웹 페이지 응답. */
 private class RawPage(private val contentType: String?, val body: ByteArray) : WebResponse {
     /** 헤더의 문자 인코딩. 없거나 모르는 값이면 null 로 두어 jsoup 이 페이지의 meta charset 으로 정하게 한다. */
@@ -699,6 +811,29 @@ private fun naverBlogMobileUrl(uri: UriComponents, host: String): String? {
         .build()
         .toUriString()
 }
+
+/**
+ * 블로그 주소에 든 계정. 네이버 블로그 `/{blogId}/{logNo}`, 벨로그 `/@{아이디}/…`, 티스토리 `{하위 도메인}.tistory.com` 이다.
+ * 그 밖의 주소면 null 이다. 페이지에 meta author 가 없을 때 작성자로 쓴다.
+ */
+private fun accountInUrl(url: String): String? {
+    val uri = UriComponentsBuilder.fromUriString(url).build()
+    val host = uri.host?.lowercase()?.removeSuffix(".") ?: return null
+    val first = uri.pathSegments.firstOrNull()
+    return when {
+        host == NAVER_BLOG_HOST || host == NAVER_BLOG_MOBILE_HOST ->
+            first?.takeIf { uri.pathSegments.size == 2 && NAVER_BLOG_ID.matches(it) }
+        host == VELOG_HOST -> first?.takeIf { it.startsWith("@") }?.removePrefix("@")?.ifBlank { null }
+        host.endsWith(TISTORY_SUFFIX) -> host.removeSuffix(TISTORY_SUFFIX).takeIf { '.' !in it && it != "www" }
+        else -> null
+    }
+}
+
+private const val VELOG_HOST = "velog.io"
+
+private const val TISTORY_HOST = "tistory.com"
+
+private const val TISTORY_SUFFIX = ".$TISTORY_HOST"
 
 /** 유튜브 주소에서 영상 ID 를 뽑는다. watch·youtu.be·shorts·live·embed·v 형태를 받고, 영상이 아니면 null 이다. */
 private fun youtubeVideoId(uri: UriComponents, host: String): String? {

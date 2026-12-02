@@ -218,6 +218,22 @@ class HttpLinkContentFetcherTest {
     }
 
     @Test
+    fun `클로드 아티팩트·대화 공유 링크는 요청하지 않는다`() {
+        // PRD 가져오기 '지원하지 않는 링크의 범위'(12/2 논의)에 클로드 아티팩트가 있다.
+        val paths = listOf(
+            "claude.ai/public/artifacts/0123abcd",
+            "claude.ai/share/0123abcd",
+            "0123abcd.claude.site/",
+        )
+        repeat(paths.size) { web.enqueue(html(200, ARTICLE_HTML)) }
+
+        for (path in paths) {
+            assertEquals(FetchMiss.NOT_REQUESTED, fetcher.fetch(localUrl(path)).miss, path)
+        }
+        assertEquals(0, web.requestCount)
+    }
+
+    @Test
     fun `웹 페이지면 og 태그의 제목·설명·대표 이미지와 본문을 돌려준다`() {
         web.enqueue(html(200, ARTICLE_HTML))
         val url = web.url("/post/1").toString()
@@ -1328,6 +1344,24 @@ class HttpLinkContentFetcherTest {
             assertEquals(FetchMiss.UNSAFE_ADDRESS, result.miss, url)
         }
         // 주소 형태 검사에서 막혀 DNS 까지 오지 않는다. 오면 루프백이 내부 주소라 결과는 같아도 다른 검사에서 막힌 것이다.
+        assertEquals(emptyList(), dns.resolvedHosts)
+    }
+
+    @Test
+    fun `한글 도메인은 요청하지 않고 위험한 주소 누락을 돌려준다`() {
+        // 공유 링크에 거의 없어 punycode 로 바꿔 받지 않는다. 경로의 한글은 받는다.
+        val dns = FakeDnsResolver()
+        val guarded = HttpLinkContentFetcher(LinkFetchProperties(), dnsResolver = dns)
+        val urls = listOf(
+            "http://한글.kr/글",
+            "https://네이버.한국/",
+        )
+
+        for (url in urls) {
+            val result = guarded.fetch(url)
+
+            assertEquals(FetchMiss.UNSAFE_ADDRESS, result.miss, url)
+        }
         assertEquals(emptyList(), dns.resolvedHosts)
     }
 

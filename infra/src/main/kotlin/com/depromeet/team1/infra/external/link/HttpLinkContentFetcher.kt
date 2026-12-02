@@ -374,6 +374,9 @@ class HttpLinkContentFetcher(
             "ohou.se",
             // 뉴스
             "news.naver.com",
+            // 클로드 아티팩트·대화 공유. PRD 가져오기의 '지원하지 않는 링크'(12/2 논의)
+            "claude.ai",
+            "claude.site",
         )
 
         /** 블로그. 도메인과 그 하위 도메인이 BLOG 다. 목록에 없어도 페이지가 JSON-LD 로 블로그라고 밝히면 BLOG 다. */

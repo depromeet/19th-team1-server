@@ -345,7 +345,7 @@ class HttpLinkContentFetcher(
             platform = if (platform == Platform.OTHER && document.declaresBlog()) Platform.BLOG else platform,
             collectLevel = CollectLevel.AUTO,
             title = document.meta("property", "og:title") ?: document.title().ifBlank { null },
-            author = document.meta("name", "author"),
+            author = document.meta("name", "author") ?: accountInUrl(url),
             description = document.meta("property", "og:description") ?: document.meta("name", "description"),
             body = document.bodyText(),
             ogImageUrl = document.selectFirst("meta[property=og:image]")?.absUrl("content")?.ifBlank { null },
@@ -377,7 +377,7 @@ class HttpLinkContentFetcher(
         )
 
         /** 블로그. 도메인과 그 하위 도메인이 BLOG 다. 목록에 없어도 페이지가 JSON-LD 로 블로그라고 밝히면 BLOG 다. */
-        val BLOG_DOMAINS = setOf(NAVER_BLOG_HOST, "tistory.com", "velog.io", "brunch.co.kr", "medium.com")
+        val BLOG_DOMAINS = setOf(NAVER_BLOG_HOST, TISTORY_HOST, VELOG_HOST, "brunch.co.kr", "medium.com")
 
         /** 노션. 공개 페이지(`*.notion.site`)와 노션 앱 주소다. */
         val NOTION_DOMAINS = setOf("notion.site", "notion.so", "app.notion.com")
@@ -776,6 +776,29 @@ private fun naverBlogMobileUrl(uri: UriComponents, host: String): String? {
         .build()
         .toUriString()
 }
+
+/**
+ * 블로그 주소에 든 계정. 네이버 블로그 `/{blogId}/{logNo}`, 벨로그 `/@{아이디}/…`, 티스토리 `{하위 도메인}.tistory.com` 이다.
+ * 그 밖의 주소면 null 이다. 페이지에 meta author 가 없을 때 작성자로 쓴다.
+ */
+private fun accountInUrl(url: String): String? {
+    val uri = UriComponentsBuilder.fromUriString(url).build()
+    val host = uri.host?.lowercase()?.removeSuffix(".") ?: return null
+    val first = uri.pathSegments.firstOrNull()
+    return when {
+        host == NAVER_BLOG_HOST || host == NAVER_BLOG_MOBILE_HOST ->
+            first?.takeIf { uri.pathSegments.size == 2 && NAVER_BLOG_ID.matches(it) }
+        host == VELOG_HOST -> first?.takeIf { it.startsWith("@") }?.removePrefix("@")?.ifBlank { null }
+        host.endsWith(TISTORY_SUFFIX) -> host.removeSuffix(TISTORY_SUFFIX).takeIf { '.' !in it && it != "www" }
+        else -> null
+    }
+}
+
+private const val VELOG_HOST = "velog.io"
+
+private const val TISTORY_HOST = "tistory.com"
+
+private const val TISTORY_SUFFIX = ".$TISTORY_HOST"
 
 /** 유튜브 주소에서 영상 ID 를 뽑는다. watch·youtu.be·shorts·live·embed·v 형태를 받고, 영상이 아니면 null 이다. */
 private fun youtubeVideoId(uri: UriComponents, host: String): String? {

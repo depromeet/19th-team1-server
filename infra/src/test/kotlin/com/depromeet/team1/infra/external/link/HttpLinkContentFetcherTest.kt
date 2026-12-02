@@ -591,6 +591,33 @@ class HttpLinkContentFetcherTest {
     }
 
     @Test
+    fun `meta author가 없으면 네이버 블로그·벨로그·티스토리 주소의 계정을 작성자로 쓴다`() {
+        val authorsByUrl = mapOf(
+            "http://blog.naver.com:${web.port}/someone/223000000000" to "someone",
+            "http://velog.io:${web.port}/@writer/my-post" to "writer",
+            "http://myblog.tistory.com:${web.port}/12" to "myblog",
+            // 주소에서 뽑는 곳은 위 세 곳뿐이다.
+            "http://brunch.co.kr:${web.port}/@writer/1" to null,
+        )
+        val page = "<html><head><title>제목</title></head><body>본문</body></html>"
+
+        for ((url, author) in authorsByUrl) {
+            web.enqueue(html(200, page))
+
+            assertEquals(author, fetcher.fetch(url).author, url)
+        }
+    }
+
+    @Test
+    fun `meta author가 있으면 주소의 계정보다 그것을 작성자로 쓴다`() {
+        web.enqueue(html(200, """<html><head><meta name="author" content="글쓴이"></head><body>본문</body></html>"""))
+
+        val result = fetcher.fetch("http://velog.io:${web.port}/@writer/my-post")
+
+        assertEquals("글쓴이", result.author)
+    }
+
+    @Test
     fun `응답에 Content-Type이 없거나 비었거나 XHTML이면 HTML로 읽는다`() {
         val page = "<html><head><title>제목</title></head><body>본문</body></html>"
         web.enqueue(MockResponse.Builder().code(200).body(page).build())

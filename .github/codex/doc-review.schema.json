@@ -9,8 +9,9 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["severity", "doc", "code", "reason"],
+        "required": ["source", "severity", "doc", "code", "reason"],
         "properties": {
+          "source": { "type": "string", "enum": ["server-docs", "prd", "be-spec"] },
           "severity": { "type": "string", "enum": ["error", "question"] },
           "doc": {
             "type": "object",

@@ -558,6 +558,23 @@ class HttpLinkContentFetcherTest {
     }
 
     @Test
+    fun `응답 헤더 한 줄이 길어도 페이지를 받는다`() {
+        // 노션은 보안 정책 헤더(Content-Security-Policy)를 한 줄 8,637~10,772바이트로 보낸다(12/2 수동 확인). 기본 상한은 8,192바이트다.
+        web.enqueue(
+            MockResponse.Builder()
+                .code(200)
+                .addHeader("Content-Type", "text/html;charset=UTF-8")
+                .addHeader("Content-Security-Policy", "script-src " + "https://cdn.example ".repeat(1_000))
+                .body("<html><head><title>노션 페이지</title></head><body>본문</body></html>")
+                .build(),
+        )
+
+        val result = fetcher.fetch(web.url("/page").toString())
+
+        assertEquals("노션 페이지", result.title)
+    }
+
+    @Test
     fun `HTML이 아닌 응답은 내용을 읽지 않고 'HTML 아님' 누락을 돌려준다`() {
         val contentTypes = listOf("application/pdf", "image/png", "text/plain;charset=UTF-8")
         for (contentType in contentTypes) {

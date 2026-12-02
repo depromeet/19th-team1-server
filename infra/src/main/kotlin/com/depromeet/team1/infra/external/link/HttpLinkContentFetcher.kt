@@ -17,8 +17,10 @@ import org.apache.hc.client5.http.DnsResolver
 import org.apache.hc.client5.http.SystemDefaultDnsResolver
 import org.apache.hc.client5.http.config.ConnectionConfig
 import org.apache.hc.client5.http.impl.classic.HttpClients
+import org.apache.hc.client5.http.impl.io.ManagedHttpClientConnectionFactory
 import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuilder
 import org.apache.hc.client5.http.utils.URIUtils
+import org.apache.hc.core5.http.config.Http1Config
 import org.apache.hc.core5.util.TimeValue
 import org.apache.hc.core5.util.Timeout
 import org.jsoup.Jsoup
@@ -89,6 +91,12 @@ class HttpLinkContentFetcher(
                     .setConnectionManager(
                         PoolingHttpClientConnectionManagerBuilder.create()
                             .setDnsResolver(PublicAddressOnly(dnsResolver, allowLoopback = allowLocalServer))
+                            // 노션은 8KB 넘는 헤더 한 줄(Content-Security-Policy)을 보낸다. 기본 상한(8,192바이트)이면 받지 못한다.
+                            .setConnectionFactory(
+                                ManagedHttpClientConnectionFactory.builder()
+                                    .http1Config(Http1Config.custom().setMaxLineLength(HEADER_LINE_MAX_BYTES).build())
+                                    .build(),
+                            )
                             .setMaxConnTotal(properties.maxConnections)
                             .setMaxConnPerRoute(properties.maxConnections)
                             .setDefaultConnectionConfig(
@@ -451,6 +459,13 @@ private val NOTION_PAGE_ID_SUFFIX = Regex("-?[0-9a-f]{32}$")
 
 /** robots.txt 가 없는 것과 같은 결과(모두 허용). RFC 9309 는 리다이렉트를 5번 넘게 따라가도 못 받으면 이렇게 봐도 된다고 한다. */
 private val ROBOTS_UNAVAILABLE: BaseRobotRules = SimpleRobotRules(SimpleRobotRules.RobotRulesMode.ALLOW_ALL)
+
+/**
+ * 응답 헤더 한 줄의 상한. Apache HttpCore 5.4 의 기본값은 8,192바이트다(`Http1Config.DEFAULT.maxLineLength`).
+ * 노션 공개 페이지의 Content-Security-Policy 한 줄이 8,637~10,772바이트였다(12/2, 노션 링크 6개 측정).
+ * 넉넉히 두되 끝없는 헤더에 메모리를 다 쓰지 않게 막는다.
+ */
+private const val HEADER_LINE_MAX_BYTES = 64 * 1024
 
 /** 이만큼 쉰 연결은 다시 쓰기 전에 살아 있는지 본다. */
 private val IDLE_CONNECTION_CHECK_AFTER: TimeValue = TimeValue.ofSeconds(2)

@@ -125,7 +125,9 @@ infra       com.depromeet.team1.infra
 │   ├── item/           SavedItemJpaEntity, Spring Data 저장소, JpaSavedItemRepository(구현), 변환 함수
 │   └── chat/ job/ llm/ member/ metric/   (core 의 기능 이름과 맞춘다)
 ├── external/
-│   ├── llm/gemini/     Gemini LLM 클라이언트
+│   ├── llm/            LlmClient 빈 구성, Claude 크레딧 소진 시 Gemini 로 넘기는 FallbackLlmClient
+│   │   ├── claude/     Claude LLM 클라이언트(기본)
+│   │   └── gemini/     Gemini LLM 클라이언트(대체)
 │   ├── link/           링크 본문·메타데이터 수집 구현
 │   ├── queue/          SQS 작업 큐 구현
 │   └── kakao/          카카오 로그인 구현(OAuthClient)
@@ -669,12 +671,12 @@ stateDiagram-v2
 | `OAuthClient` | 소셜 로그인 인가 코드 + 웹 콜백 주소 → 제공자 사용자 정보 | 제공자별 구현. 지금은 카카오만 (구글은 결정 대기 5) |
 | `AccessTokenIssuer` | 액세스 토큰 발급 | HS256 JWT. 검증은 같은 키의 `JwtDecoder` 빈으로 api 의 Resource Server 가 한다 |
 | `ItemAnalyzer` | 저장물 → 요약·카테고리·주제어 | 텍스트 LLM 분석기 |
-| `LlmClient` | LLM 텍스트 생성 | 기본 Claude, 사용량을 다 쓰면 Gemini로 넘어가기로 정했다. 지금 구현은 Gemini(`external/llm/gemini`)뿐이고 Claude 구현과 넘어가는 처리는 다음 스토리에서 만든다 |
+| `LlmClient` | LLM 텍스트 생성 | 기본 Claude(`external/llm/claude`), Claude 크레딧이 소진되면 Gemini(`external/llm/gemini`)로 넘어간다. 넘기는 처리는 두 클라이언트를 감싼 `FallbackLlmClient`(`external/llm`)가 한다. 빈은 키로 정해 하나만 띄운다(`LlmClientConfiguration`). 둘 다 있으면 `FallbackLlmClient`, 하나만 있으면 그 벤더만 쓰고(Claude만이면 소진돼도 넘기지 않고 `LLM_UNAVAILABLE`) 비어 있는 키 이름을 경고로 남긴다. 둘 다 없으면 `dev`·`prod`는 기동하지 않는다 |
 | `JobQueue` | 작업 발행·받기·메시지 삭제 | SQS |
 | `JobHandler` | 작업 종류(ANALYZE, EMBED)별 수행. 외부 호출만 하고 저장할 것은 결과로 돌려준다. 작업 완료와 결과 저장은 서비스가 한 트랜잭션으로 묶는다 | E4-6(`ANALYZE`), E6-2(`EMBED`)에서 만든다. 둘 곳은 그때 정한다 |
 | `LinkContentFetcher` | 링크 본문·메타데이터 수집 | 플랫폼별 HTTP 수집기 |
 
-- **LLM 사용량 상한**(`core`의 `LlmUsageGuard`): LLM 호출은 `LlmService`를 거친다. 상한 검사 → 호출 → 사용량 기록 순서다. 사용자별 상한과 전체 상한을 따로 두고, 단위는 하루(한국 시간 자정 기준)의 입력·출력 토큰 합이다. 넘으면 호출하지 않고 `LLM_LIMIT_EXCEEDED`를 던진다. 벤더 호출 한도 초과(429)는 `LLM_RATE_LIMITED`, 그 밖의 호출 실패는 `LLM_UNAVAILABLE`로 구분한다. 응답에 텍스트가 없어도 사용량이 왔으면 쓴 토큰을 기록한 뒤 `LLM_UNAVAILABLE`로 끝낸다. 상한에 걸린 처리 작업은 재시도하지 않고 실패로 끝낸다(아래 비동기 처리 흐름).
+- **LLM 사용량 상한**(`core`의 `LlmUsageGuard`): LLM 호출은 `LlmService`를 거친다. 상한 검사 → 호출 → 사용량 기록 순서다. 사용자별 상한과 전체 상한을 따로 두고, 단위는 하루(한국 시간 자정 기준)의 입력·출력 토큰 합이다. 넘으면 호출하지 않고 `LLM_LIMIT_EXCEEDED`를 던진다. 상한은 Claude와 Gemini의 토큰을 합쳐 센다. 벤더 호출 한도 초과(429)는 `LLM_RATE_LIMITED`, 그 밖의 호출 실패는 `LLM_UNAVAILABLE`로 구분하고, 이런 일시 오류는 Gemini로 넘기지 않는다. Claude 크레딧 소진은 Anthropic 오류 문서 기준으로 402 `billing_error`, 429 중 `error.details.error_code`가 `enforced_spend_limit_reached`인 것(월 지출 한도), 400 `invalid_request_error` 중 Console에서 정한 지출 한도에 닿았다는 메시지이거나 선불 잔액이 부족하다는 메시지("credit balance is too low", 공식 문서에는 없다)인 것으로 판정하고 Gemini로 다시 호출한다. 사용량 기록의 모델은 실제로 응답한 모델이다. 응답에 텍스트가 없어도 사용량이 왔으면 쓴 토큰을 기록한 뒤 `LLM_UNAVAILABLE`로 끝낸다. 상한에 걸린 처리 작업은 재시도하지 않고 실패로 끝낸다(아래 비동기 처리 흐름).
 - **현재 사용자**: 컨트롤러는 `@CurrentMemberId memberId: Long`으로 "현재 사용자 ID"만 받는다. 해석은 `api`의 `web/common/CurrentMemberIdArgumentResolver` 한 곳에서 액세스 토큰의 회원 번호(sub)로 한다. 프로필별 헤더 방식은 두지 않는다. `local`도 카카오 로그인으로 토큰을 받는다.
 - **카카오 로그인**: 웹은 인가 코드와 그 코드를 받은 콜백 주소(`redirectUri`)를 함께 보낸다. 서버는 그 주소가 환경별 허용 목록(`KAKAO_ALLOWED_REDIRECT_URIS`)의 값과 글자 그대로 같을 때만 그 주소로 카카오와 교환한다. 앞부분 일치나 패턴 일치는 쓰지 않는다. 목록에 없으면 카카오를 부르지 않고 400 `AUTH_REDIRECT_URI_NOT_ALLOWED`다. 로컬 웹이 개발 서버로 로그인할 수 있게 하려는 것이다.
 - **인증**: 웹은 `Authorization: Bearer <액세스 토큰>`으로 요청한다. 검증은 Spring Security Resource Server(`api/config/SecurityConfig`)가 infra 의 `JwtDecoder` 빈으로 한다. `/actuator/health`, Swagger, `POST /api/v1/auth/**`(로그인·재발급·로그아웃)만 토큰 없이 부르고, 인증 API 에서는 Authorization 헤더를 읽지 않는다. 인증 실패는 401 이고, 만료는 `AUTH_TOKEN_EXPIRED`, 없음·위조는 `AUTH_UNAUTHORIZED`다(`web/common/AuthenticationErrorEntryPoint`). 웹은 만료 코드를 받으면 재발급하고, 재발급이 `AUTH_INVALID_REFRESH_TOKEN`이면 재로그인을 안내한다. 리프레시 토큰은 해시로 찾고(`RefreshTokenRepository.findByTokenHash`), 재발급한 토큰은 쓰던 토큰의 묶음(`familyId`)을 물려받는다. 로그인하면 새 묶음을 시작한다. 재발급으로 폐기된 리프레시 토큰이 다시 오면, 폐기된 지 유예 시간(기본 30초, `AUTH_REFRESH_TOKEN_REUSE_GRACE`) 안이면 동시 재발급으로 보고 새 토큰 쌍을 주고, 지났으면 탈취로 보고 그 토큰과 같은 묶음의 리프레시 토큰을 모두 지운 뒤 401 이다. 다른 묶음(다른 기기의 로그인)은 그대로 둔다. 로그아웃하면 그 토큰 행을 지우고, 지워진 토큰은 모르는 토큰과 같게 401 이다. 탈퇴한 회원의 리프레시 토큰이 오면 그 회원의 토큰을 모두 지우고 401 이다. 약관 동의·철회 이력은 회원 모델(`Member.termsAgreements`)이 갖고, 로그인 응답의 약관 동의 필요 여부는 회원을 읽어 지금 버전의 필수 약관마다 마지막 기록이 동의인지로 정한다. 동의 기록은 `MemberRepository.appendTermsAgreements`로 뒤에 붙인다.

@@ -14,7 +14,10 @@ data class GeminiProperties(
     val model: String = "gemini-3.5-flash-lite",
     val baseUrl: String = "https://generativelanguage.googleapis.com",
     val connectTimeout: Duration = Duration.ofSeconds(3),
-    /** 처리 작업의 가시성 제한 시간(JOB_VISIBILITY_TIMEOUT)보다 짧게, 링크 수집 타임아웃과 합쳐도 넘지 않게 둔다. */
+    /**
+     * 처리 작업의 가시성 제한 시간(JOB_VISIBILITY_TIMEOUT)이
+     * 링크 수집 타임아웃 + LLM 타임아웃 × 2(Claude 소진 시 Gemini 재호출)보다 길게 남도록 둔다.
+     */
     val readTimeout: Duration = Duration.ofSeconds(60),
 ) {
     fun isConfigured(): Boolean = apiKey.isNotBlank()

@@ -37,7 +37,7 @@ anthropic:
 
 gemini:
   model: ${GEMINI_MODEL:gemini-3.5-flash-lite}
-  # LLM 응답 타임아웃. 링크 수집 타임아웃과 합쳐도 job.visibility-timeout 보다 짧게 둔다.
+  # LLM 응답 타임아웃(Claude·Gemini 공통). job.visibility-timeout 이 링크 수집 타임아웃 + LLM 타임아웃 × 2(Claude 소진 시 Gemini 재호출)보다 길게 남도록 둔다.
   read-timeout: ${LLM_TIMEOUT:PT60S}
 
 llm:
@@ -54,7 +54,7 @@ job:
     endpoint: ${SQS_ENDPOINT:}
   # DB 시도 횟수 상한. 이 횟수째 실행이 실패하면 FAILED 로 끝낸다.
   max-attempts: ${JOB_MAX_ATTEMPTS:3}
-  # 받은 메시지의 가시성 제한 시간이자 RUNNING 작업을 멈춘 것으로 보는 시간. 링크 수집 + LLM 타임아웃보다 길게 둔다.
+  # 받은 메시지의 가시성 제한 시간이자 RUNNING 작업을 멈춘 것으로 보는 시간. 링크 수집 타임아웃 + LLM 타임아웃 × 2(Claude 소진 시 Gemini 재호출)보다 길게 둔다.
   visibility-timeout: ${JOB_VISIBILITY_TIMEOUT:PT5M}
   # 이보다 오래 PENDING·QUEUED 인 작업을 다시 발행한다.
   republish-after: ${JOB_REPUBLISH_AFTER:PT10M}

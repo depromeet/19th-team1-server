@@ -23,7 +23,7 @@ import java.net.http.HttpClient
  *
  * 크레딧·지출 한도 소진은 [LlmCreditExhaustedException] 으로 던져 다른 벤더로 넘길 수 있게 한다.
  * 판정은 Anthropic 오류 문서(platform.claude.com/docs/en/api/errors, /api/rate-limits)를 따른다.
- * - 402 `billing_error`
+ * - HTTP 402(오류 유형과 상관없이)
  * - 429 중 `error.details.error_code` 가 `enforced_spend_limit_reached`(등급별 월 지출 한도)
  * - 400 `invalid_request_error` 중 메시지가 [SPEND_LIMIT_MESSAGE_PREFIX] 로 시작하는 것(Console 에서 정한 지출 한도)
  * - 400 `invalid_request_error` 중 메시지에 [LOW_BALANCE_MESSAGE] 가 들어 있는 것(선불 잔액 부족).

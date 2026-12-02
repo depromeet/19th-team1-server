@@ -24,6 +24,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+private const val MEGABYTE = 1024 * 1024
 
 class HttpLinkContentFetcherTest {
     private val youtube = MockWebServer()
@@ -195,6 +198,11 @@ class HttpLinkContentFetcherTest {
             "www.pinterest.com/pin/1",
             "kr.pinterest.com/pin/1",
             "www.pinterest.co.kr/pin/1",
+            "www.facebook.com/someone/posts/1",
+            "m.facebook.com/story.php?id=1",
+            "www.threads.net/@someone/post/1",
+            "www.threads.com/@someone/post/1",
+            "www.tiktok.com/@someone/video/1",
             "place.map.kakao.com/1",
             "map.kakao.com/?itemId=1",
             "gift.kakao.com/product/1",
@@ -212,6 +220,22 @@ class HttpLinkContentFetcherTest {
             val result = fetcher.fetch(localUrl(path))
 
             assertEquals(FetchMiss.NOT_REQUESTED, result.miss, path)
+        }
+        assertEquals(0, web.requestCount)
+    }
+
+    @Test
+    fun `클로드 아티팩트·대화 공유 링크는 요청하지 않는다`() {
+        // PRD 가져오기 '지원하지 않는 링크의 범위'(12/2 논의)에 클로드 아티팩트가 있다.
+        val paths = listOf(
+            "claude.ai/public/artifacts/0123abcd",
+            "claude.ai/share/0123abcd",
+            "0123abcd.claude.site/",
+        )
+        repeat(paths.size) { web.enqueue(html(200, ARTICLE_HTML)) }
+
+        for (path in paths) {
+            assertEquals(FetchMiss.NOT_REQUESTED, fetcher.fetch(localUrl(path)).miss, path)
         }
         assertEquals(0, web.requestCount)
     }
@@ -472,6 +496,220 @@ class HttpLinkContentFetcherTest {
     }
 
     @Test
+    fun `제목은 500자까지만 돌려준다`() {
+        val title = "가".repeat(500)
+        web.enqueue(html(200, """<html><head><meta property="og:title" content="${title}나다"></head></html>"""))
+        youtube.enqueue(json(200, """{"title": "${title}나다"}"""))
+
+        val page = fetcher.fetch(web.url("/post/9").toString())
+        val video = fetcher.fetch("https://youtu.be/abc123def45")
+
+        assertEquals(title, page.title)
+        assertEquals(title, video.title)
+    }
+
+    @Test
+    fun `설명은 2,000자까지만 돌려준다`() {
+        val description = "가".repeat(2_000)
+        web.enqueue(
+            html(200, """<html><head><meta property="og:description" content="${description}나다"></head></html>"""),
+        )
+
+        val result = fetcher.fetch(web.url("/post/10").toString())
+
+        assertEquals(description, result.description)
+    }
+
+    @Test
+    fun `본문은 6,000자까지만 돌려준다`() {
+        val body = "가".repeat(6_000)
+        web.enqueue(html(200, "<html><body><p>${body}나다</p></body></html>"))
+
+        val result = fetcher.fetch(web.url("/post/11").toString())
+
+        assertEquals(body, result.body)
+    }
+
+    @Test
+    fun `대표 이미지 주소가 2,048자를 넘거나 http·https가 아니면 버린다`() {
+        val path = "/" + "a".repeat(2_048)
+        val images = listOf(
+            web.url(path).toString(),
+            "data:image/png;base64,iVBORw0KGgo",
+            "ftp://cdn.example/cover.jpg",
+        )
+        for (image in images) {
+            web.enqueue(
+                html(200, """<html><head><meta property="og:image" content="$image"></head></html>"""),
+            )
+        }
+        youtube.enqueue(json(200, """{"title": "영상", "thumbnail_url": "javascript:alert(1)"}"""))
+
+        for (image in images) {
+            assertNull(fetcher.fetch(web.url("/post/12").toString()).ogImageUrl, image)
+        }
+        assertNull(fetcher.fetch("https://youtu.be/abc123def45").ogImageUrl)
+    }
+
+    @Test
+    fun `웹 페이지는 앞 3MB까지만 읽고 그 뒤는 보지 않는다`() {
+        val head = """<html><head><title>글 제목</title><script>"""
+        val padding = "a".repeat(3 * 1024 * 1024 - head.length)
+        val afterLimit = """</script><meta property="og:image" content="https://cdn.example/cover.jpg"></head></html>"""
+        web.enqueue(html(200, head + padding + afterLimit))
+
+        val result = fetcher.fetch(web.url("/post/13").toString())
+
+        assertEquals("글 제목", result.title)
+        assertNull(result.ogImageUrl)
+    }
+
+    @Test
+    fun `HTML이 아니거나 3MB를 넘는 응답은 남은 본문을 받지 않고 끝낸다`() {
+        // 1MB씩 0.5초 간격으로 보낸다. 끝까지 받으면 PDF는 4초, HTML은 3초가 넘게 걸린다.
+        web.enqueue(
+            MockResponse.Builder()
+                .code(200)
+                .addHeader("Content-Type", "application/pdf")
+                .body("%PDF-".padEnd(8 * MEGABYTE, 'a'))
+                .throttleBody(MEGABYTE.toLong(), 500, TimeUnit.MILLISECONDS)
+                .build(),
+        )
+        web.enqueue(
+            MockResponse.Builder()
+                .code(200)
+                .addHeader("Content-Type", "text/html;charset=UTF-8")
+                .body("<html><head><title>글 제목</title></head><body>".padEnd(9 * MEGABYTE, 'a'))
+                .throttleBody(3L * MEGABYTE, 500, TimeUnit.MILLISECONDS)
+                .build(),
+        )
+
+        val notHtml = timed { fetcher.fetch(web.url("/files/big.pdf").toString()) }
+        val page = timed { fetcher.fetch(web.url("/post/big").toString()) }
+
+        assertEquals(FetchMiss.NOT_HTML, notHtml.first.miss)
+        assertTrue(notHtml.second < Duration.ofSeconds(2), "PDF ${notHtml.second}")
+        assertEquals("글 제목", page.first.title)
+        assertTrue(page.second < Duration.ofMillis(1_500), "HTML ${page.second}")
+    }
+
+    private fun <T> timed(block: () -> T): Pair<T, Duration> {
+        val started = System.nanoTime()
+        val result = block()
+        return result to Duration.ofNanos(System.nanoTime() - started)
+    }
+
+    @Test
+    fun `응답 헤더 한 줄이 길어도 페이지를 받는다`() {
+        // 노션은 보안 정책 헤더(Content-Security-Policy)를 한 줄 8,637~10,772바이트로 보낸다(12/2 수동 확인). 기본 상한은 8,192바이트다.
+        web.enqueue(
+            MockResponse.Builder()
+                .code(200)
+                .addHeader("Content-Type", "text/html;charset=UTF-8")
+                .addHeader("Content-Security-Policy", "script-src " + "https://cdn.example ".repeat(1_000))
+                .body("<html><head><title>노션 페이지</title></head><body>본문</body></html>")
+                .build(),
+        )
+
+        val result = fetcher.fetch(web.url("/page").toString())
+
+        assertEquals("노션 페이지", result.title)
+    }
+
+    @Test
+    fun `HTML이 아닌 응답은 내용을 읽지 않고 'HTML 아님' 누락을 돌려준다`() {
+        val contentTypes = listOf("application/pdf", "image/png", "text/plain;charset=UTF-8")
+        for (contentType in contentTypes) {
+            web.enqueue(
+                MockResponse.Builder()
+                    .code(200)
+                    .addHeader("Content-Type", contentType)
+                    .body("<html><head><title>제목</title></head><body>본문</body></html>")
+                    .build(),
+            )
+        }
+
+        for (contentType in contentTypes) {
+            val result = fetcher.fetch(web.url("/files/report").toString())
+
+            assertEquals(FetchMiss.NOT_HTML, result.miss, contentType)
+            assertNull(result.title, contentType)
+            assertNull(result.body, contentType)
+            assertEquals(CollectLevel.AUTO, result.collectLevel, contentType)
+        }
+    }
+
+    @Test
+    fun `한 링크에 쓰는 전체 시간을 넘기면 '받을 수 없음' 예외를 던진다`() {
+        // 0.1초마다 10바이트씩 보내 읽기 제한(10초)에는 걸리지 않지만 다 받는 데 3초가 걸린다.
+        web.enqueue(
+            MockResponse.Builder()
+                .code(200)
+                .addHeader("Content-Type", "text/html;charset=UTF-8")
+                .body("<html><head><title>제목</title></head><body>${"가".repeat(100)}</body></html>")
+                .throttleBody(10, 100, TimeUnit.MILLISECONDS)
+                .build(),
+        )
+        val limited = HttpLinkContentFetcher(
+            LinkFetchProperties(userAgent = TEST_USER_AGENT, totalTimeout = Duration.ofMillis(500)),
+            dnsResolver = FakeDnsResolver(),
+            allowLocalServer = true,
+            clock = clock,
+        )
+
+        val startedAt = System.nanoTime()
+        val error = assertFailsWith<AppException> { limited.fetch(web.url("/slow").toString()) }
+        val elapsed = Duration.ofNanos(System.nanoTime() - startedAt)
+
+        assertEquals(LinkError.LINK_UNAVAILABLE, error.errorCode)
+        assertTrue(elapsed < Duration.ofSeconds(2), "전체 시간 상한에서 멈춰야 한다: $elapsed")
+    }
+
+    @Test
+    fun `meta author가 없으면 네이버 블로그·벨로그·티스토리 주소의 계정을 작성자로 쓴다`() {
+        val authorsByUrl = mapOf(
+            "http://blog.naver.com:${web.port}/someone/223000000000" to "someone",
+            "http://velog.io:${web.port}/@writer/my-post" to "writer",
+            "http://myblog.tistory.com:${web.port}/12" to "myblog",
+            // 주소에서 뽑는 곳은 위 세 곳뿐이다.
+            "http://brunch.co.kr:${web.port}/@writer/1" to null,
+        )
+        val page = "<html><head><title>제목</title></head><body>본문</body></html>"
+
+        for ((url, author) in authorsByUrl) {
+            web.enqueue(html(200, page))
+
+            assertEquals(author, fetcher.fetch(url).author, url)
+        }
+    }
+
+    @Test
+    fun `meta author가 있으면 주소의 계정보다 그것을 작성자로 쓴다`() {
+        web.enqueue(html(200, """<html><head><meta name="author" content="글쓴이"></head><body>본문</body></html>"""))
+
+        val result = fetcher.fetch("http://velog.io:${web.port}/@writer/my-post")
+
+        assertEquals("글쓴이", result.author)
+    }
+
+    @Test
+    fun `응답에 Content-Type이 없거나 비었거나 XHTML이면 HTML로 읽는다`() {
+        val page = "<html><head><title>제목</title></head><body>본문</body></html>"
+        web.enqueue(MockResponse.Builder().code(200).body(page).build())
+        web.enqueue(MockResponse.Builder().code(200).addHeader("Content-Type", "").body(page).build())
+        web.enqueue(
+            MockResponse.Builder().code(200).addHeader("Content-Type", "application/xhtml+xml").body(page).build(),
+        )
+
+        for (path in listOf("/post/14", "/post/15", "/post/16")) {
+            val result = fetcher.fetch(web.url(path).toString())
+
+            assertNull(result.miss, path)
+            assertEquals("제목", result.title, path)
+        }
+    }
+
+    @Test
     fun `웹 페이지가 404·410이면 '없는 링크' 예외를 던진다`() {
         for (code in listOf(404, 410)) {
             web.enqueue(html(code, "<html></html>"))
@@ -709,6 +947,14 @@ class HttpLinkContentFetcherTest {
         for (userAgent in userAgents) {
             assertFailsWith<IllegalArgumentException>(userAgent) { LinkFetchProperties(userAgent = userAgent) }
         }
+    }
+
+    @Test
+    fun `전체 시간 상한이나 연결 풀 크기가 0 이하면 설정을 만들 수 없다`() {
+        assertFailsWith<IllegalArgumentException> { LinkFetchProperties(totalTimeout = Duration.ZERO) }
+        assertFailsWith<IllegalArgumentException> { LinkFetchProperties(totalTimeout = Duration.ofSeconds(-1)) }
+        assertFailsWith<IllegalArgumentException> { LinkFetchProperties(maxConnections = 0) }
+        assertFailsWith<IllegalArgumentException> { LinkFetchProperties(maxConnections = -1) }
     }
 
     @Test
@@ -1157,6 +1403,24 @@ class HttpLinkContentFetcherTest {
             assertEquals(FetchMiss.UNSAFE_ADDRESS, result.miss, url)
         }
         // 주소 형태 검사에서 막혀 DNS 까지 오지 않는다. 오면 루프백이 내부 주소라 결과는 같아도 다른 검사에서 막힌 것이다.
+        assertEquals(emptyList(), dns.resolvedHosts)
+    }
+
+    @Test
+    fun `한글 도메인은 요청하지 않고 위험한 주소 누락을 돌려준다`() {
+        // 공유 링크에 거의 없어 punycode 로 바꿔 받지 않는다. 경로의 한글은 받는다.
+        val dns = FakeDnsResolver()
+        val guarded = HttpLinkContentFetcher(LinkFetchProperties(), dnsResolver = dns)
+        val urls = listOf(
+            "http://한글.kr/글",
+            "https://네이버.한국/",
+        )
+
+        for (url in urls) {
+            val result = guarded.fetch(url)
+
+            assertEquals(FetchMiss.UNSAFE_ADDRESS, result.miss, url)
+        }
         assertEquals(emptyList(), dns.resolvedHosts)
     }
 

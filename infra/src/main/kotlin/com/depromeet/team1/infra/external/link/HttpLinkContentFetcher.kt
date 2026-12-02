@@ -7,6 +7,7 @@ import com.depromeet.team1.core.item.FetchedLink
 import com.depromeet.team1.core.item.LinkContentFetcher
 import com.depromeet.team1.core.item.LinkError
 import com.depromeet.team1.core.item.Platform
+import com.depromeet.team1.core.item.SavedItem
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonProperty
 import crawlercommons.robots.BaseRobotRules
@@ -53,6 +54,10 @@ import java.nio.charset.CharacterCodingException
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 /**
  * 링크 수집기. 유튜브는 oEmbed(유튜브 공식 미리보기 API)로, 그 외는 웹 페이지 HTML 로 받는다. oEmbed 응답 DTO 는 이 파일 밖으로 내보내지 않는다.
@@ -103,7 +108,30 @@ class HttpLinkContentFetcher(
         .defaultHeader(HttpHeaders.USER_AGENT, properties.userAgent)
         .build()
 
-    override fun fetch(url: String): FetchedLink = fetch(url, requestedBefore = emptyList())
+    /** 링크 하나를 받는 일을 따로 돌려 [LinkFetchProperties.totalTimeout] 에서 멈춘다. 가상 스레드라 링크마다 스레드를 만들어도 된다. */
+    private val fetchExecutor = Executors.newVirtualThreadPerTaskExecutor()
+
+    /**
+     * 한 링크에 쓰는 전체 시간을 [LinkFetchProperties.totalTimeout] 으로 묶는다. 연결·읽기 제한은 요청마다 걸려서,
+     * 조금씩 계속 보내는 서버나 이어지는 리다이렉트·연결 풀 대기는 그것만으로 끊기지 않는다.
+     * 넘기면 받던 일을 인터럽트한다. 가상 스레드에서 막혀 있던 소켓 읽기는 인터럽트되면 소켓이 닫히고 끝난다.
+     */
+    override fun fetch(url: String): FetchedLink {
+        val task = fetchExecutor.submit<FetchedLink> { fetch(url, requestedBefore = emptyList()) }
+        val link = try {
+            task.get(properties.totalTimeout.toNanos(), TimeUnit.NANOSECONDS)
+        } catch (_: TimeoutException) {
+            task.cancel(true)
+            throw AppException(LinkError.LINK_UNAVAILABLE, "total timeout")
+        } catch (e: ExecutionException) {
+            throw e.cause ?: e
+        } catch (e: InterruptedException) {
+            task.cancel(true)
+            Thread.currentThread().interrupt()
+            throw AppException(LinkError.LINK_UNAVAILABLE, "interrupted")
+        }
+        return link.fitted()
+    }
 
     /**
      * [url] 을 받는다. 다른 주소로 넘기는 응답은 한 링크에서 [MAX_REDIRECTS] 번까지 따라간다.
@@ -283,7 +311,13 @@ class HttpLinkContentFetcher(
                         response.statusCode.toLinkError() ?: LinkError.LINK_UNAVAILABLE,
                         "status=${response.statusCode.value()}",
                     )
-                    else -> RawPage(response.headers.getFirst(HttpHeaders.CONTENT_TYPE), response.body.readAllBytes())
+                    // PDF·이미지 등은 HTML 로 읽으면 깨진 글자가 본문이 된다. 내용을 읽지 않는다.
+                    !response.headers.getFirst(HttpHeaders.CONTENT_TYPE).isHtmlOrUnknown() -> NotHtml
+                    // 끝없이 보내는 응답에 메모리를 다 쓰지 않게 앞부분만 읽는다. 제목·설명·대표 이미지는 보통 앞쪽 head 에 있다.
+                    else -> RawPage(
+                        response.headers.getFirst(HttpHeaders.CONTENT_TYPE),
+                        response.body.readNBytes(PAGE_MAX_BYTES),
+                    )
                 }
             }
         } ?: return privateNotion(url)
@@ -296,6 +330,7 @@ class HttpLinkContentFetcher(
                     uri.resolveLocation(outcome.location) ?: return missed(url, platform, FetchMiss.UNSAFE_ADDRESS)
                 return fetch(next.toString(), requestedBefore + url)
             }
+            NotHtml -> return missed(url, platform, FetchMiss.NOT_HTML)
             is RawPage -> outcome
         }
         val document = Jsoup.parse(ByteArrayInputStream(page.body), page.charset(), url)
@@ -347,6 +382,25 @@ class HttpLinkContentFetcher(
     }
 }
 
+/**
+ * 받은 값의 길이를 맞춘다. 모든 경로(유튜브, 웹 페이지)의 결과가 여기를 지난다.
+ * 제목은 저장 칸([SavedItem.TITLE_MAX])에 맞춘다. 넘기면 저장할 때 예외가 나 작업이 실패한다.
+ * 설명은 분석 입력이 너무 길어지지 않게 자른다. 본문은 LLM 실험(#47)이 넣은 길이와 같게 자른다.
+ * 대표 이미지 주소는 잘리면 쓸 수 없어, 저장 칸([SavedItem.OG_IMAGE_URL_MAX])을 넘거나 http·https 가 아니면 버린다.
+ */
+private fun FetchedLink.fitted(): FetchedLink = copy(
+    title = title?.take(SavedItem.TITLE_MAX),
+    description = description?.take(DESCRIPTION_MAX),
+    body = body?.take(BODY_MAX),
+    ogImageUrl = ogImageUrl?.takeIf { it.length <= SavedItem.OG_IMAGE_URL_MAX && it.isWebUrl() },
+)
+
+private fun String.isWebUrl(): Boolean = WEB_SCHEMES.any { startsWith("$it://", ignoreCase = true) }
+
+private const val DESCRIPTION_MAX = 2_000
+
+private const val BODY_MAX = 6_000
+
 /** 없는 글로 보는 응답 상태. */
 private val NOT_FOUND_STATUSES = setOf(404, 410)
 
@@ -389,6 +443,9 @@ private val NOTION_PAGE_ID_SUFFIX = Regex("-?[0-9a-f]{32}$")
 
 /** robots.txt 가 없는 것과 같은 결과(모두 허용). RFC 9309 는 리다이렉트를 5번 넘게 따라가도 못 받으면 이렇게 봐도 된다고 한다. */
 private val ROBOTS_UNAVAILABLE: BaseRobotRules = SimpleRobotRules(SimpleRobotRules.RobotRulesMode.ALLOW_ALL)
+
+/** 웹 페이지를 읽는 상한. 11/22 측정에서 가장 큰 페이지는 748KB 였다. */
+private const val PAGE_MAX_BYTES = 3 * 1024 * 1024
 
 /** 한 링크에서 따라가는 리다이렉트 수. 단축 주소 → https → 최종 주소처럼 이어져도 이 안에 든다. */
 private const val MAX_REDIRECTS = 5
@@ -591,6 +648,18 @@ private class RobotsRules(val rules: BaseRobotRules) : RobotsResponse
 private class Redirect(val location: String) :
     WebResponse,
     RobotsResponse
+
+/** HTML 이 아닌 응답. 내용은 읽지 않았다. */
+private object NotHtml : WebResponse
+
+/**
+ * Content-Type 이 HTML(`text/html`, `application/xhtml+xml`)이거나 없는지. 없으면 브라우저처럼 HTML 로 읽어 본다.
+ * charset 등 매개변수는 보지 않는다(모르는 charset 이어도 HTML 이다).
+ */
+private fun String?.isHtmlOrUnknown(): Boolean =
+    isNullOrBlank() || substringBefore(';').trim().lowercase() in HTML_MEDIA_TYPES
+
+private val HTML_MEDIA_TYPES = setOf("text/html", "application/xhtml+xml")
 
 /** 변환하지 않은 웹 페이지 응답. */
 private class RawPage(private val contentType: String?, val body: ByteArray) : WebResponse {

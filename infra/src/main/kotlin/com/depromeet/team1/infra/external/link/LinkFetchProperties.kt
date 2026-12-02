@@ -9,6 +9,8 @@ data class LinkFetchProperties(
     val userAgent: String = "TeamOneLinkBot/0.1",
     val connectTimeout: Duration = Duration.ofSeconds(3),
     val readTimeout: Duration = Duration.ofSeconds(10),
+    /** 한 링크에 쓰는 전체 시간(robots.txt, 리다이렉트, 연결 풀 대기 포함). LLM 타임아웃과 합쳐도 작업 가시성 제한보다 짧게 둔다. */
+    val totalTimeout: Duration = Duration.ofSeconds(20),
 ) {
     init {
         require(BOT_USER_AGENT.matches(userAgent)) {

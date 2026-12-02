@@ -42,4 +42,7 @@ enum class FetchMiss {
 
     /** 다른 주소로 넘기는 응답이 너무 많이 이어져 더 따라가지 않았다. */
     TOO_MANY_REDIRECTS,
+
+    /** 응답이 HTML 이 아니라(PDF, 이미지, 텍스트 파일 등) 내용을 읽지 않았다. */
+    NOT_HTML,
 }

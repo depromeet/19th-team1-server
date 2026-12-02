@@ -24,6 +24,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class HttpLinkContentFetcherTest {
     private val youtube = MockWebServer()
@@ -469,6 +470,141 @@ class HttpLinkContentFetcherTest {
         val result = fetcher.fetch(web.url("/post/8").toString())
 
         assertNull(result.body)
+    }
+
+    @Test
+    fun `제목은 500자까지만 돌려준다`() {
+        val title = "가".repeat(500)
+        web.enqueue(html(200, """<html><head><meta property="og:title" content="${title}나다"></head></html>"""))
+        youtube.enqueue(json(200, """{"title": "${title}나다"}"""))
+
+        val page = fetcher.fetch(web.url("/post/9").toString())
+        val video = fetcher.fetch("https://youtu.be/abc123def45")
+
+        assertEquals(title, page.title)
+        assertEquals(title, video.title)
+    }
+
+    @Test
+    fun `설명은 2,000자까지만 돌려준다`() {
+        val description = "가".repeat(2_000)
+        web.enqueue(
+            html(200, """<html><head><meta property="og:description" content="${description}나다"></head></html>"""),
+        )
+
+        val result = fetcher.fetch(web.url("/post/10").toString())
+
+        assertEquals(description, result.description)
+    }
+
+    @Test
+    fun `본문은 6,000자까지만 돌려준다`() {
+        val body = "가".repeat(6_000)
+        web.enqueue(html(200, "<html><body><p>${body}나다</p></body></html>"))
+
+        val result = fetcher.fetch(web.url("/post/11").toString())
+
+        assertEquals(body, result.body)
+    }
+
+    @Test
+    fun `대표 이미지 주소가 2,048자를 넘거나 http·https가 아니면 버린다`() {
+        val path = "/" + "a".repeat(2_048)
+        val images = listOf(
+            web.url(path).toString(),
+            "data:image/png;base64,iVBORw0KGgo",
+            "ftp://cdn.example/cover.jpg",
+        )
+        for (image in images) {
+            web.enqueue(
+                html(200, """<html><head><meta property="og:image" content="$image"></head></html>"""),
+            )
+        }
+        youtube.enqueue(json(200, """{"title": "영상", "thumbnail_url": "javascript:alert(1)"}"""))
+
+        for (image in images) {
+            assertNull(fetcher.fetch(web.url("/post/12").toString()).ogImageUrl, image)
+        }
+        assertNull(fetcher.fetch("https://youtu.be/abc123def45").ogImageUrl)
+    }
+
+    @Test
+    fun `웹 페이지는 앞 3MB까지만 읽고 그 뒤는 보지 않는다`() {
+        val head = """<html><head><title>글 제목</title><script>"""
+        val padding = "a".repeat(3 * 1024 * 1024 - head.length)
+        val afterLimit = """</script><meta property="og:image" content="https://cdn.example/cover.jpg"></head></html>"""
+        web.enqueue(html(200, head + padding + afterLimit))
+
+        val result = fetcher.fetch(web.url("/post/13").toString())
+
+        assertEquals("글 제목", result.title)
+        assertNull(result.ogImageUrl)
+    }
+
+    @Test
+    fun `HTML이 아닌 응답은 내용을 읽지 않고 'HTML 아님' 누락을 돌려준다`() {
+        val contentTypes = listOf("application/pdf", "image/png", "text/plain;charset=UTF-8")
+        for (contentType in contentTypes) {
+            web.enqueue(
+                MockResponse.Builder()
+                    .code(200)
+                    .addHeader("Content-Type", contentType)
+                    .body("<html><head><title>제목</title></head><body>본문</body></html>")
+                    .build(),
+            )
+        }
+
+        for (contentType in contentTypes) {
+            val result = fetcher.fetch(web.url("/files/report").toString())
+
+            assertEquals(FetchMiss.NOT_HTML, result.miss, contentType)
+            assertNull(result.title, contentType)
+            assertNull(result.body, contentType)
+            assertEquals(CollectLevel.AUTO, result.collectLevel, contentType)
+        }
+    }
+
+    @Test
+    fun `한 링크에 쓰는 전체 시간을 넘기면 '받을 수 없음' 예외를 던진다`() {
+        // 0.1초마다 10바이트씩 보내 읽기 제한(10초)에는 걸리지 않지만 다 받는 데 3초가 걸린다.
+        web.enqueue(
+            MockResponse.Builder()
+                .code(200)
+                .addHeader("Content-Type", "text/html;charset=UTF-8")
+                .body("<html><head><title>제목</title></head><body>${"가".repeat(100)}</body></html>")
+                .throttleBody(10, 100, TimeUnit.MILLISECONDS)
+                .build(),
+        )
+        val limited = HttpLinkContentFetcher(
+            LinkFetchProperties(userAgent = TEST_USER_AGENT, totalTimeout = Duration.ofMillis(500)),
+            dnsResolver = FakeDnsResolver(),
+            allowLocalServer = true,
+            clock = clock,
+        )
+
+        val startedAt = System.nanoTime()
+        val error = assertFailsWith<AppException> { limited.fetch(web.url("/slow").toString()) }
+        val elapsed = Duration.ofNanos(System.nanoTime() - startedAt)
+
+        assertEquals(LinkError.LINK_UNAVAILABLE, error.errorCode)
+        assertTrue(elapsed < Duration.ofSeconds(2), "전체 시간 상한에서 멈춰야 한다: $elapsed")
+    }
+
+    @Test
+    fun `응답에 Content-Type이 없거나 비었거나 XHTML이면 HTML로 읽는다`() {
+        val page = "<html><head><title>제목</title></head><body>본문</body></html>"
+        web.enqueue(MockResponse.Builder().code(200).body(page).build())
+        web.enqueue(MockResponse.Builder().code(200).addHeader("Content-Type", "").body(page).build())
+        web.enqueue(
+            MockResponse.Builder().code(200).addHeader("Content-Type", "application/xhtml+xml").body(page).build(),
+        )
+
+        for (path in listOf("/post/14", "/post/15", "/post/16")) {
+            val result = fetcher.fetch(web.url(path).toString())
+
+            assertNull(result.miss, path)
+            assertEquals("제목", result.title, path)
+        }
     }
 
     @Test

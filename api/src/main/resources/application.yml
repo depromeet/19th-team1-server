@@ -28,11 +28,16 @@ spring:
 # 여기에 ${...} 로 적지 않는다. 값이 없을 때 자리표시자 문자열이 그대로 들어가 비어 있는지 검사할 수 없다.
 # 비어 있으면 dev·prod 는 기동하지 않고, local 은 경고를 남기고 뜬 뒤 로그인 요청만 실패한다(KakaoConfiguration).
 
-# LLM(docs/deployment.md 5절). Gemini 키는 환경변수 GEMINI_API_KEY 로만 받는다. 여기에 ${...} 로 적지 않는다(카카오와 같은 이유).
-# 키가 비어 있으면 dev·prod 는 기동하지 않고, local 은 경고를 남기고 뜬 뒤 LLM 호출만 실패한다(GeminiConfiguration).
+# LLM(docs/deployment.md 5절). 기본 Claude, Claude 크레딧이 소진되면 Gemini 로 넘어간다.
+# 키는 환경변수 ANTHROPIC_API_KEY, GEMINI_API_KEY 로만 받는다. 여기에 ${...} 로 적지 않는다(카카오와 같은 이유).
+# 키가 하나만 있으면 그 벤더만 쓰고 경고를 남긴다. 둘 다 비어 있으면 dev·prod 는 기동하지 않고, local 은 경고를 남기고 뜬 뒤 LLM 호출만 실패한다(LlmClientConfiguration).
+anthropic:
+  model: ${ANTHROPIC_MODEL:claude-haiku-5-5}
+  read-timeout: ${LLM_TIMEOUT:PT60S}
+
 gemini:
   model: ${GEMINI_MODEL:gemini-3.5-flash-lite}
-  # LLM 응답 타임아웃. 링크 수집 타임아웃과 합쳐도 job.visibility-timeout 보다 짧게 둔다.
+  # LLM 응답 타임아웃(Claude·Gemini 공통). job.visibility-timeout 이 링크 수집 타임아웃 + LLM 타임아웃 × 2(Claude 소진 시 Gemini 재호출)보다 길게 남도록 둔다.
   read-timeout: ${LLM_TIMEOUT:PT60S}
 
 llm:
@@ -49,7 +54,7 @@ job:
     endpoint: ${SQS_ENDPOINT:}
   # DB 시도 횟수 상한. 이 횟수째 실행이 실패하면 FAILED 로 끝낸다.
   max-attempts: ${JOB_MAX_ATTEMPTS:3}
-  # 받은 메시지의 가시성 제한 시간이자 RUNNING 작업을 멈춘 것으로 보는 시간. 링크 수집 + LLM 타임아웃보다 길게 둔다.
+  # 받은 메시지의 가시성 제한 시간이자 RUNNING 작업을 멈춘 것으로 보는 시간. 링크 수집 타임아웃 + LLM 타임아웃 × 2(Claude 소진 시 Gemini 재호출)보다 길게 둔다.
   visibility-timeout: ${JOB_VISIBILITY_TIMEOUT:PT5M}
   # 이보다 오래 PENDING·QUEUED 인 작업을 다시 발행한다.
   republish-after: ${JOB_REPUBLISH_AFTER:PT10M}

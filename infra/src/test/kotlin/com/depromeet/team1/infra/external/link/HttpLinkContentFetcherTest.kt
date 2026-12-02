@@ -848,6 +848,14 @@ class HttpLinkContentFetcherTest {
     }
 
     @Test
+    fun `전체 시간 상한이나 연결 풀 크기가 0 이하면 설정을 만들 수 없다`() {
+        assertFailsWith<IllegalArgumentException> { LinkFetchProperties(totalTimeout = Duration.ZERO) }
+        assertFailsWith<IllegalArgumentException> { LinkFetchProperties(totalTimeout = Duration.ofSeconds(-1)) }
+        assertFailsWith<IllegalArgumentException> { LinkFetchProperties(maxConnections = 0) }
+        assertFailsWith<IllegalArgumentException> { LinkFetchProperties(maxConnections = -1) }
+    }
+
+    @Test
     fun `봇 이름 뒤에 괄호로 봇 소개 주소를 붙일 수 있다`() {
         val properties = LinkFetchProperties(userAgent = "LinkBot/1.0 (+https://example.com/bot)")
 

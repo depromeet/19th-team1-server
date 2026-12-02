@@ -40,6 +40,15 @@ llm:
   member-daily-token-limit: ${LLM_MEMBER_DAILY_TOKEN_LIMIT:1000000}
   global-daily-token-limit: ${LLM_GLOBAL_DAILY_TOKEN_LIMIT:5000000}
 
+# 링크 수집(docs/deployment.md 5절). 필요한 키는 없다.
+link-fetch:
+  # 요청에 싣는 봇 이름. `이름/버전` 이고 이름은 영문자·`_`·`-` 만 쓴다. 임시값이며 E4-6 머지 전에 정한다.
+  user-agent: ${LINK_FETCH_USER_AGENT:TeamOneLinkBot/0.1}
+  # 한 링크에 쓰는 전체 시간. LLM 타임아웃과 합쳐도 job.visibility-timeout 보다 짧게 둔다.
+  total-timeout: ${LINK_FETCH_TIMEOUT:PT20S}
+  # 웹 페이지 연결 풀 크기. 동시에 수집하는 링크 수가 워커 동시성을 넘지 않아 같은 값을 쓴다.
+  max-connections: ${WORKER_CONCURRENCY:4}
+
 # 처리 작업과 작업 큐(docs/deployment.md 6절). 기본값은 운영 값을 정하기 전의 임시 값이다.
 job:
   queue:

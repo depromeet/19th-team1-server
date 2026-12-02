@@ -19,6 +19,7 @@ import org.apache.hc.client5.http.config.ConnectionConfig
 import org.apache.hc.client5.http.impl.classic.HttpClients
 import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuilder
 import org.apache.hc.client5.http.utils.URIUtils
+import org.apache.hc.core5.util.TimeValue
 import org.apache.hc.core5.util.Timeout
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
@@ -88,10 +89,14 @@ class HttpLinkContentFetcher(
                     .setConnectionManager(
                         PoolingHttpClientConnectionManagerBuilder.create()
                             .setDnsResolver(PublicAddressOnly(dnsResolver, allowLoopback = allowLocalServer))
+                            .setMaxConnTotal(properties.maxConnections)
+                            .setMaxConnPerRoute(properties.maxConnections)
                             .setDefaultConnectionConfig(
                                 ConnectionConfig.custom()
                                     .setConnectTimeout(Timeout.of(properties.connectTimeout))
                                     .setSocketTimeout(Timeout.of(properties.readTimeout))
+                                    // 쉬던 연결은 상대가 이미 끊었을 수 있어 다시 쓰기 전에 살아 있는지 본다.
+                                    .setValidateAfterInactivity(IDLE_CONNECTION_CHECK_AFTER)
                                     .build(),
                             )
                             .build(),
@@ -443,6 +448,9 @@ private val NOTION_PAGE_ID_SUFFIX = Regex("-?[0-9a-f]{32}$")
 
 /** robots.txt 가 없는 것과 같은 결과(모두 허용). RFC 9309 는 리다이렉트를 5번 넘게 따라가도 못 받으면 이렇게 봐도 된다고 한다. */
 private val ROBOTS_UNAVAILABLE: BaseRobotRules = SimpleRobotRules(SimpleRobotRules.RobotRulesMode.ALLOW_ALL)
+
+/** 이만큼 쉰 연결은 다시 쓰기 전에 살아 있는지 본다. */
+private val IDLE_CONNECTION_CHECK_AFTER: TimeValue = TimeValue.ofSeconds(2)
 
 /** 웹 페이지를 읽는 상한. 11/22 측정에서 가장 큰 페이지는 748KB 였다. */
 private const val PAGE_MAX_BYTES = 3 * 1024 * 1024

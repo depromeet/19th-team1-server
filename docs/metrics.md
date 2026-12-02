@@ -1,6 +1,6 @@
 # 지표와 이벤트
 
-프리런칭에서 서버가 관리하는 지표와, 지표를 계산하는 데 쓰는 이벤트를 정의한다. 지표는 최소한으로 두고, 쌓인 데이터를 분석해 팀에 기준 수치와 추가 지표를 제안한다. 이벤트를 저장하는 테이블과 기록 코드는 E8-2에서 만든다. 기능과 PRD 기능 ID는 [plan/scope.md](plan/scope.md)에 있다.
+프리런칭에서 서버가 관리하는 지표와, 지표를 계산하는 데 쓰는 이벤트를 정의한다. 지표는 최소한으로 두고, 쌓인 데이터를 분석해 팀에 기준 수치와 추가 지표를 제안한다. 이벤트 모델과 저장소(`core`의 `metric` 패키지), 저장 테이블(`analytics.behavior_event`)은 있고, 이벤트를 기록하는 코드는 아직 없다. 기능과 PRD 기능 ID는 [plan/scope.md](plan/scope.md)에 있다.
 
 ## 1. 원칙
 
@@ -30,7 +30,7 @@
 | `user_active` | 사용자의 KST 날짜별 첫 인증 요청 | 없음 | 서버 |
 | `item_viewed` | 저장물 상세를 조회했을 때 | `entryPath` | 서버 (`entryPath`는 웹이 상세 조회 요청에 담아 보낸다) |
 | `item_original_opened` | 원본 링크로 이동했을 때 | `entryPath` | 화면 |
-| `chat_question_sent` | 채팅 질문에 응답했을 때 | `resultCount` | 서버 |
+| `chat_question_sent` | 채팅 답변이 완료(`DONE`)로 저장됐을 때. 관련 저장물 없음 답변도 남기고, 실패한 답변은 남기지 않는다 | `resultCount` | 서버 |
 
 ### 공통 속성
 
@@ -45,7 +45,7 @@
 | 속성 | 값 |
 | --- | --- |
 | `entryPath` | `DASHBOARD`(대시보드), `COLLECTION`(컬렉션 목록), `CHAT`(채팅 결과), `IMPORT_DETAIL`(가져오기 상세), `DETAIL`(상세 화면, `item_original_opened`에만) |
-| `resultCount` | 질문에 대해 찾은 저장물 수 |
+| `resultCount` | 답변에 보여 준 관련 저장물 수 (0~5) |
 
 ## 4. 이벤트로 남기지 않는 분석
 
@@ -53,7 +53,7 @@ DB 테이블에 이미 남는 것은 이벤트를 만들지 않고, 필요할 �
 
 ## 5. 화면 이벤트를 받는 방법
 
-`item_original_opened`는 웹만 안다. 웹팀과 정한 방법은 **A안: 웹이 서버의 이벤트 수집 API로 보낸다**. 수집 API와 저장은 E8-2에서 만든다.
+`item_original_opened`는 웹만 안다. 웹팀과 정한 방법은 **A안: 웹이 서버의 이벤트 수집 API로 보낸다**. 수집 API는 E8-2에서 만든다.
 
 - 모든 이벤트가 한 저장소에 모여 SQL 하나로 집계한다.
 - `userId`는 서버가 인증 정보로 채운다. 웹은 식별자를 다루지 않는다.

@@ -50,6 +50,13 @@ class SavedItemTest {
         assertEquals(2, embedding.dimension)
     }
 
+    @Test
+    fun `정리 완료 · 정리 실패 저장물만 카테고리를 고를 수 있다`() {
+        val choosable = ProcessStatus.entries.filter { newItem().copy(processStatus = it).canChooseCategory() }
+
+        assertEquals(listOf(ProcessStatus.DONE, ProcessStatus.FAILED), choosable)
+    }
+
     private fun newItem(hash: String = "0".repeat(64), memo: String? = null) = SavedItem.create(
         memberId = 1,
         originalUrl = "https://example.com",

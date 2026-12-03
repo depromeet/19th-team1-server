@@ -394,16 +394,16 @@ erDiagram
 | title | varchar(500) | Y | 수집 단계에서 먼저 채움. 처리 중에도 화면에 표시 |
 | og_image_url | varchar(2048) | Y | 원본 대표 이미지 주소. 파일은 복사하지 않음 |
 | process_status | varchar(20) | N | 화면용 `PENDING`, `PROCESSING`, `DONE`, `FAILED`. 최초 처리·재시도만 반영 |
-| fail_code | varchar(30) | Y | 화면 문구용. `TIMEOUT`(다시 시도 가능), `NOT_FOUND`(열리지 않는 링크) 등 |
+| fail_code | varchar(30) | Y | 정리 실패 원인. `core`의 enum 하나(`TEMPORARY` 일시적 오류, `ACCESS_DENIED` 원문 접근 제한, `DAILY_LIMIT` 하루 한도 초과)의 이름을 저장한다. 워커의 자세한 사유는 `processing_job`의 `last_error_code` · `last_error_detail`에 둔다 |
 | category | varchar(30) | Y | 기본 카테고리 코드. 분류 전 NULL |
 | category_source | varchar(10) | Y | `AI`, `USER`. 분류 전 NULL |
 | summary | text | Y | LLM 핵심 요약. 분석 전 NULL |
-| category_data | jsonb | Y | 카테고리별 상세 정보. 키 정의는 코드. 분석 전·카테고리 수정 직후 NULL |
+| category_data | jsonb | Y | 카테고리별 상세 정보. 키 정의는 코드. 분석 전 · 카테고리를 직접 고른 뒤 NULL |
 | prompt_version | varchar(30) | Y | 분석에 쓴 프롬프트·카테고리 정의 버전 |
 | confirmed_at | timestamptz | Y | 원문을 처음 연 시각. 비어 있으면 미확인. 채팅에서 열어도 찍는다 |
 | bookmarked_at | timestamptz | Y | 북마크한 시각. 비어 있으면 북마크 아님 |
 | video_start_seconds | int | Y | 유튜브 공유 링크의 시작 시점(초). 서버는 저장만 한다 |
-| version | bigint | N | 낙관적 잠금 |
+| version | bigint | N | 낙관적 잠금. 분석 결과 · 메모 · 카테고리가 바뀔 때만 올린다. 확인 · 북마크 · 삭제는 올리지 않는다 |
 | created_at | timestamptz | N | 저장 시각 |
 | updated_at | timestamptz | N | |
 | deleted_at | timestamptz | Y | 소프트 딜리트 |
@@ -438,7 +438,7 @@ erDiagram
 | reason | varchar(20) | N | `INITIAL`, `CATEGORY_CHANGED`, `RETRY` |
 | status | varchar(20) | N | `PENDING`, `QUEUED`, `RUNNING`, `DONE`, `FAILED` |
 | attempt_count | int | N | 워커가 실행을 시작한 횟수 |
-| last_error_code | varchar(30) | Y | |
+| last_error_code | varchar(30) | Y | 워커의 자세한 실패 사유. 저장물 `fail_code`보다 자세하다 |
 | last_error_detail | varchar(500) | Y | 로그용. 링크 본문·LLM 응답 원문은 넣지 않음 |
 | status_changed_at | timestamptz | N | 멈춘 작업을 찾는 기준 |
 | created_at | timestamptz | N | |
@@ -509,7 +509,7 @@ erDiagram
 | saved_item_embedding | (member_id) | 회원 범위 유사도 계산. 벡터 인덱스 없음 |
 | processing_job | (status, status_changed_at) WHERE status IN ('PENDING','QUEUED','RUNNING') | 멈춘 작업 재발행 |
 | processing_job | (saved_item_id, created_at DESC) | 저장물의 최근 작업, 진행 중 작업 확인 |
-| processing_job | UNIQUE (saved_item_id) WHERE job_type = 'ANALYZE' AND status IN ('PENDING','QUEUED','RUNNING') | 저장물당 진행 중인 ANALYZE 작업은 하나. 재시도·카테고리 수정이 동시에 와도 작업이 둘 생기지 않음 (`uk_processing_job_active_analyze`) |
+| processing_job | UNIQUE (saved_item_id) WHERE job_type = 'ANALYZE' AND status IN ('PENDING','QUEUED','RUNNING') | 저장물당 진행 중인 ANALYZE 작업은 하나. 다시 정리 · 재분류 요청이 동시에 와도 작업이 둘 생기지 않음 (`uk_processing_job_active_analyze`) |
 | processing_job | UNIQUE (saved_item_id) WHERE job_type = 'EMBED' AND status IN ('PENDING','QUEUED') | 저장물당 대기 중인 EMBED 작업은 하나. 실행 중인 작업은 묶지 않는다 (`uk_processing_job_pending_embed`) |
 | chat | (member_id) | 회원의 대화. 지운 대화의 메시지도 하루 질문 수에 세므로 남긴다 (`idx_chat_member`) |
 | chat | UNIQUE (member_id) WHERE deleted_at IS NULL | 살아 있는 대화는 회원당 하나 (`uk_chat_member_active`) |
@@ -534,7 +534,7 @@ SQS는 워커가 작업을 가져오는 방법만 대신한다. 상태·시도 �
 
 ```mermaid
 stateDiagram-v2
-    [*] --> PENDING: 1 저장·재시도·카테고리 수정
+    [*] --> PENDING: 1 저장·다시 정리·재분류·실패 저장물 메모
     PENDING --> QUEUED: 2 발행
     PENDING --> RUNNING: 3 수신
     QUEUED --> RUNNING: 3 수신
@@ -553,7 +553,7 @@ stateDiagram-v2
 
 | # | 전이 | 누가 | WHERE 조건 | 함께 바꾸는 것 |
 | --- | --- | --- | --- | --- |
-| 1 | 없음 → PENDING | 저장·재시도·카테고리 수정 API | 같은 저장물에 PENDING·QUEUED·RUNNING인 ANALYZE 작업이 없음. 부분 유일 인덱스 + `ON CONFLICT ... DO NOTHING`으로 막고, 삽입되지 않으면 API가 409. EMBED는 이 인덱스 대상이 아님 | 저장물과 한 트랜잭션 |
+| 1 | 없음 → PENDING | 저장 · 다시 정리 · 재분류 요청 API, 정리 실패 저장물의 메모 쓰기 | 같은 저장물에 PENDING·QUEUED·RUNNING인 ANALYZE 작업이 없음. 부분 유일 인덱스 + `ON CONFLICT ... DO NOTHING`으로 막고, 삽입되지 않으면 API가 409. EMBED는 이 인덱스 대상이 아님 | 저장물과 한 트랜잭션 |
 | 2 | PENDING → QUEUED | 발행자(커밋 후) | `status = 'PENDING'` | |
 | 3 | PENDING·QUEUED → RUNNING | 워커(메시지 수신) | `status IN ('PENDING','QUEUED')` 또는 `status = 'RUNNING' AND status_changed_at < now() - 가시성 제한 시간` | `attempt_count + 1`, 워커는 올린 값을 자기 차례 번호로 기억. INITIAL·RETRY ANALYZE면 저장물 `process_status = PROCESSING` |
 | 4 | RUNNING → DONE | 워커 | `status = 'RUNNING' AND attempt_count = 내 차례 번호` | 결과 저장, ANALYZE면 EMBED 작업 생성과 저장물 `process_status = DONE`을 한 트랜잭션으로 |
@@ -566,11 +566,12 @@ stateDiagram-v2
 - 실패 판정의 기준은 DB `attempt_count`다. 재발행된 메시지는 SQS 수신 횟수가 0부터 다시 시작한다. SQS 최대 수신 횟수는 DB 상한보다 크게 두고, DLQ는 알람용 안전망이다.
 - 재시도해도 소용없는 실패(404, 지원하지 않는 형식, LLM 사용량 상한 `LLM_LIMIT_EXCEEDED`)는 바로 FAILED.
 - 가시성 제한 시간 > 링크 수집 타임아웃 + LLM 타임아웃 × 2(Claude 소진 시 Gemini 재호출) + 여유. 구체적인 값은 남은 질문 5.
-- 카테고리 수정은 `process_status`가 DONE·FAILED이고 진행 중 ANALYZE 작업이 없을 때만 허용(아니면 409). 재시도 API도 같다. 수정 UPDATE는 `category`, `category_source = USER`를 바꾸고 `category_data`를 NULL로 비운다.
-- 결과 저장은 작업 시작 때 읽은 `version`으로 하는 조건부 UPDATE(`WHERE id = ? AND version = ?`, `version + 1`, `updated_at` 갱신). 저장할 때 엔티티를 새로 읽어 필드를 복사하지 않는다.
+- 카테고리 직접 고르기는 `process_status`가 DONE · FAILED일 때만 허용한다(정리 전 · 정리 중이면 409). 처리 작업을 만들지 않는다. UPDATE는 `category` · `category_source = USER`를 바꾸고 `category_data`를 비우고 `version`을 올린다. 재분류 중에 고르면 고른 값을 따르고 재분류 결과는 버린다(아래 `version` 규칙).
+- 다시 정리 API는 `process_status`가 DONE · FAILED이고 진행 중 ANALYZE 작업이 없을 때만 허용한다(아니면 409).
+- 결과 저장은 작업 시작 때 읽은 `version`으로 하는 조건부 UPDATE(`WHERE id = ? AND version = ? AND deleted_at IS NULL`, `version + 1`, `updated_at` 갱신). 삭제는 `version`을 올리지 않으므로 `deleted_at` 조건을 함께 건다. 저장할 때 엔티티를 새로 읽어 필드를 복사하지 않는다.
 - `version`이 어긋나면 다시 읽어, 삭제됐으면 버리고, 아니면 사용자가 정한 값(`category_source = USER`인 `category`, `memo`)을 빼고 LLM 결과를 반영한다.
 - 임베딩 실패는 저장물 화면 상태를 바꾸지 않는다. 최종 실패하면 스케줄러가 "DONE인데 임베딩 없는 저장물"을 찾아 EMBED를 다시 만든다.
-- 재분석도 링크를 다시 수집한다(본문을 저장하지 않으므로). 카테고리를 직접 고를 때 다시 분석할지는 미정이다([scope.md](plan/scope.md) 결정 대기 12).
+- 재분석도 링크를 다시 수집한다(본문을 저장하지 않으므로). 카테고리를 직접 고르면 다시 분석하지 않는다.
 - LLM 사용량은 호출마다 별도 커밋으로 기록한다. 상한은 호출 전 합계로 검사하는 느슨한 상한이다.
 - 상태가 마지막으로 바뀐 지 30초가 지난 GENERATING 메시지는 FAILED로 본다(아래 채팅 · 저장물 구현 규칙).
 
@@ -609,7 +610,8 @@ stateDiagram-v2
 
 - 저장물을 삭제하면 `saved_item_embedding` 행도 지운다. 임베딩 작업은 쓰기 전에 저장물이 살아 있는지 확인한다.
 - 임베딩 작업은 만든 시점이 아니라 실행하는 시점의 저장물을 읽는다.
-- 확인 · 북마크는 그 컬럼만 바꾸는 UPDATE로 하고 `version`을 건드리지 않는다.
+- 확인 · 북마크 · 삭제는 그 컬럼만 바꾸는 UPDATE로 하고 `version`을 건드리지 않는다. `version`은 분석 결과 · 메모 · 카테고리가 바뀔 때만 올린다.
+- 메모가 바뀌면 임베딩 작업만 등록한다. 정리 실패 저장물에 메모를 쓰면 분류 작업만 등록하고, 분류는 재분류와 같은 장치로 한다(PRD PROCESS-02, 논의).
 
 ### 결정
 
@@ -625,7 +627,7 @@ stateDiagram-v2
 | 9 | URL 해시 부분 유일 + ON CONFLICT | 앱 검사로는 경합을 못 막음 |
 | 10 | 처음 읽은 version으로 조건부 UPDATE | 새로 읽어 복사하면 잠금이 무력해짐 |
 | 11 | 화면 상태는 최초 처리·재시도만 | 재분석 실패가 멀쩡한 저장물을 실패로 만들지 않게 |
-| 12 | `fail_code` | "다시 시도"와 "열리지 않는 링크" 구분 |
+| 12 | `fail_code`는 `core` enum 세 값(`TEMPORARY`, `ACCESS_DENIED`, `DAILY_LIMIT`), 자세한 사유는 `processing_job` | 화면은 실패 원인 셋으로 문구와 다시 정리 가능 여부를 정한다. 워커의 사유는 더 자세해서 따로 남긴다 |
 | 13 | 플랫폼·수집 수준·메모 | `scope.md` 프리런칭 범위. 플랫폼은 워커가 고칠 수 있음 |
 | 14 | 썸네일은 `og_image_url`만 | 서버는 대표 이미지 주소만 모은다. 프리런칭은 목업 이미지를 화면이 붙인다(`scope.md` IMPORT-05 행) |
 | 15 | 저장 시점 정규화는 문자열 변환만 | 응답 시간과 유일 인덱스. 단축·긴 주소 중복은 감수 |
@@ -641,7 +643,7 @@ stateDiagram-v2
 | 25 | 소프트 딜리트 | `scope.md` 탈퇴·삭제 데이터 보관 |
 | 26 | 모든 상태 전이에 WHERE 조건 | 늦은 갱신·중복 메시지가 상태를 덮지 않게 |
 | 27 | 실패 판정은 attempt_count | SQS 수신 횟수는 재발행 때 초기화 |
-| 28 | 처리 중 카테고리 수정은 409 | PROCESSING에 갇히는 경로 차단 |
+| 28 | 카테고리 직접 고르기는 정리 완료 · 실패에서만, 다시 분석하지 않음 | 사용자 값만 바꾸면 된다. 정리 전 · 정리 중에는 받지 않고(409), 재분류 중에 고른 값은 `version` 규칙으로 재분류 결과에 덮이지 않는다 |
 | 29 | 임베딩 실패는 재생성 | 완료로 보이는데 검색 안 되는 저장물 방지 |
 | 30 | saved_item 컬럼 최소화 | item_type, resolved_url, description, site_name, categorized_at, analysis_model, analyzed_at은 두지 않음. 필요하면 컬럼 추가 |
 | 31 | 약관 동의는 테이블 대신 `member.terms_agreements` json | 약관 둘, 회원 100명 규모라 테이블로 나눌 이유가 없고, 로그인 때 회원 조회 한 번으로 동의 여부를 판단해 조회가 하나 준다. 동의·철회를 쌓기만 하고 마지막 원소를 지금 상태로 본다. SQL로 뒤에 붙여 동시 요청에도 기록이 사라지지 않는다 |
@@ -743,7 +745,9 @@ sequenceDiagram
 - **바로 실패**: 열리지 않는 링크, 지원하지 않는 형식, LLM 사용량 상한 초과처럼 다시 해도 소용없는 실패는 재시도하지 않고 실패로 끝낸다.
 - **실패 판정은 DB의 시도 횟수**: 다시 발행한 메시지는 SQS 수신 횟수가 0부터 시작하므로 기준으로 쓰지 않는다. SQS 최대 수신 횟수는 DB 재시도 상한보다 크게 두고, DLQ는 경보용 안전망으로 쓴다. DLQ로 간 작업은 실패로 기록한다.
 - **재발행**: 커밋 뒤 발행이 빠졌거나(발행 실패, 재시작) 메시지를 잃은 작업은 스케줄러가 DB 상태를 보고 다시 발행한다. 메시지가 겹쳐도 실행을 잡는 조건이 하나만 통과시킨다.
-- **결과 저장**: 작업을 시작할 때 읽은 저장물의 버전으로 조건부 UPDATE를 한다. 버전이 어긋나면 다시 읽어, 삭제됐으면 버리고, 아니면 사용자가 정한 값(직접 고른 카테고리, 메모)은 빼고 분석 결과를 반영한다. 처리 중인 저장물의 카테고리 수정과 재시도 요청은 거절하도록 설계한다(409).
+- **결과 저장**: 작업을 시작할 때 읽은 저장물의 버전으로 조건부 UPDATE를 한다. 버전이 어긋나면 다시 읽어, 삭제됐으면 버리고, 아니면 사용자가 정한 값(직접 고른 카테고리, 메모)은 빼고 분석 결과를 반영한다. 정리 전 · 정리 중 저장물의 카테고리 고르기와 다시 정리 요청은 거절한다(409). 카테고리 고르기는 처리 작업을 만들지 않는다.
+- **메모**: 메모가 바뀌면 메모 서비스는 임베딩 작업만 등록한다. 정리 실패 저장물에 메모를 쓰면 분류 작업만 등록하고, 분류는 재분류와 같은 장치로 한다(PRD PROCESS-02, 논의).
+- **삭제**: 저장물 삭제 API는 소프트 딜리트만 하고 `version`을 올리지 않는다. 진행 중인 처리 작업은 워커(E4-6)가 메시지를 받거나 결과를 저장할 때 삭제를 보고 `ITEM_DELETED`로 끝낸다.
 - **임베딩**: 분석이 끝나면 같은 트랜잭션에서 임베딩 작업을 만든다. 임베딩 실패는 저장물의 화면 상태를 바꾸지 않고, 최종 실패하면 스케줄러가 다시 만든다.
 - **동시 처리 수**: 워커의 동시 처리 수에 상한(`WORKER_CONCURRENCY`)을 두고, 한 번에 받는 메시지 수를 비어 있는 처리 칸 수로 제한한다. API와 같은 프로세스에서 돌고 DB 커넥션을 나눠 쓰기 때문이다.
 - 분석(LLM 호출)은 트랜잭션 밖에서 한다. 실행 잡기와 결과 저장이 각각 따로 커밋된다. ([.claude/rules/architecture.md](../.claude/rules/architecture.md)의 트랜잭션)
@@ -814,7 +818,7 @@ sequenceDiagram
 | 모든 상태 전이에 현재 상태 조건, 실행 이후 전이는 차례 번호 조건 | 늦게 끝난 갱신이나 중복 메시지가 상태를 덮지 않게 한다 |
 | SQS 수신은 `worker`의 루프가 `JobQueue`로, 리스너 어노테이션(`@SqsListener`) 미사용 | 리스너를 쓰면 진입점이 `infra`에 생기거나 `worker`가 AWS 라이브러리를 알아야 해서 모듈 규칙과 어긋난다 |
 | 처리 결과는 작업 시작 때 읽은 저장물 버전으로 조건부 저장, 어긋나면 사용자 값을 빼고 반영 | 사용자가 정한 카테고리와 메모가 분석 결과에 덮이지 않게 한다. 저장할 때 새로 읽어 복사하면 잠금이 무력해진다 |
-| 처리 중인 저장물의 카테고리 수정·재시도는 409 | 처리 중 상태에 갇히는 경로를 막는다 |
+| 카테고리 직접 고르기는 정리 완료 · 실패에서만 받고 다시 분석하지 않음. 처리 중인 저장물의 다시 정리는 409 | 고르기는 사용자 값만 바꾸면 되고, 재분류 중에 고른 값은 `version` 규칙으로 살아남는다. 다시 정리는 처리 중 상태에 갇히는 경로를 막는다 |
 | 처리 상태는 웹이 폴링 | 화면이 열려 있을 때만 필요한 갱신이다. SSE는 서버가 여러 대가 되면 이벤트를 모든 서버에 퍼뜨릴 장치가 따로 필요하다 |
 | 입력은 링크만, 이미지 입력 제외 | 프리런칭 범위에서 뺐다([scope.md](plan/scope.md) 범위 밖) |
 | 링크 본문은 저장하지 않고 분석에만 쓴다 | 서비스에 필요한 건 본문에서 뽑은 제목·요약·주제어·카테고리별 정보·임베딩이고, 본문 원문은 분석이 끝나면 쓸 곳이 없다. 남의 글 원문을 서버에 쌓으면 저작권·약관 위험(결정 대기 1)이 커지고, 개인정보 최소 수집 원칙(2장)과도 어긋난다. 재분석이 필요하면 링크를 다시 수집한다 |

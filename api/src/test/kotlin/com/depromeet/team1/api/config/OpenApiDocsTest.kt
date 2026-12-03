@@ -1,0 +1,84 @@
+package com.depromeet.team1.api.config
+
+import com.depromeet.team1.infra.storage.postgresql.PostgreSqlContainerConfiguration
+import org.hamcrest.Matchers.hasItem
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
+import org.springframework.context.annotation.Import
+import org.springframework.test.web.servlet.MockMvc
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
+
+/** 웹이 보고 붙는 Swagger 문서(/v3/api-docs)에 가져오기 · 컬렉션 API 계약이 올라가는지 본다. */
+@SpringBootTest(
+    properties = [
+        "SQS_QUEUE_URL=http://localhost:9324/000000000000/test",
+        "SQS_REGION=ap-southeast-2",
+        "WORKER_ENABLED=false",
+        "SCHEDULER_ENABLED=false",
+    ],
+)
+@AutoConfigureMockMvc
+@Import(PostgreSqlContainerConfiguration::class)
+class OpenApiDocsTest {
+    @Autowired
+    private lateinit var mockMvc: MockMvc
+
+    @Test
+    fun `가져오기 I-1 ~ I-5 와 컬렉션 S-1 ~ S-11 이 Swagger 문서에 모두 있다`() {
+        val result = mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk)
+
+        CONTRACT.forEach { (path, method) ->
+            result.andExpect(jsonPath("$.paths['$path'].$method").exists())
+        }
+    }
+
+    @Test
+    fun `I-1 링크 저장은 새로 저장한 201 과 이미 저장한 200 응답을 모두 문서에 보인다`() {
+        mockMvc.perform(get("/v3/api-docs"))
+            .andExpect(jsonPath("$.paths['/api/v1/items'].post.responses.201.content").exists())
+            .andExpect(jsonPath("$.paths['/api/v1/items'].post.responses.200.content").exists())
+    }
+
+    @Test
+    fun `S-7 카테고리 직접 고르기의 category 는 필수로 보인다`() {
+        mockMvc.perform(get("/v3/api-docs"))
+            .andExpect(jsonPath("$.components.schemas.ItemCategoryRequest.required", hasItem("category")))
+    }
+
+    @Test
+    fun `S-1 미확인 썸네일 목록의 원소는 null 일 수 있게 보인다`() {
+        mockMvc.perform(get("/v3/api-docs"))
+            .andExpect(
+                jsonPath(
+                    "$.components.schemas.ItemUnconfirmedSummaryResponse.properties.thumbnailUrls.items.type",
+                    hasItem("null"),
+                ),
+            )
+    }
+
+    companion object {
+        private val CONTRACT = listOf(
+            "/api/v1/items" to "post", // I-1
+            "/api/v1/import/items" to "get", // I-2
+            "/api/v1/items/{itemId}/retry" to "post", // I-3
+            "/api/v1/import/limits" to "get", // I-4
+            "/api/v1/import/items/status" to "get", // I-5
+            "/api/v1/items/summary" to "get", // S-1
+            "/api/v1/items" to "get", // S-2
+            "/api/v1/items/{itemId}" to "get", // S-3
+            "/api/v1/items/{itemId}/open" to "post", // S-4
+            "/api/v1/items/{itemId}/bookmark" to "post", // S-5 켜기
+            "/api/v1/items/{itemId}/bookmark" to "delete", // S-5 끄기
+            "/api/v1/items/{itemId}/memo" to "post", // S-6
+            "/api/v1/items/{itemId}/category" to "post", // S-7
+            "/api/v1/categories" to "get", // S-8
+            "/api/v1/items/{itemId}/reclassify" to "post", // S-9
+            "/api/v1/items/{itemId}" to "delete", // S-10
+            "/api/v1/items/{itemId}/view" to "post", // S-11
+        )
+    }
+}

@@ -56,6 +56,15 @@ interface SavedItemJpaRepository : JpaRepository<SavedItemJpaEntity, Long> {
     )
     fun findActiveId(@Param("memberId") memberId: Long, @Param("hash") normalizedUrlHash: String): Long?
 
+    fun findByMemberIdAndNormalizedUrlHashAndDeletedAtIsNull(
+        memberId: Long,
+        normalizedUrlHash: String,
+    ): SavedItemJpaEntity?
+
+    /** 지운 저장물도 센다. `idx_saved_item_member_created_all` 을 쓴다. */
+    @Query("select count(e) from SavedItemJpaEntity e where e.memberId = :memberId and e.createdAt >= :since")
+    fun countCreatedSince(@Param("memberId") memberId: Long, @Param("since") since: Instant): Long
+
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query(
         """

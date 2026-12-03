@@ -76,6 +76,13 @@ worker:
   # 동시에 처리하는 작업 수.
   concurrency: ${WORKER_CONCURRENCY:4}
 
+item:
+  limit:
+    # 가져오기 하루 한도. 한국 시간 자정에 새로 센다. PRD 4-1 하루 한도(논의)를 임시 가정으로 둔다.
+    save-daily: 20
+    retry-daily: 5
+    reclassify-daily: 5
+
 chat:
   # 같은 프로세스에서 동시에 만드는 채팅 답변 수. 넘으면 칸이 빌 때까지 기다린다. WORKER_ENABLED 와 상관없이 쓴다.
   answer-concurrency: 8

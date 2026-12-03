@@ -19,6 +19,8 @@ class JpaMemberRepository(
 
     override fun findById(id: Long): Member? = memberJpaRepository.findById(id).orElse(null)?.toDomain()
 
+    override fun lockById(id: Long): Member? = memberJpaRepository.lockById(id)?.toDomain()
+
     @Transactional
     override fun saveCredential(credential: MemberCredential): MemberCredential =
         credentialJpaRepository.saveAndFlush(credential.toEntity()).toDomain()

@@ -43,6 +43,9 @@ internal fun SavedItemJpaEntity.toCard() = ItemCard(
     memo = memo,
     confirmed = confirmedAt != null,
     bookmarked = bookmarkedAt != null,
+    originalUrl = originalUrl,
+    // 화면 이름은 서비스가 채운다(ItemCard.withPlatformName).
+    platformName = null,
 )
 
 internal fun SavedItemKeywordJpaEntity.toDomain() = SavedItemKeyword(

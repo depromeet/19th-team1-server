@@ -11,6 +11,9 @@ interface MemberRepository {
 
     fun findById(id: Long): Member?
 
+    /** 회원 행을 잠그고(`for update`) 돌려준다. 호출한 쪽의 트랜잭션 안에서 부른다. 같은 회원의 요청을 차례대로 처리할 때 쓴다. */
+    fun lockById(id: Long): Member?
+
     /** 같은 제공자 계정의 활성 로그인 수단이 이미 있으면 유일 제약 위반으로 실패한다. */
     fun saveCredential(credential: MemberCredential): MemberCredential
 

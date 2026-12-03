@@ -55,6 +55,15 @@ class JpaSavedItemRepository(
 
     override fun findById(id: Long): SavedItem? = savedItemJpaRepository.findById(id).orElse(null)?.toDomain()
 
+    override fun findActiveByUrlHash(memberId: Long, normalizedUrlHash: String): SavedItem? =
+        savedItemJpaRepository.findByMemberIdAndNormalizedUrlHashAndDeletedAtIsNull(
+            memberId,
+            normalizedUrlHash,
+        )?.toDomain()
+
+    override fun countCreatedSince(memberId: Long, since: Instant): Long =
+        savedItemJpaRepository.countCreatedSince(memberId, since)
+
     @Transactional
     override fun saveAnalysisResult(id: Long, expectedVersion: Long, result: AnalysisResult, now: Instant): Int =
         savedItemJpaRepository.updateAnalysisResult(

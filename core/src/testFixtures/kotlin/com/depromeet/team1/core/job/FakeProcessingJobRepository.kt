@@ -27,6 +27,9 @@ class FakeProcessingJobRepository : ProcessingJobRepository {
     @Synchronized
     override fun findById(id: Long): ProcessingJob? = jobs[id]
 
+    /** 테스트 확인용. 만든 순서대로 모든 작업. */
+    fun all(): List<ProcessingJob> = jobs.values.toList()
+
     @Synchronized
     override fun markQueued(id: Long, now: Instant): Int = update(id, { it.status == JobStatus.PENDING }) {
         it.copy(status = JobStatus.QUEUED, statusChangedAt = now)

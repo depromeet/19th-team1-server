@@ -5,14 +5,26 @@
 # 사용: scripts/ci/doc-review-report.sh <결과 JSON 파일>
 # 환경변수
 #   BLOCKING  true 면 어긋남(error)이 있을 때 실패한다. 기본 false (결과만 남긴다)
+#   SPEC_SHA  Codex 에게 준 spec 레포 커밋 해시(40자)
 set -euo pipefail
 
 result="$1"
 BLOCKING=${BLOCKING:-false}
+SPEC_SHA=${SPEC_SHA:-}
+spec_repo="depromeet/19th-team1-spec"
 
 # 첫 줄은 PR 댓글을 찾아 고쳐 쓰는 표시다.
 echo "<!-- doc-review -->"
 echo "## 문서 정합성 검사 (Codex)"
+echo
+if [[ -n "$SPEC_SHA" ]]; then
+  # 커밋 하나가 spec 레포의 모든 문서 상태를 정한다. 그 시점의 PRD.md 와 be/*.md 전체와 대조했다는 뜻이다.
+  # shellcheck disable=SC2016 # 백틱은 마크다운의 코드 표시라 그대로 출력한다
+  echo "spec 레포 기준: [${SPEC_SHA:0:7}](https://github.com/$spec_repo/commit/$SPEC_SHA) 시점의 \`PRD.md\`, \`be/*.md\` 전체와 대조"
+else
+  # shellcheck disable=SC2016
+  echo 'spec 레포(`PRD.md`, `be/*.md`): 검사 못 함 (받지 못함)'
+fi
 echo
 
 if ! jq -e '(.status | IN("pass", "fail")) and (.findings | type == "array")' "$result" > /dev/null 2>&1; then
@@ -27,17 +39,35 @@ if ((errors + questions == 0)); then
   echo "어긋난 곳 없음."
 else
   echo "어긋남 ${errors}개, 확인 필요 ${questions}개"
-  echo
-  echo "| 구분 | 문서 | 코드 | 이유 |"
-  echo "| --- | --- | --- | --- |"
-  # 표 칸이 깨지지 않게 | 와 줄바꿈을 바꾼다.
-  jq -r '
-    def cell: gsub("\\|"; "\\|") | gsub("\r?\n"; " ");
-    def loc: "`\(.file):\(.line)` \(.quote | cell)";
-    .findings
-    | sort_by(.severity != "error")[]
-    | "| \(if .severity == "error" then "어긋남" else "확인 필요" end) | \(.doc | loc) | \(.code | loc) | \(.reason | cell) |"
-  ' "$result"
+  # 출처마다 절을 나눈다. 순서는 고정하고, 지적이 없는 출처는 절을 뺀다.
+  # 출처|제목|고칠 곳
+  for section in \
+    "server-docs|서버 문서|변경과 같은 PR에서 서버 문서를 고친다" \
+    "be-spec|API 스펙 (be/)|코드를 스펙에 맞추거나, spec 레포에 스펙 수정 PR을 올린다" \
+    "prd|PRD|코드를 PRD에 맞추거나, PRD의 열린 질문(OQ)으로 올린다"; do
+    IFS='|' read -r source title guide <<< "$section"
+    count=$(jq --arg s "$source" '[.findings[] | select(.source == $s)] | length' "$result")
+    ((count > 0)) || continue
+    echo
+    echo "### $title"
+    echo "고칠 곳: $guide"
+    echo
+    echo "| 구분 | 문서 | 코드 | 이유 |"
+    echo "| --- | --- | --- | --- |"
+    # 표 칸이 깨지지 않게 | 와 줄바꿈을 바꾼다.
+    # spec 쪽 지적의 문서 위치는 받은 커밋의 그 줄로 링크한다. 커밋을 모르면 위치만 적는다.
+    blob=""
+    [[ "$source" == "server-docs" || -z "$SPEC_SHA" ]] || blob="https://github.com/$spec_repo/blob/$SPEC_SHA"
+    jq -r --arg s "$source" --arg blob "$blob" '
+      def cell: gsub("\\|"; "\\|") | gsub("\r?\n"; " ");
+      def at: "`\(.file):\(.line)`";
+      def loc: "\(at) \(.quote | cell)";
+      def docloc: if $blob == "" then loc else "[\(at)](\($blob)/\(.file)#L\(.line)) \(.quote | cell)" end;
+      [.findings[] | select(.source == $s)]
+      | sort_by(.severity != "error")[]
+      | "| \(if .severity == "error" then "어긋남" else "확인 필요" end) | \(.doc | docloc) | \(.code | loc) | \(.reason | cell) |"
+    ' "$result"
+  done
 fi
 
 echo

@@ -113,6 +113,10 @@ core        com.depromeet.team1.core
 │   ├── SavedItem.kt, Category.kt …        도메인 모델 (프레임워크 어노테이션 없음)
 │   ├── SavedItemRepository.kt             경계 인터페이스
 │   ├── LinkContentFetcher.kt              경계 인터페이스 (링크 수집)
+│   ├── ItemService.kt                     컬렉션 · 저장물 상세 서비스
+│   ├── ItemCollection.kt, ItemDetail.kt   조회 모델 (카드, 현황, 목록 페이지, 상세)
+│   ├── ItemScreenStates.kt, ItemCursor.kt 화면 상태 값과 정하는 규칙(카드 유형, 실패 원인, 버튼 상태), 목록 커서
+│   ├── OriginalUrl.kt                     원문 주소 규칙 (유튜브 시작 시점)
 │   └── LinkError.kt, ItemError.kt         기능별 에러 코드
 ├── job/                처리 작업, 작업 큐 · 작업 수행 인터페이스, 처리 작업 서비스
 ├── chat/               대화, 메시지, 관련 저장물, 하루 질문 한도, 채팅 서비스, 답변기 · 답변 실행기 인터페이스
@@ -140,7 +144,7 @@ infra       com.depromeet.team1.infra
 api         com.depromeet.team1.api    (실행 클래스 ApiApplication 만 com.depromeet.team1 에 둔다)
 ├── web/member/         인증 · 내 정보 컨트롤러, 요청·응답 DTO
 ├── web/chat/           채팅 컨트롤러, 요청·응답 DTO
-├── web/item/           가져오기 · 컬렉션 컨트롤러, 요청·응답 DTO. 지금은 계약만 열고 501 을 준다(아래 9장 API 문서)
+├── web/item/           가져오기 · 컬렉션 컨트롤러, 요청·응답 DTO. 동작을 채우지 않은 API 는 계약만 열고 501 을 준다(아래 9장 API 문서)
 ├── web/common/         응답 포맷, 예외 변환, 현재 사용자 해석
 └── config/             보안, Swagger, LLM 등 설정
 
@@ -585,7 +589,7 @@ stateDiagram-v2
 
 ### 채팅 · 저장물 구현 규칙
 
-채팅, 확인 · 북마크, 임베딩 스토리가 지킬 규칙이다. 저장물 규칙을 쓰는 서비스는 아직 없다.
+채팅, 컬렉션 조회, 확인 · 북마크, 임베딩 스토리가 지킬 규칙이다.
 
 **채팅**
 
@@ -612,6 +616,10 @@ stateDiagram-v2
 - 임베딩 작업은 만든 시점이 아니라 실행하는 시점의 저장물을 읽는다.
 - 확인 · 북마크 · 삭제는 그 컬럼만 바꾸는 UPDATE로 하고 `version`을 건드리지 않는다. `version`은 분석 결과 · 메모 · 카테고리가 바뀔 때만 올린다.
 - 메모가 바뀌면 임베딩 작업만 등록한다. 정리 실패 저장물에 메모를 쓰면 분류 작업만 등록하고, 분류는 재분류와 같은 장치로 한다(PRD PROCESS-02, 논의).
+- 컬렉션 조회(S-1 · S-2)는 정리가 끝났고(`DONE`) 지우지 않은 그 회원의 저장물만 본다. 현황 개수 · 최근 저장물 · 미확인 썸네일과 목록 세 개가 같은 조건을 쓴다(`SavedItemRepository`의 컬렉션 조회 메서드).
+- 현황(S-1)은 저장소 메서드 하나가 REPEATABLE READ 읽기 전용 트랜잭션에서 읽는다. 개수와 최근 저장물이 같은 스냅샷이라 서로 어긋나지 않는다.
+- 목록(S-2)은 (`created_at`, `id`) 내림차순 키셋으로 이어 받는다. 커서는 마지막 카드의 두 값을 서버가 문자열로 만든 것이다. 오프셋을 쓰지 않아, 스크롤하는 사이 저장 · 삭제 · 확인 · 북마크 해제가 있어도 카드가 겹치거나 빠지지 않는다. `idx_saved_item_member_created`를 탄다.
+- 카드 유형, '링크만', 버튼 상태(`retry` · `reclassify`)를 정하는 규칙은 `core/item`에 둔다(`ItemScreenStates.kt`).
 
 ### 결정
 
@@ -780,7 +788,7 @@ sequenceDiagram
   - 응답 메시지는 에러 코드에 정의된 문구만 쓴다. 상세 사유는 로그에만 남긴다.
   - 변환은 `api`의 `GlobalExceptionHandler` 한 곳에서 한다. 500대 응답은 ERROR, 나머지는 WARN으로 기록한다. 501은 계약만 열어 둔 API의 정해진 응답이라 WARN으로 기록한다. 모니터링을 붙이면 ERROR를 알림 기준으로 삼는다.
 - **API 문서**: API 규격의 원본은 spec 레포(`depromeet/19th-team1-spec`)의 `be/` 폴더다. springdoc이 `/swagger-ui.html`에 만드는 문서는 참고용이고, `prod` 프로필에서는 꺼 둔다.
-  - 계약 먼저 공개: 웹이 동작 전에 붙어야 하는 API는 컨트롤러와 요청·응답 DTO만 먼저 만들어 Swagger에 올린다. 이 API는 서비스를 거치지 않고 501 `NOT_IMPLEMENTED`를 던지며(`api`의 `web/item/NotImplemented.kt`), 설명 앞에 501임을 적는다. 스토리에서 동작을 채울 때 서비스 호출로 바꾼다. 모두 바뀌면 `NotImplemented.kt`, `CommonError`와 `ErrorCategory`의 `NOT_IMPLEMENTED`, `GlobalExceptionHandler`의 501 분기를 지운다. 지금 해당하는 API는 가져오기 I-1 ~ I-5, 컬렉션 S-1 ~ S-11이다
+  - 계약 먼저 공개: 웹이 동작 전에 붙어야 하는 API는 컨트롤러와 요청·응답 DTO만 먼저 만들어 Swagger에 올린다. 이 API는 서비스를 거치지 않고 501 `NOT_IMPLEMENTED`를 던지며(`api`의 `web/item/NotImplemented.kt`), 설명 앞에 501임을 적는다. 스토리에서 동작을 채울 때 서비스 호출로 바꾼다. 모두 바뀌면 `NotImplemented.kt`, `CommonError`와 `ErrorCategory`의 `NOT_IMPLEMENTED`, `GlobalExceptionHandler`의 501 분기를 지운다. 지금 해당하는 API는 가져오기 I-1 ~ I-5, 컬렉션 S-4 ~ S-7 · S-9 ~ S-11이다
 - **상태 확인**: actuator의 `/actuator/health`만 연다. 배포 후 확인과 외부 상태 점검에 쓴다. 힙 덤프·환경변수 같은 엔드포인트는 비밀값이 드러날 수 있어 열지 않는다.
 - **로그**: LLM에 보낸 내용, 받은 응답 원문, 사용자가 저장한 내용은 로그에 남기지 않는다. 저장물·작업 번호와 외부 호출의 상태 코드·오류 종류·오류 코드는 남길 수 있다.
 - **테스트**: 계층별 방식과 규칙은 [docs/testing.md](testing.md)에 둔다.

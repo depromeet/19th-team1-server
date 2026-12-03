@@ -20,7 +20,8 @@ data class SavedItem(
     val title: String?,
     val ogImageUrl: String?,
     val processStatus: ProcessStatus,
-    val failCode: String?,
+    /** 정리 실패 원인. 워커가 자세한 사유는 처리 작업에 남기고 저장물에는 이 셋 중 하나만 쓴다. */
+    val failCode: ItemFailReason?,
     val category: Category?,
     val categorySource: CategorySource?,
     val summary: String?,
@@ -46,7 +47,6 @@ data class SavedItem(
         require(ogImageUrl == null || ogImageUrl.length <= OG_IMAGE_URL_MAX) {
             "이미지 주소는 ${OG_IMAGE_URL_MAX}자 이하다"
         }
-        require(failCode == null || failCode.length <= CODE_MAX) { "실패 코드는 ${CODE_MAX}자 이하다" }
         require(promptVersion == null || promptVersion.length <= CODE_MAX) { "프롬프트 버전은 ${CODE_MAX}자 이하다" }
         require((category == null) == (categorySource == null)) { "카테고리와 카테고리 출처는 함께 채운다" }
         require(videoStartSeconds == null || videoStartSeconds >= 0) { "영상 시작 시점은 0초 이상이다" }

@@ -1,5 +1,6 @@
 package com.depromeet.team1.api.web.item
 
+import com.depromeet.team1.core.item.ItemFailReason
 import com.depromeet.team1.core.item.Platform
 import io.swagger.v3.oas.annotations.media.Schema
 import java.time.Instant
@@ -17,18 +18,6 @@ enum class ImportFilter {
 
 /** 정리 상태 카드의 칩. 칩이 없으면 null 이다. */
 enum class ImportChip { PENDING, PROCESSING, FAILED }
-
-/** 정리 실패 원인 (PRD 4-1 정리 실패). 가져오기 카드와 컬렉션 상세(S-3)가 같은 값을 쓴다. */
-enum class ItemFailReason {
-    /** 일시적 오류. 저장하고 5분이 지나도 끝나지 않은 것도 들어간다. */
-    TEMPORARY,
-
-    /** 원문 접근 제한. 비공개 · 없는 페이지. 다시 정리할 수 없다. */
-    ACCESS_DENIED,
-
-    /** 하루 한도 초과(정리 한도). 실패한 날에는 다시 정리할 수 없다. */
-    DAILY_LIMIT,
-}
 
 data class ItemSaveRequest(
     @Schema(

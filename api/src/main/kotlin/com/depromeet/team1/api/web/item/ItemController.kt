@@ -2,6 +2,8 @@ package com.depromeet.team1.api.web.item
 
 import com.depromeet.team1.api.web.common.ApiResponse
 import com.depromeet.team1.api.web.common.CurrentMemberId
+import com.depromeet.team1.core.item.ItemFilter
+import com.depromeet.team1.core.item.ItemService
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
 import io.swagger.v3.oas.annotations.tags.Tag
@@ -17,8 +19,8 @@ import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
 
 /**
- * 컬렉션 · 저장물 상세 API (spec `be/api-collection.md` S-1 ~ S-11). 지금은 계약만 열어 두고 모두 501 이다.
- * 동작은 E3-2 ~ E3-6 · E4-7에서 서비스 호출로 바꾼다.
+ * 컬렉션 · 저장물 상세 API (spec `be/api-collection.md` S-1 ~ S-11).
+ * S-1 · S-2 · S-3 · S-8 은 동작한다. 나머지는 계약만 열어 두고 501 이고, E3-2 · E3-3 · E3-5 · E3-6 · E4-7에서 서비스 호출로 바꾼다.
  */
 @Tag(
     name = "컬렉션",
@@ -28,20 +30,19 @@ import org.springframework.web.bind.annotation.RestController
 @RestController
 @RequestMapping("/api/v1")
 @Suppress("UNUSED_PARAMETER")
-class ItemController {
+class ItemController(private val itemService: ItemService) {
     @Operation(
         summary = "S-1 현황 카드",
-        description = NOT_IMPLEMENTED_NOTE +
-            "저장물이 0개면 개수는 모두 0, recent 는 [], lastSavedAt 은 null 이다. 네 값은 같은 시점에 읽는다.",
+        description = "저장물이 0개면 개수는 모두 0, recent 는 [], lastSavedAt 은 null 이다. 네 값은 같은 시점에 읽는다. " +
+            "정리가 끝나지 않은 저장물만 있어도 0개다.",
     )
     @GetMapping("/items/summary")
     fun summary(@Parameter(hidden = true) @CurrentMemberId memberId: Long): ApiResponse<ItemSummaryResponse> =
-        notImplemented("S-1")
+        ApiResponse(ItemSummaryResponse.from(itemService.summary(memberId)))
 
     @Operation(
         summary = "S-2 목록",
-        description = NOT_IMPLEMENTED_NOTE +
-            "세 목록 모두 최근 저장순이다(북마크 목록도 저장한 시각 순). 확인되면 미확인 목록에서만 빠진다. " +
+        description = "세 목록 모두 최근 저장순이다(북마크 목록도 저장한 시각 순). 확인되면 미확인 목록에서만 빠진다. " +
             "스크롤하는 사이에 저장 · 삭제 · 확인 · 북마크 해제가 있어도 같은 카드가 두 번 오거나 건너뛰지 않는다. " +
             "400 INVALID_INPUT(잘못된 filter · cursor · size).",
     )
@@ -53,18 +54,19 @@ class ItemController {
         @Parameter(description = "앞 응답의 nextCursor. 없으면 처음부터")
         @RequestParam(required = false) cursor: String?,
         @Parameter(description = "1~50") @RequestParam(defaultValue = "20") size: Int,
-    ): ApiResponse<ItemCardPageResponse> = notImplemented("S-2")
+    ): ApiResponse<ItemCardPageResponse> =
+        ApiResponse(ItemCardPageResponse.from(itemService.list(memberId, filter, cursor, size)))
 
     @Operation(
         summary = "S-3 저장물 상세",
-        description = NOT_IMPLEMENTED_NOTE +
-            "조회 기록을 남기지 않는다. 몇 번을 불러도 된다(조회 기록은 S-11). 404 ITEM_NOT_FOUND.",
+        description = "정리 상태와 관계없이 준다. 조회 기록을 남기지 않는다. 몇 번을 불러도 된다(조회 기록은 S-11). " +
+            "404 ITEM_NOT_FOUND(없는 저장물, 다른 회원의 저장물, 지운 저장물).",
     )
     @GetMapping("/items/{itemId}")
     fun detail(
         @Parameter(hidden = true) @CurrentMemberId memberId: Long,
         @PathVariable itemId: Long,
-    ): ApiResponse<ItemDetailResponse> = notImplemented("S-3")
+    ): ApiResponse<ItemDetailResponse> = ApiResponse(ItemDetailResponse.from(itemService.detail(memberId, itemId)))
 
     @Operation(
         summary = "S-4 원문 열기 (확인)",
@@ -131,10 +133,11 @@ class ItemController {
 
     @Operation(
         summary = "S-8 카테고리 목록",
-        description = NOT_IMPLEMENTED_NOTE + "고정 8개. 구성은 PRD PROCESS-02 '구성 논의'가 닫힐 때까지 임시다.",
+        description = "고정 8개를 이 순서로 보여 준다. 구성은 PRD PROCESS-02 '구성 논의'가 닫힐 때까지 임시다.",
     )
     @GetMapping("/categories")
-    fun categories(): ApiResponse<CategoryListResponse> = notImplemented("S-8")
+    fun categories(): ApiResponse<CategoryListResponse> =
+        ApiResponse(CategoryListResponse(itemService.categories().map(CategoryResponse::from)))
 
     @Operation(
         summary = "S-9 재분류 요청",

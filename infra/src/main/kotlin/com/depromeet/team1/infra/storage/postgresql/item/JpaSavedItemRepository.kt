@@ -3,13 +3,20 @@ package com.depromeet.team1.infra.storage.postgresql.item
 import com.depromeet.team1.core.item.AnalysisResult
 import com.depromeet.team1.core.item.Category
 import com.depromeet.team1.core.item.CategorySource
+import com.depromeet.team1.core.item.ItemCard
+import com.depromeet.team1.core.item.ItemCollectionSummary
+import com.depromeet.team1.core.item.ItemCursor
+import com.depromeet.team1.core.item.ItemFailReason
+import com.depromeet.team1.core.item.ItemFilter
 import com.depromeet.team1.core.item.ProcessStatus
 import com.depromeet.team1.core.item.SavedItem
 import com.depromeet.team1.core.item.SavedItemEmbedding
 import com.depromeet.team1.core.item.SavedItemInsertResult
 import com.depromeet.team1.core.item.SavedItemKeyword
 import com.depromeet.team1.core.item.SavedItemRepository
+import org.springframework.data.domain.Limit
 import org.springframework.stereotype.Repository
+import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
 import java.time.Instant
 
@@ -18,6 +25,7 @@ class JpaSavedItemRepository(
     private val savedItemJpaRepository: SavedItemJpaRepository,
     private val keywordJpaRepository: SavedItemKeywordJpaRepository,
     private val embeddingJpaRepository: SavedItemEmbeddingJpaRepository,
+    private val collectionJpaRepository: SavedItemCollectionJpaRepository,
 ) : SavedItemRepository {
     /** 새 저장물만 받는다. 분석 결과(카테고리·상세 정보 등)는 [saveAnalysisResult] 로 채운다. */
     @Transactional
@@ -75,7 +83,7 @@ class JpaSavedItemRepository(
         )
 
     @Transactional
-    override fun updateProcessStatus(id: Long, status: ProcessStatus, failCode: String?, now: Instant): Int =
+    override fun updateProcessStatus(id: Long, status: ProcessStatus, failCode: ItemFailReason?, now: Instant): Int =
         savedItemJpaRepository.updateProcessStatus(id, status, failCode, now)
 
     @Transactional
@@ -106,6 +114,47 @@ class JpaSavedItemRepository(
 
     override fun findEmbedding(savedItemId: Long): SavedItemEmbedding? =
         embeddingJpaRepository.findById(savedItemId).orElse(null)?.toDomain()
+
+    /** 개수 셋과 두 목록을 REPEATABLE READ 한 트랜잭션에서 읽어 같은 스냅샷을 본다. */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    override fun findCollectionSummary(memberId: Long, recentLimit: Int, unconfirmedLimit: Int): ItemCollectionSummary =
+        ItemCollectionSummary(
+            totalCount = countCards(memberId, ItemFilter.ALL),
+            unconfirmedCount = countCards(memberId, ItemFilter.UNCONFIRMED),
+            bookmarkedCount = countCards(memberId, ItemFilter.BOOKMARKED),
+            recent = findCards(memberId, ItemFilter.ALL, after = null, limit = recentLimit),
+            latestUnconfirmed = findCards(memberId, ItemFilter.UNCONFIRMED, after = null, limit = unconfirmedLimit),
+        )
+
+    override fun findCards(memberId: Long, filter: ItemFilter, after: ItemCursor?, limit: Int): List<ItemCard> {
+        val entities = if (after == null) {
+            collectionJpaRepository.findFirstPage(
+                memberId,
+                ProcessStatus.DONE,
+                filter.unconfirmedOnly(),
+                filter.bookmarkedOnly(),
+                Limit.of(limit),
+            )
+        } else {
+            collectionJpaRepository.findPageAfter(
+                memberId,
+                ProcessStatus.DONE,
+                filter.unconfirmedOnly(),
+                filter.bookmarkedOnly(),
+                after.savedAt,
+                after.id,
+                Limit.of(limit),
+            )
+        }
+        return entities.map { it.toCard() }
+    }
+
+    override fun countCards(memberId: Long, filter: ItemFilter): Long =
+        collectionJpaRepository.count(memberId, ProcessStatus.DONE, filter.unconfirmedOnly(), filter.bookmarkedOnly())
+
+    private fun ItemFilter.unconfirmedOnly() = this == ItemFilter.UNCONFIRMED
+
+    private fun ItemFilter.bookmarkedOnly() = this == ItemFilter.BOOKMARKED
 
     companion object {
         /** 처리가 끝난 저장물만 카테고리를 고칠 수 있다. 처리 중에 고치면 PROCESSING 에 갇힐 수 있다. */

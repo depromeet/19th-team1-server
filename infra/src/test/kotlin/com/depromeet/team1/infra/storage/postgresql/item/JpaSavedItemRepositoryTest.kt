@@ -4,6 +4,7 @@ import com.depromeet.team1.core.item.AnalysisResult
 import com.depromeet.team1.core.item.Category
 import com.depromeet.team1.core.item.CategorySource
 import com.depromeet.team1.core.item.CollectLevel
+import com.depromeet.team1.core.item.ItemFailReason
 import com.depromeet.team1.core.item.Platform
 import com.depromeet.team1.core.item.ProcessStatus
 import com.depromeet.team1.core.item.SavedItem
@@ -132,11 +133,11 @@ class JpaSavedItemRepositoryTest : StorageTest() {
     fun `화면 처리 상태를 바꿔도 version 은 그대로다`() {
         val id = savedItemRepository.insert(newItem()).id
 
-        savedItemRepository.updateProcessStatus(id, ProcessStatus.FAILED, "TIMEOUT", NOW)
+        savedItemRepository.updateProcessStatus(id, ProcessStatus.FAILED, ItemFailReason.DAILY_LIMIT, NOW)
 
         val item = assertNotNull(savedItemRepository.findById(id))
         assertEquals(ProcessStatus.FAILED, item.processStatus)
-        assertEquals("TIMEOUT", item.failCode)
+        assertEquals(ItemFailReason.DAILY_LIMIT, item.failCode)
         assertEquals(0, item.version)
     }
 

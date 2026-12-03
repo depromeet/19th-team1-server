@@ -3,13 +3,31 @@ package com.depromeet.team1.api.web.item
 import com.depromeet.team1.api.config.SecurityConfig
 import com.depromeet.team1.api.web.common.AuthenticationErrorEntryPoint
 import com.depromeet.team1.api.web.common.TestJwt
+import com.depromeet.team1.core.common.error.AppException
+import com.depromeet.team1.core.common.error.CommonError
+import com.depromeet.team1.core.item.Category
+import com.depromeet.team1.core.item.ItemCard
+import com.depromeet.team1.core.item.ItemCardPage
+import com.depromeet.team1.core.item.ItemCollectionSummary
+import com.depromeet.team1.core.item.ItemCursor
+import com.depromeet.team1.core.item.ItemDetail
+import com.depromeet.team1.core.item.ItemError
+import com.depromeet.team1.core.item.ItemFailReason
+import com.depromeet.team1.core.item.ItemFilter
+import com.depromeet.team1.core.item.ItemReclassifyState
+import com.depromeet.team1.core.item.ItemRetryState
+import com.depromeet.team1.core.item.ItemService
+import com.depromeet.team1.core.item.Platform
+import com.depromeet.team1.core.item.ProcessStatus
 import org.junit.jupiter.api.Test
+import org.mockito.BDDMockito.given
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest
 import org.springframework.context.annotation.Import
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
+import org.springframework.test.context.bean.override.mockito.MockitoBean
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.ResultActions
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder
@@ -17,17 +35,174 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
+import java.time.Instant
 import kotlin.test.assertTrue
 
 /**
- * 컬렉션 · 저장물 상세 API(spec `be/api-collection.md`)의 요청 모양 계약. 경로 · 응답 모양은 OpenApiDocsTest 가 본다.
- * 동작은 E3-2 ~ E3-6 · E4-7에서 채우고, 그때 서비스를 목으로 두고 응답을 확인하는 테스트를 더한다.
+ * 컬렉션 · 저장물 상세 API(spec `be/api-collection.md`). 서비스는 목으로 두고 요청 변환 · 응답 모양 · 에러를 본다.
+ * 경로 목록은 OpenApiDocsTest 가 본다. 동작이 아직 없는 API(501)는 요청 모양만 본다.
  */
 @WebMvcTest(controllers = [ItemController::class])
 @Import(SecurityConfig::class, AuthenticationErrorEntryPoint::class, TestJwt.DecoderConfig::class)
 class ItemControllerTest {
     @Autowired
     private lateinit var mockMvc: MockMvc
+
+    @MockitoBean
+    private lateinit var itemService: ItemService
+
+    @Test
+    fun `S-1 현황은 미확인 전체 북마크 개수와 최근 저장한 정보를 준다`() {
+        given(itemService.summary(42)).willReturn(
+            ItemCollectionSummary(
+                totalCount = 30,
+                unconfirmedCount = 12,
+                bookmarkedCount = 4,
+                recent = listOf(card(55)),
+                latestUnconfirmed = listOf(card(55), card(54, thumbnailUrl = null)),
+            ),
+        )
+
+        mockMvc.perform(authorized(get("/api/v1/items/summary")))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.unconfirmed.count").value(12))
+            .andExpect(jsonPath("$.data.unconfirmed.lastSavedAt").value("2026-12-12T03:00:00Z"))
+            .andExpect(jsonPath("$.data.unconfirmed.thumbnailUrls[0]").value("https://img.example.com/55.png"))
+            .andExpect(jsonPath("$.data.unconfirmed.thumbnailUrls[1]").value(null as Any?))
+            .andExpect(jsonPath("$.data.total.count").value(30))
+            .andExpect(jsonPath("$.data.bookmarked.count").value(4))
+            .andExpect(jsonPath("$.data.recent[0].itemId").value(55))
+            .andExpect(jsonPath("$.data.recent[0].cardType").value("A"))
+            .andExpect(jsonPath("$.data.recent[0].title").value("브런치"))
+            .andExpect(jsonPath("$.data.recent[0].thumbnailUrl").value("https://img.example.com/55.png"))
+            .andExpect(jsonPath("$.data.recent[0].platform").value("NOTION"))
+            .andExpect(jsonPath("$.data.recent[0].savedAt").value("2026-12-12T03:00:00Z"))
+            .andExpect(jsonPath("$.data.recent[0].memo").value("주말"))
+            .andExpect(jsonPath("$.data.recent[0].confirmed").value(false))
+            .andExpect(jsonPath("$.data.recent[0].bookmarked").value(true))
+    }
+
+    @Test
+    fun `S-1 미확인이 없으면 lastSavedAt 은 null 이다`() {
+        given(itemService.summary(42)).willReturn(ItemCollectionSummary(0, 0, 0, emptyList(), emptyList()))
+
+        mockMvc.perform(authorized(get("/api/v1/items/summary")))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.unconfirmed.lastSavedAt").value(null as Any?))
+            .andExpect(jsonPath("$.data.unconfirmed.thumbnailUrls").isEmpty)
+            .andExpect(jsonPath("$.data.recent").isEmpty)
+    }
+
+    @Test
+    fun `S-2 목록은 필터 커서 크기를 넘기고 카드와 다음 커서를 준다`() {
+        val next = ItemCursor(SAVED_AT, 54)
+        given(itemService.list(42, ItemFilter.UNCONFIRMED, "abc", 2))
+            .willReturn(ItemCardPage(count = null, items = listOf(card(55, title = null)), nextCursor = next))
+
+        mockMvc.perform(
+            authorized(get("/api/v1/items"))
+                .param("filter", "UNCONFIRMED")
+                .param("cursor", "abc")
+                .param("size", "2"),
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.count").value(null as Any?))
+            .andExpect(jsonPath("$.data.items[0].itemId").value(55))
+            .andExpect(jsonPath("$.data.items[0].cardType").value("C"))
+            .andExpect(jsonPath("$.data.nextCursor").value(next.encode()))
+    }
+
+    @Test
+    fun `S-2 필터와 크기를 주지 않으면 전체 20개다`() {
+        given(itemService.list(42, ItemFilter.ALL, null, 20))
+            .willReturn(ItemCardPage(count = 0, items = emptyList(), nextCursor = null))
+
+        mockMvc.perform(authorized(get("/api/v1/items")))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.count").value(0))
+            .andExpect(jsonPath("$.data.nextCursor").value(null as Any?))
+    }
+
+    @Test
+    fun `S-2 서비스가 잘못된 입력으로 거절하면 400 INVALID_INPUT 이다`() {
+        given(itemService.list(42, ItemFilter.ALL, null, 51)).willThrow(AppException(CommonError.INVALID_INPUT))
+
+        mockMvc.perform(authorized(get("/api/v1/items").param("size", "51")))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+    }
+
+    @Test
+    fun `S-3 상세는 원문 주소와 화면 상태를 준다`() {
+        given(itemService.detail(42, 55)).willReturn(
+            ItemDetail(
+                itemId = 55,
+                title = "주말 브런치 맛집 정리",
+                thumbnailUrl = null,
+                platform = Platform.YOUTUBE,
+                savedAt = SAVED_AT,
+                originalUrl = "https://www.youtube.com/watch?v=abc123&t=90",
+                confirmed = false,
+                bookmarked = true,
+                memo = "주말에 갈 곳",
+                category = Category.PLACE,
+                processStatus = ProcessStatus.FAILED,
+                failReason = ItemFailReason.TEMPORARY,
+                retry = ItemRetryState.AVAILABLE,
+                linkOnly = false,
+                reclassify = ItemReclassifyState.HIDDEN,
+            ),
+        )
+
+        mockMvc.perform(authorized(get("/api/v1/items/55")))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.itemId").value(55))
+            .andExpect(jsonPath("$.data.title").value("주말 브런치 맛집 정리"))
+            .andExpect(jsonPath("$.data.thumbnailUrl").value(null as Any?))
+            .andExpect(jsonPath("$.data.platform").value("YOUTUBE"))
+            .andExpect(jsonPath("$.data.savedAt").value("2026-12-12T03:00:00Z"))
+            .andExpect(jsonPath("$.data.originalUrl").value("https://www.youtube.com/watch?v=abc123&t=90"))
+            .andExpect(jsonPath("$.data.confirmed").value(false))
+            .andExpect(jsonPath("$.data.bookmarked").value(true))
+            .andExpect(jsonPath("$.data.memo").value("주말에 갈 곳"))
+            .andExpect(jsonPath("$.data.category.code").value("PLACE"))
+            .andExpect(jsonPath("$.data.category.name").value("맛집·장소"))
+            .andExpect(jsonPath("$.data.processStatus").value("FAILED"))
+            .andExpect(jsonPath("$.data.failReason").value("TEMPORARY"))
+            .andExpect(jsonPath("$.data.retry").value("AVAILABLE"))
+            .andExpect(jsonPath("$.data.linkOnly").value(false))
+            .andExpect(jsonPath("$.data.reclassify").value("HIDDEN"))
+    }
+
+    @Test
+    fun `S-3 미분류 저장물의 category 는 null 이다`() {
+        given(itemService.detail(42, 55)).willReturn(detail(category = null))
+
+        mockMvc.perform(authorized(get("/api/v1/items/55")))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.category").value(null as Any?))
+    }
+
+    @Test
+    fun `S-3 내 저장물이 아니면 404 ITEM_NOT_FOUND 다`() {
+        given(itemService.detail(42, 55)).willThrow(AppException(ItemError.ITEM_NOT_FOUND))
+
+        mockMvc.perform(authorized(get("/api/v1/items/55")))
+            .andExpect(status().isNotFound)
+            .andExpect(jsonPath("$.code").value("ITEM_NOT_FOUND"))
+    }
+
+    @Test
+    fun `S-8 카테고리 목록은 코드와 이름을 받은 순서대로 준다`() {
+        given(itemService.categories()).willReturn(listOf(Category.PLACE, Category.ETC))
+
+        mockMvc.perform(authorized(get("/api/v1/categories")))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.categories[0].code").value("PLACE"))
+            .andExpect(jsonPath("$.data.categories[0].name").value("맛집·장소"))
+            .andExpect(jsonPath("$.data.categories[1].code").value("ETC"))
+            .andExpect(jsonPath("$.data.categories[1].name").value("기타"))
+    }
 
     @Test
     fun `S-2 목록의 filter 가 정해진 값이 아니면 400 INVALID_INPUT 이다`() {
@@ -95,6 +270,27 @@ class ItemControllerTest {
             .andExpect(status().isUnauthorized)
     }
 
+    private fun card(id: Long, title: String? = "브런치", thumbnailUrl: String? = "https://img.example.com/$id.png") =
+        ItemCard(id, title, thumbnailUrl, Platform.NOTION, SAVED_AT, "주말", confirmed = false, bookmarked = true)
+
+    private fun detail(category: Category?) = ItemDetail(
+        itemId = 55,
+        title = "제목",
+        thumbnailUrl = null,
+        platform = Platform.BLOG,
+        savedAt = SAVED_AT,
+        originalUrl = "https://blog.example.com/1",
+        confirmed = false,
+        bookmarked = false,
+        memo = null,
+        category = category,
+        processStatus = ProcessStatus.DONE,
+        failReason = null,
+        retry = ItemRetryState.HIDDEN,
+        linkOnly = false,
+        reclassify = ItemReclassifyState.AVAILABLE,
+    )
+
     private fun authorized(request: MockHttpServletRequestBuilder) =
         request.header(HttpHeaders.AUTHORIZATION, "Bearer ${TestJwt.token(42)}")
 
@@ -104,5 +300,9 @@ class ItemControllerTest {
     private fun ResultActions.andExpectAccepted() = andExpect {
         val status = HttpStatus.valueOf(it.response.status)
         assertTrue(status.is2xxSuccessful || status == HttpStatus.NOT_IMPLEMENTED, "status=$status")
+    }
+
+    companion object {
+        private val SAVED_AT = Instant.parse("2026-12-12T03:00:00Z")
     }
 }

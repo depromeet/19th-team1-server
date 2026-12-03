@@ -3,11 +3,14 @@ package com.depromeet.team1.infra.storage.postgresql.item
 import com.depromeet.team1.core.item.Category
 import com.depromeet.team1.core.item.CategorySource
 import com.depromeet.team1.core.item.CollectLevel
+import com.depromeet.team1.core.item.ItemFailReason
 import com.depromeet.team1.core.item.Platform
 import com.depromeet.team1.core.item.ProcessStatus
+import org.springframework.data.domain.Limit
 import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.data.jpa.repository.Modifying
 import org.springframework.data.jpa.repository.Query
+import org.springframework.data.repository.Repository
 import org.springframework.data.repository.query.Param
 import java.time.Instant
 
@@ -106,9 +109,68 @@ interface SavedItemJpaRepository : JpaRepository<SavedItemJpaEntity, Long> {
     fun updateProcessStatus(
         @Param("id") id: Long,
         @Param("status") status: ProcessStatus,
-        @Param("failCode") failCode: String?,
+        @Param("failCode") failCode: ItemFailReason?,
         @Param("now") now: Instant,
     ): Int
+}
+
+/**
+ * 컬렉션 조회(S-1 · S-2). 정리가 끝났고(DONE) 지우지 않은 회원의 저장물만 본다.
+ * [unconfirmedOnly] 는 원문을 연 적이 없는 것, [bookmarkedOnly] 는 북마크한 것만 남긴다.
+ * 순서는 저장한 시각, ID 내림차순이다. 인덱스 idx_saved_item_member_created 를 탄다.
+ */
+interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long> {
+    @Query(
+        """
+        select e from SavedItemJpaEntity e
+        where e.memberId = :memberId and e.deletedAt is null and e.processStatus = :status
+          and (:unconfirmedOnly = false or e.confirmedAt is null)
+          and (:bookmarkedOnly = false or e.bookmarkedAt is not null)
+        order by e.createdAt desc, e.id desc
+        """,
+    )
+    fun findFirstPage(
+        @Param("memberId") memberId: Long,
+        @Param("status") status: ProcessStatus,
+        @Param("unconfirmedOnly") unconfirmedOnly: Boolean,
+        @Param("bookmarkedOnly") bookmarkedOnly: Boolean,
+        limit: Limit,
+    ): List<SavedItemJpaEntity>
+
+    @Query(
+        """
+        select e from SavedItemJpaEntity e
+        where e.memberId = :memberId and e.deletedAt is null and e.processStatus = :status
+          and (:unconfirmedOnly = false or e.confirmedAt is null)
+          and (:bookmarkedOnly = false or e.bookmarkedAt is not null)
+          and (e.createdAt < :afterSavedAt or (e.createdAt = :afterSavedAt and e.id < :afterId))
+        order by e.createdAt desc, e.id desc
+        """,
+    )
+    fun findPageAfter(
+        @Param("memberId") memberId: Long,
+        @Param("status") status: ProcessStatus,
+        @Param("unconfirmedOnly") unconfirmedOnly: Boolean,
+        @Param("bookmarkedOnly") bookmarkedOnly: Boolean,
+        @Param("afterSavedAt") afterSavedAt: Instant,
+        @Param("afterId") afterId: Long,
+        limit: Limit,
+    ): List<SavedItemJpaEntity>
+
+    @Query(
+        """
+        select count(e) from SavedItemJpaEntity e
+        where e.memberId = :memberId and e.deletedAt is null and e.processStatus = :status
+          and (:unconfirmedOnly = false or e.confirmedAt is null)
+          and (:bookmarkedOnly = false or e.bookmarkedAt is not null)
+        """,
+    )
+    fun count(
+        @Param("memberId") memberId: Long,
+        @Param("status") status: ProcessStatus,
+        @Param("unconfirmedOnly") unconfirmedOnly: Boolean,
+        @Param("bookmarkedOnly") bookmarkedOnly: Boolean,
+    ): Long
 }
 
 interface SavedItemKeywordJpaRepository : JpaRepository<SavedItemKeywordJpaEntity, Long> {

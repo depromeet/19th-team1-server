@@ -3,6 +3,7 @@ package com.depromeet.team1.infra.storage.postgresql.item
 import com.depromeet.team1.core.item.Category
 import com.depromeet.team1.core.item.CategorySource
 import com.depromeet.team1.core.item.CollectLevel
+import com.depromeet.team1.core.item.ItemFailReason
 import com.depromeet.team1.core.item.Platform
 import com.depromeet.team1.core.item.ProcessStatus
 import jakarta.persistence.Column
@@ -49,8 +50,9 @@ class SavedItemJpaEntity(
     @Enumerated(EnumType.STRING)
     @Column(length = 20)
     val processStatus: ProcessStatus,
+    @Enumerated(EnumType.STRING)
     @Column(length = 30)
-    val failCode: String?,
+    val failCode: ItemFailReason?,
     @Enumerated(EnumType.STRING)
     @Column(length = 30)
     val category: Category?,

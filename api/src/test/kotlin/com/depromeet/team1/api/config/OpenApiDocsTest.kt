@@ -1,6 +1,7 @@
 package com.depromeet.team1.api.config
 
 import com.depromeet.team1.infra.storage.postgresql.PostgreSqlContainerConfiguration
+import org.hamcrest.Matchers.contains
 import org.hamcrest.Matchers.hasItem
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -56,6 +57,17 @@ class OpenApiDocsTest {
                 jsonPath(
                     "$.components.schemas.ItemUnconfirmedSummaryResponse.properties.thumbnailUrls.items.type",
                     hasItem("null"),
+                ),
+            )
+    }
+
+    @Test
+    fun `S-9 재분류 요청의 응답 reclassify 는 IN_PROGRESS 만 보인다`() {
+        mockMvc.perform(get("/v3/api-docs"))
+            .andExpect(
+                jsonPath(
+                    "$.components.schemas.ItemReclassifyResponse.properties.reclassify.enum",
+                    contains("IN_PROGRESS"),
                 ),
             )
     }

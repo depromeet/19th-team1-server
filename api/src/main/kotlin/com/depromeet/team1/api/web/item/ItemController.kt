@@ -70,7 +70,7 @@ class ItemController {
         summary = "S-4 원문 열기 (확인)",
         description = NOT_IMPLEMENTED_NOTE +
             "처음 열면 확인으로 바뀐다. 이미 확인이면 그대로 두고 204 다. 열 때마다 원문 열기 기록을 남긴다. " +
-            "정리 상태와 관계없이, 동의를 철회해도 부를 수 있다. 404 ITEM_NOT_FOUND.",
+            "정리 상태와 관계없이, 동의를 철회해도 부를 수 있다. 400 INVALID_INPUT(entryPath 없음), 404 ITEM_NOT_FOUND.",
     )
     @PostMapping("/items/{itemId}/open")
     @ResponseStatus(HttpStatus.NO_CONTENT)
@@ -166,7 +166,7 @@ class ItemController {
         summary = "S-11 조회 기록",
         description = NOT_IMPLEMENTED_NOTE +
             "부를 때마다 조회 기록을 남긴다. 웹은 상세에 들어올 때 한 번만 보낸다. " +
-            "정리 상태와 관계없이, 동의를 철회해도 부를 수 있다. 404 ITEM_NOT_FOUND.",
+            "정리 상태와 관계없이, 동의를 철회해도 부를 수 있다. 400 INVALID_INPUT(entryPath 없음), 404 ITEM_NOT_FOUND.",
     )
     @PostMapping("/items/{itemId}/view")
     @ResponseStatus(HttpStatus.NO_CONTENT)

@@ -17,7 +17,7 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
-import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /**
  * 컬렉션 · 저장물 상세 API(spec `be/api-collection.md`)의 요청 모양 계약. 경로 · 응답 모양은 OpenApiDocsTest 가 본다.
@@ -39,6 +39,26 @@ class ItemControllerTest {
     @Test
     fun `S-4 원문 열기는 모르는 entryPath 도 받아들인다`() {
         mockMvc.perform(authorized(post("/api/v1/items/55/open")).json("""{"entryPath":"HOME"}"""))
+            .andExpectAccepted()
+    }
+
+    @Test
+    fun `S-4 원문 열기에 entryPath 가 없으면 400 INVALID_INPUT 이다`() {
+        mockMvc.perform(authorized(post("/api/v1/items/55/open")).json("{}"))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+    }
+
+    @Test
+    fun `S-11 조회 기록에 entryPath 가 없으면 400 INVALID_INPUT 이다`() {
+        mockMvc.perform(authorized(post("/api/v1/items/55/view")).json("""{"entryPath":null}"""))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+    }
+
+    @Test
+    fun `S-11 조회 기록은 모르는 entryPath 도 받아들인다`() {
+        mockMvc.perform(authorized(post("/api/v1/items/55/view")).json("""{"entryPath":"SEARCH"}"""))
             .andExpectAccepted()
     }
 
@@ -80,8 +100,9 @@ class ItemControllerTest {
 
     private fun MockHttpServletRequestBuilder.json(body: String) = contentType(MediaType.APPLICATION_JSON).content(body)
 
-    /** 요청 모양 검사(400 등 4xx)에서 거절하지 않는다. 동작이 생기기 전에는 501, 생긴 뒤에는 그 API 의 성공 응답이다. */
+    /** 요청을 받아들인다: 동작이 생기기 전에는 501, 생긴 뒤에는 그 API 의 성공 응답(2xx)이다. 4xx · 500 이면 실패한다. */
     private fun ResultActions.andExpectAccepted() = andExpect {
-        assertFalse(HttpStatus.valueOf(it.response.status).is4xxClientError, "status=${it.response.status}")
+        val status = HttpStatus.valueOf(it.response.status)
+        assertTrue(status.is2xxSuccessful || status == HttpStatus.NOT_IMPLEMENTED, "status=$status")
     }
 }

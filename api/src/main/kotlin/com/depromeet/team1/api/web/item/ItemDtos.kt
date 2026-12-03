@@ -161,7 +161,7 @@ data class ItemOpenRequest(
         example = "DETAIL",
         requiredMode = Schema.RequiredMode.REQUIRED,
     )
-    val entryPath: String?,
+    val entryPath: String,
 )
 
 data class ItemMemoRequest(
@@ -197,7 +197,10 @@ data class CategoryListResponse(
 )
 
 data class ItemReclassifyResponse(
-    @Schema(description = "IN_PROGRESS. 이 값이 아니게 될 때까지 S-3 을 5초마다 다시 부른다")
+    @Schema(
+        description = "요청을 받아들인 직후라 항상 IN_PROGRESS. 이 값이 아니게 될 때까지 S-3 을 5초마다 다시 부른다",
+        allowableValues = ["IN_PROGRESS"],
+    )
     val reclassify: ItemReclassifyState,
     @Schema(description = "재분류 한도(하루 5번)")
     val reclassifyLimit: ItemDailyLimitResponse,
@@ -210,5 +213,5 @@ data class ItemViewRequest(
         example = "COLLECTION",
         requiredMode = Schema.RequiredMode.REQUIRED,
     )
-    val entryPath: String?,
+    val entryPath: String,
 )

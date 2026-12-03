@@ -11,6 +11,6 @@ class SchemaTest : StorageTest() {
             Int::class.java,
         )
 
-        assertEquals(9, applied)
+        assertEquals(10, applied)
     }
 }

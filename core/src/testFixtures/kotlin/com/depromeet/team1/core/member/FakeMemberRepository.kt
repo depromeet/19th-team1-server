@@ -24,6 +24,9 @@ class FakeMemberRepository : MemberRepository {
 
     override fun findById(id: Long): Member? = members[id]
 
+    /** 메모리 구현은 한 스레드에서 쓰므로 잠그지 않는다. */
+    override fun lockById(id: Long): Member? = members[id]
+
     override fun saveCredential(credential: MemberCredential): MemberCredential {
         if (credential.revokedAt == null) {
             check(findActiveCredential(credential.provider, credential.providerUserId) == null) { "활성 로그인 수단 중복" }

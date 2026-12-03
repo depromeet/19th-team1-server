@@ -1,11 +1,16 @@
 package com.depromeet.team1.api.web.item
 
+import com.depromeet.team1.core.item.ImportCard
+import com.depromeet.team1.core.item.ImportChip
+import com.depromeet.team1.core.item.ImportLimits
+import com.depromeet.team1.core.item.ItemDailyLimit
 import com.depromeet.team1.core.item.ItemFailReason
+import com.depromeet.team1.core.item.ItemSaveResult
 import com.depromeet.team1.core.item.Platform
 import io.swagger.v3.oas.annotations.media.Schema
 import java.time.Instant
 
-// 가져오기 API(spec `be/api-import.md`)의 요청 · 응답 모양. 동작은 E3-1 · E3-7에서 채운다.
+// 가져오기 API(spec `be/api-import.md`)의 요청 · 응답 모양. I-2 · I-3 · I-5 의 동작은 E3-7 에서 채운다.
 
 /** I-2 정리 상태 목록의 필터. */
 enum class ImportFilter {
@@ -15,9 +20,6 @@ enum class ImportFilter {
     /** 정리가 끝났고 카테고리가 없는 저장물(재분류 중 포함). */
     UNCLASSIFIED,
 }
-
-/** 정리 상태 카드의 칩. 칩이 없으면 null 이다. */
-enum class ImportChip { PENDING, PROCESSING, FAILED }
 
 data class ItemSaveRequest(
     @Schema(
@@ -74,7 +76,24 @@ data class ImportCardResponse(
             "S-3 reclassify 가 IN_PROGRESS 일 때와 같다. 재분류 문구가 메모 안내보다 먼저다",
     )
     val reclassifying: Boolean,
-)
+) {
+    companion object {
+        fun from(card: ImportCard) = ImportCardResponse(
+            itemId = card.itemId,
+            originalUrl = card.originalUrl,
+            title = card.title,
+            platform = card.platform,
+            platformName = card.platformName,
+            chip = card.chip,
+            failReason = card.failReason,
+            retryable = card.retryable,
+            requestedAt = card.requestedAt,
+            savedAt = card.savedAt,
+            memoNeeded = card.memoNeeded,
+            reclassifying = card.reclassifying,
+        )
+    }
+}
 
 @Schema(description = "하루 한도 (DailyLimit). 채팅 하루 한도와 같은 모양이다")
 data class ItemDailyLimitResponse(
@@ -84,7 +103,11 @@ data class ItemDailyLimitResponse(
     val limit: Int,
     @Schema(description = "다시 채워지는 시각. 한국 시간 자정이다")
     val resetAt: Instant,
-)
+) {
+    companion object {
+        fun from(limit: ItemDailyLimit) = ItemDailyLimitResponse(limit.used, limit.limit, limit.resetAt)
+    }
+}
 
 data class ItemSaveResponse(
     @Schema(description = "참이면 이미 저장한 링크다(200). 새로 만들지 않고 기존 저장물의 메모도 바꾸지 않는다")
@@ -93,7 +116,15 @@ data class ItemSaveResponse(
     val item: ImportCardResponse,
     @Schema(description = "저장 한도. '오늘 N개 남음'을 고친다")
     val saveLimit: ItemDailyLimitResponse,
-)
+) {
+    companion object {
+        fun from(result: ItemSaveResult) = ItemSaveResponse(
+            alreadySaved = result.alreadySaved,
+            item = ImportCardResponse.from(result.card),
+            saveLimit = ItemDailyLimitResponse.from(result.saveLimit),
+        )
+    }
+}
 
 data class ImportCardPageResponse(
     @Schema(description = "최근 저장순")
@@ -110,13 +141,21 @@ data class ItemRetryResponse(
 )
 
 data class ImportLimitsResponse(
-    @Schema(description = "저장 한도(하루 20개). '오늘 N개 남음'은 save.limit - save.used")
+    @Schema(description = "저장 한도. 하루 개수는 limit 이다. '오늘 N개 남음'은 save.limit - save.used")
     val save: ItemDailyLimitResponse,
     @Schema(description = "다시 정리 한도(하루 5번)")
     val retry: ItemDailyLimitResponse,
     @Schema(description = "재분류 한도(하루 5번)")
     val reclassify: ItemDailyLimitResponse,
-)
+) {
+    companion object {
+        fun from(limits: ImportLimits) = ImportLimitsResponse(
+            save = ItemDailyLimitResponse.from(limits.save),
+            retry = ItemDailyLimitResponse.from(limits.retry),
+            reclassify = ItemDailyLimitResponse.from(limits.reclassify),
+        )
+    }
+}
 
 data class ImportStatusResponse(
     @Schema(description = "아직 정리 상태 목록에 있는 저장물의 카드")

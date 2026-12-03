@@ -225,16 +225,47 @@ class JpaSavedItemRepositoryTest : StorageTest() {
         assertEquals(75, found.videoStartSeconds)
     }
 
-    private fun newItem(memberId: Long = 1, createdAt: Instant = NOW): SavedItem = SavedItem.create(
-        memberId = memberId,
-        originalUrl = "https://example.com/a?utm_source=x",
-        normalizedUrl = "https://example.com/a",
-        normalizedUrlHash = "a".repeat(64),
-        platform = Platform.OTHER,
-        collectLevel = CollectLevel.AUTO,
-        memo = null,
-        now = createdAt,
-    )
+    @Test
+    fun `같은 링크를 찾을 때 지운 저장물과 다른 회원의 저장물은 보지 않는다`() {
+        val deleted = savedItemRepository.insert(newItem()).id
+        jdbcTemplate.update("update saved_item set deleted_at = now() where id = ?", deleted)
+        savedItemRepository.insert(newItem(memberId = 2))
+        val active = savedItemRepository.insert(newItem()).id
+
+        val found = savedItemRepository.findActiveByUrlHash(1, "a".repeat(64))
+
+        assertEquals(active, found?.id)
+        assertNull(savedItemRepository.findActiveByUrlHash(1, "b".repeat(64)))
+    }
+
+    @Test
+    fun `그 시각 이후 만든 저장물 수는 지운 저장물도 센다`() {
+        val deleted = savedItemRepository.insert(newItem(hash = "b".repeat(64))).id
+        jdbcTemplate.update("update saved_item set deleted_at = now() where id = ?", deleted)
+        savedItemRepository.insert(newItem())
+
+        assertEquals(2, savedItemRepository.countCreatedSince(1, NOW))
+    }
+
+    @Test
+    fun `그 시각 이후 만든 저장물 수는 그 전에 만든 것과 다른 회원의 것을 세지 않는다`() {
+        savedItemRepository.insert(newItem(createdAt = NOW.minusMillis(1)))
+        savedItemRepository.insert(newItem(memberId = 2))
+
+        assertEquals(0, savedItemRepository.countCreatedSince(1, NOW))
+    }
+
+    private fun newItem(memberId: Long = 1, createdAt: Instant = NOW, hash: String = "a".repeat(64)): SavedItem =
+        SavedItem.create(
+            memberId = memberId,
+            originalUrl = "https://example.com/a?utm_source=x",
+            normalizedUrl = "https://example.com/a",
+            normalizedUrlHash = hash,
+            platform = Platform.OTHER,
+            collectLevel = CollectLevel.AUTO,
+            memo = null,
+            now = createdAt,
+        )
 
     private fun analysisResult(summary: String = "요약") = AnalysisResult(
         title = "제목",

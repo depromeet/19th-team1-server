@@ -75,7 +75,7 @@ flowchart TB
 | 모듈 | 역할 | 의존 가능 대상 | 쓸 수 있는 기술 |
 | --- | --- | --- | --- |
 | `core` | 도메인 모델, 서비스, 경계 인터페이스 | 없음 | Spring은 `@Service`, `@Transactional`까지. JPA, 웹, HTTP 클라이언트, LLM SDK 금지 |
-| `infra` | 경계 인터페이스의 구현. DB(`storage`), 외부 연동(`external`), 토큰 서명·검증(`security`)을 패키지로 나눈다 | `core` | JPA, PostgreSQL 드라이버, Flyway, HTTP 클라이언트, HTML 파서(jsoup), robots.txt 파서(crawler-commons), LLM SDK, AWS SDK(SQS), Spring Security JOSE(JWT) |
+| `infra` | 경계 인터페이스의 구현. DB(`storage`), 외부 연동(`external`), 토큰 서명·검증(`security`)을 패키지로 나눈다 | `core` | JPA, PostgreSQL 드라이버, Flyway, HTTP 클라이언트, HTML 파서(jsoup), robots.txt 파서(crawler-commons), 공용 접미사 목록(Guava, 등록 도메인 계산만), LLM SDK, AWS SDK(SQS), Spring Security JOSE(JWT) |
 | `api` | 요청으로 시작하는 진입점(컨트롤러)과 설정. 실행 모듈 | `core` (코드에서), `infra`·`worker` (실행 시 조립만) | Spring MVC, springdoc, actuator |
 | `worker` | 요청 없이 도는 진입점(작업 큐 수신, 스케줄러) | `core` | Spring의 스케줄링 |
 
@@ -113,9 +113,14 @@ core        com.depromeet.team1.core
 │   ├── SavedItem.kt, Category.kt …        도메인 모델 (프레임워크 어노테이션 없음)
 │   ├── SavedItemRepository.kt             경계 인터페이스
 │   ├── LinkContentFetcher.kt              경계 인터페이스 (링크 수집)
-│   ├── ItemService.kt                     컬렉션 · 저장물 상세 서비스
+│   ├── RegistrableDomains.kt              경계 인터페이스 (등록 도메인, 화면 이름에 씀)
+│   ├── ItemService.kt                     가져오기(저장 · 오늘 남은 한도) · 컬렉션 · 저장물 상세 서비스
+│   ├── ItemWriteService.kt                저장물과 첫 정리 작업을 함께 만드는 트랜잭션
 │   ├── ItemCollection.kt, ItemDetail.kt   조회 모델 (카드, 현황, 목록 페이지, 상세)
+│   ├── ImportCard.kt, ItemLimitSettings.kt 정리 상태 카드, 하루 한도
 │   ├── ItemScreenStates.kt, ItemCursor.kt 화면 상태 값과 정하는 규칙(카드 유형, 실패 원인, 버튼 상태), 목록 커서
+│   ├── SaveInput.kt, SavedLink.kt         저장 입력값(링크 뽑기, 메모), 링크 정규화 · 저장 때 정하는 값
+│   ├── LinkSites.kt, LinkUrl.kt           도메인 표(플랫폼, 요청하지 않는 곳, 화면 이름)와 주소 읽기. 수집기도 쓴다
 │   ├── OriginalUrl.kt                     원문 주소 규칙 (유튜브 시작 시점)
 │   └── LinkError.kt, ItemError.kt         기능별 에러 코드
 ├── job/                처리 작업, 작업 큐 · 작업 수행 인터페이스, 처리 작업 서비스
@@ -123,7 +128,7 @@ core        com.depromeet.team1.core
 ├── member/             회원, 로그인 수단, 리프레시 토큰, 약관 동의, 인증 서비스
 ├── llm/                LLM 호출 인터페이스, 사용량 상한
 ├── metric/             지표용 행동 이벤트
-└── common/error/       공통 에러 타입
+└── common/             공통 에러 타입(error/), 한국 시간 하루 경계(KoreanDay)
 
 infra       com.depromeet.team1.infra
 ├── storage/postgresql/
@@ -134,6 +139,7 @@ infra       com.depromeet.team1.infra
 │   │   ├── claude/     Claude LLM 클라이언트(기본)
 │   │   └── gemini/     Gemini LLM 클라이언트(대체)
 │   ├── link/           링크 본문·메타데이터 수집 구현
+│   ├── item/           등록 도메인 계산(GuavaRegistrableDomains, 연동 대상이 없어 core 의 기능 이름을 쓴다)
 │   ├── queue/          SQS 작업 큐 구현
 │   ├── chat/           임시 답변기(LLM 없이 최근 저장물로 답함, E6-4에서 실제 구현으로 바꾼다)
 │   └── kakao/          카카오 로그인 구현(OAuthClient)
@@ -509,6 +515,7 @@ erDiagram
 | refresh_token | UNIQUE (token_hash) | 재발급·로그아웃 (`uk_refresh_token_hash`) |
 | saved_item | UNIQUE (member_id, normalized_url_hash) WHERE deleted_at IS NULL | 중복 저장 방지. 삭제 후 재저장은 새 행 |
 | saved_item | (member_id, created_at DESC, id DESC) WHERE deleted_at IS NULL | 전체 목록, 처리 중 표시 |
+| saved_item | (member_id, created_at) | 하루 저장 한도. 지운 저장물도 세므로 조건이 없다 (`idx_saved_item_member_created_all`) |
 | saved_item_keyword | UNIQUE (saved_item_id, keyword) | 주제어 중복 방지 |
 | saved_item_embedding | (member_id) | 회원 범위 유사도 계산. 벡터 인덱스 없음 |
 | processing_job | (status, status_changed_at) WHERE status IN ('PENDING','QUEUED','RUNNING') | 멈춘 작업 재발행 |
@@ -589,7 +596,7 @@ stateDiagram-v2
 
 ### 채팅 · 저장물 구현 규칙
 
-채팅, 컬렉션 조회, 확인 · 북마크, 임베딩 스토리가 지킬 규칙이다.
+채팅, 링크 저장, 컬렉션 조회, 확인 · 북마크, 임베딩 스토리가 지킬 규칙이다.
 
 **채팅**
 
@@ -612,6 +619,13 @@ stateDiagram-v2
 
 **저장물**
 
+- 링크 저장(I-1)은 서비스 둘로 한다. `ItemWriteService`가 한 트랜잭션에서 회원 행을 `for update`로 잠그고, 약관 동의 → 입력값 → 같은 링크 → 하루 한도 순으로 판정한 뒤 저장물과 첫 정리 작업(ANALYZE · INITIAL)을 넣는다. `ItemService`가 커밋 뒤에 작업을 발행한다. 같은 빈 안에서 부르면 `@Transactional`이 걸리지 않아 나눴다(`ChatWriteService`와 같은 이유). 발행이 실패해도 저장은 성공이고, 멈춘 작업 재발행이 다시 보낸다.
+- 회원 행을 잠그는 것은 같은 회원의 저장이 동시에 와도 하루 한도를 넘기지 않기 위해서다. 같은 링크가 동시에 오는 경우는 유일 인덱스(`ON CONFLICT`)로도 막힌다.
+- 하루 저장 수는 그 회원이 한국 시간 오늘 만든 저장물 수다. 지운 저장물도 센다. 한도 값은 `item.limit.*`(application.yml)이다.
+- 같은 링크는 정규화한 주소의 해시로 가린다(`SavedLink`). 정규화는 문자열 변환만 하고 원문에 접속하지 않는다(결정 15).
+- 도메인 표(플랫폼, 요청하지 않는 곳, 화면 이름)는 `core/item/LinkSites.kt` 하나에 두고 저장과 수집기(`external/link`)가 같이 쓴다. 표의 도메인은 그 도메인과 하위 도메인에만 맞는다. 표에 없는 도메인의 화면 이름(`platformName`)은 등록 도메인의 이름 부분(`blog.example.co.kr` → `example`)이다. 이름 부분이 표의 사이트와 같은데 표에 없는 도메인(`coupang.shop`)은 진짜처럼 보이지 않게 접미사까지 준다. 퓨니코드는 풀지 않는다. 등록 도메인을 정할 수 없으면 `www.`만 뗀 호스트다. IP 주소나 `localhost`처럼 점이 없는 주소는 이름이 없다(`null`).
+- 등록 도메인은 공용 접미사 목록(Public Suffix List)이 있어야 정할 수 있다. 목록을 담은 라이브러리(Guava)를 core에 들이지 않으려고 경계 인터페이스(`RegistrableDomains`)로 빼고 infra(`external/item`)에서 구현한다. 연동 대상이 없는 경계 구현이라 core의 기능 이름 패키지에 둔다. 그래서 컬렉션 카드(`ItemCard`)의 화면 이름은 저장소가 아니라 `ItemService`가 채운다.
+- 지원하지 않는 링크는 저장할 때 사이트 이름을 제목으로 넣는다. 인스타그램과 유튜브 채널 · 재생목록은 제목 없이 링크만 저장한다.
 - 저장물을 삭제하면 `saved_item_embedding` 행도 지운다. 임베딩 작업은 쓰기 전에 저장물이 살아 있는지 확인한다.
 - 임베딩 작업은 만든 시점이 아니라 실행하는 시점의 저장물을 읽는다.
 - 확인 · 북마크 · 삭제는 그 컬럼만 바꾸는 UPDATE로 하고 `version`을 건드리지 않는다. `version`은 분석 결과 · 메모 · 카테고리가 바뀔 때만 올린다.
@@ -693,6 +707,7 @@ stateDiagram-v2
 | `JobQueue` | 작업 발행·받기·메시지 삭제 | SQS |
 | `JobHandler` | 작업 종류(ANALYZE, EMBED)별 수행. 외부 호출만 하고 저장할 것은 결과로 돌려준다. 작업 완료와 결과 저장은 서비스가 한 트랜잭션으로 묶는다 | E4-6(`ANALYZE`), E6-2(`EMBED`)에서 만든다. 둘 곳은 그때 정한다 |
 | `LinkContentFetcher` | 링크 → 제목·작성자·설명·본문·대표 이미지와 플랫폼·수집 수준. 외부 오류(시간 초과, 오류 응답, 호출 한도 초과)는 `LinkError` 예외로 던지고, 받지 않기로 한 경우(요청 안 함, 비공개 노션, robots.txt 금지, 위험한 주소, HTML 아님, 리다이렉트 초과)는 수집 누락으로 돌려준다. 카테고리는 정하지 않는다 | `external/link`의 HTTP 수집기. 유튜브는 oEmbed, 그 외는 웹 페이지 HTML |
+| `RegistrableDomains` | 호스트 → 등록 도메인(`blog.example.co.kr` → `example.co.kr`). 화면 이름(`platformName`)에 쓴다. 공용 접미사 자체이거나 모르는 접미사면 null | `external/item`의 Guava 구현(Public Suffix List). 목록은 Guava 버전에 묶인다 |
 | `ChatAnswerer` | 질문 → 답변 글 + 관련 저장물(답변에 쓴 것 · 관련 자료) | 지금은 임시 답변기(`external/chat`). 검색 · LLM 답변은 E6-2 · E6-4 |
 | `ChatAnswerRunner` | 커밋된 답변을 같은 프로세스에서 비동기로 만든다 | `worker/job/ExecutorChatAnswerRunner`(가상 스레드, 동시 실행 수 상한) |
 
@@ -788,7 +803,7 @@ sequenceDiagram
   - 응답 메시지는 에러 코드에 정의된 문구만 쓴다. 상세 사유는 로그에만 남긴다.
   - 변환은 `api`의 `GlobalExceptionHandler` 한 곳에서 한다. 500대 응답은 ERROR, 나머지는 WARN으로 기록한다. 501은 계약만 열어 둔 API의 정해진 응답이라 WARN으로 기록한다. 모니터링을 붙이면 ERROR를 알림 기준으로 삼는다.
 - **API 문서**: API 규격의 원본은 spec 레포(`depromeet/19th-team1-spec`)의 `be/` 폴더다. springdoc이 `/swagger-ui.html`에 만드는 문서는 참고용이고, `prod` 프로필에서는 꺼 둔다.
-  - 계약 먼저 공개: 웹이 동작 전에 붙어야 하는 API는 컨트롤러와 요청·응답 DTO만 먼저 만들어 Swagger에 올린다. 이 API는 서비스를 거치지 않고 501 `NOT_IMPLEMENTED`를 던지며(`api`의 `web/item/NotImplemented.kt`), 설명 앞에 501임을 적는다. 스토리에서 동작을 채울 때 서비스 호출로 바꾼다. 모두 바뀌면 `NotImplemented.kt`, `CommonError`와 `ErrorCategory`의 `NOT_IMPLEMENTED`, `GlobalExceptionHandler`의 501 분기를 지운다. 지금 해당하는 API는 가져오기 I-1 ~ I-5, 컬렉션 S-4 ~ S-7 · S-9 ~ S-11이다
+  - 계약 먼저 공개: 웹이 동작 전에 붙어야 하는 API는 컨트롤러와 요청·응답 DTO만 먼저 만들어 Swagger에 올린다. 이 API는 서비스를 거치지 않고 501 `NOT_IMPLEMENTED`를 던지며(`api`의 `web/item/NotImplemented.kt`), 설명 앞에 501임을 적는다. 스토리에서 동작을 채울 때 서비스 호출로 바꾼다. 모두 바뀌면 `NotImplemented.kt`, `CommonError`와 `ErrorCategory`의 `NOT_IMPLEMENTED`, `GlobalExceptionHandler`의 501 분기를 지운다. 지금 해당하는 API는 가져오기 I-2 · I-3 · I-5, 컬렉션 S-4 ~ S-7 · S-9 ~ S-11이다
 - **상태 확인**: actuator의 `/actuator/health`만 연다. 배포 후 확인과 외부 상태 점검에 쓴다. 힙 덤프·환경변수 같은 엔드포인트는 비밀값이 드러날 수 있어 열지 않는다.
 - **로그**: LLM에 보낸 내용, 받은 응답 원문, 사용자가 저장한 내용은 로그에 남기지 않는다. 저장물·작업 번호와 외부 호출의 상태 코드·오류 종류·오류 코드는 남길 수 있다.
 - **테스트**: 계층별 방식과 규칙은 [docs/testing.md](testing.md)에 둔다.

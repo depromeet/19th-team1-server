@@ -2,6 +2,7 @@ package com.depromeet.team1.api.web.item
 
 import com.depromeet.team1.api.web.common.ApiResponse
 import com.depromeet.team1.api.web.common.CurrentMemberId
+import com.depromeet.team1.core.item.ItemService
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
 import io.swagger.v3.oas.annotations.responses.ApiResponses
@@ -19,18 +20,18 @@ import org.springframework.web.bind.annotation.RestController
 import io.swagger.v3.oas.annotations.responses.ApiResponse as SwaggerResponse
 
 /**
- * 가져오기 API (spec `be/api-import.md` I-1 ~ I-5). 지금은 계약만 열어 두고 모두 501 이다.
- * 동작은 E3-1(I-1, I-4) · E3-7(I-2, I-3, I-5)에서 서비스 호출로 바꾼다.
+ * 가져오기 API (spec `be/api-import.md` I-1 ~ I-5).
+ * I-2 · I-3 · I-5 는 계약만 열어 두고 501 이다. E3-7 에서 서비스 호출로 바꾼다.
  */
 @Tag(name = "가져오기", description = "링크 저장, 정리 상태 목록 · 확인, 다시 정리, 오늘 남은 한도")
 @RestController
 @RequestMapping("/api/v1")
 @Suppress("UNUSED_PARAMETER")
-class ImportController {
+class ImportController(private val itemService: ItemService) {
     @Operation(
         summary = "I-1 링크 저장",
-        description = NOT_IMPLEMENTED_NOTE +
-            "새로 저장하면 201, 이미 저장한 링크면 200 alreadySaved 다(저장 개수에 세지 않는다). 지운 저장물의 링크면 새로 저장한다(201). " +
+        description =
+        "새로 저장하면 201, 이미 저장한 링크면 200 alreadySaved 다(저장 개수에 세지 않는다). 지운 저장물의 링크면 새로 저장한다(201). " +
             "판정 순서: 동의 철회(403) → 입력값(400) → 이미 저장한 링크(200) → 하루 한도(429) → 저장(201). " +
             "403 AUTH_TERMS_AGREEMENT_REQUIRED, 400 ITEM_INVALID_URL · ITEM_URL_TOO_LONG · ITEM_MEMO_TOO_LONG, " +
             "429 ITEM_SAVE_LIMIT_EXCEEDED.",
@@ -43,7 +44,11 @@ class ImportController {
     fun save(
         @Parameter(hidden = true) @CurrentMemberId memberId: Long,
         @RequestBody request: ItemSaveRequest,
-    ): ResponseEntity<ApiResponse<ItemSaveResponse>> = notImplemented("I-1")
+    ): ResponseEntity<ApiResponse<ItemSaveResponse>> {
+        val result = itemService.save(memberId, request.url, request.memo)
+        val status = if (result.alreadySaved) HttpStatus.OK else HttpStatus.CREATED
+        return ResponseEntity.status(status).body(ApiResponse(ItemSaveResponse.from(result)))
+    }
 
     @Operation(
         summary = "I-2 정리 상태 목록",
@@ -78,12 +83,12 @@ class ImportController {
 
     @Operation(
         summary = "I-4 오늘 남은 한도",
-        description = NOT_IMPLEMENTED_NOTE +
-            "입력 영역 · 저장 시트를 열 때 부른다. save.used 가 save.limit 이면 입력과 저장 버튼을 끄고, resetAt 이 지나면 다시 부른다.",
+        description =
+        "입력 영역 · 저장 시트를 열 때 부른다. save.used 가 save.limit 이면 입력과 저장 버튼을 끄고, resetAt 이 지나면 다시 부른다.",
     )
     @GetMapping("/import/limits")
     fun limits(@Parameter(hidden = true) @CurrentMemberId memberId: Long): ApiResponse<ImportLimitsResponse> =
-        notImplemented("I-4")
+        ApiResponse(ImportLimitsResponse.from(itemService.limits(memberId)))
 
     @Operation(
         summary = "I-5 정리 상태 확인",

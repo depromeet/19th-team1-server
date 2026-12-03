@@ -24,6 +24,13 @@ class FakeSavedItemRepository : SavedItemRepository {
 
     override fun findById(id: Long): SavedItem? = items[id]
 
+    override fun findActiveByUrlHash(memberId: Long, normalizedUrlHash: String): SavedItem? = items.values.firstOrNull {
+        it.memberId == memberId && it.normalizedUrlHash == normalizedUrlHash && it.deletedAt == null
+    }
+
+    override fun countCreatedSince(memberId: Long, since: Instant): Long =
+        items.values.count { it.memberId == memberId && !it.createdAt.isBefore(since) }.toLong()
+
     override fun saveAnalysisResult(id: Long, expectedVersion: Long, result: AnalysisResult, now: Instant): Int =
         update(id, { it.version == expectedVersion && it.deletedAt == null }) {
             it.copy(
@@ -116,7 +123,12 @@ class FakeSavedItemRepository : SavedItemRepository {
         memo = memo,
         confirmed = confirmedAt != null,
         bookmarked = bookmarkedAt != null,
+        originalUrl = originalUrl,
+        platformName = null,
     )
+
+    /** 테스트 확인용. 지운 것을 포함한 모든 저장물. */
+    fun all(): List<SavedItem> = items.values.toList()
 
     /** 테스트 준비용. 저장소 계약을 거치지 않고 [item] 을 그대로 넣는다. ID 가 없으면 새로 매긴다. */
     fun put(item: SavedItem): SavedItem {

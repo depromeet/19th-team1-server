@@ -121,7 +121,19 @@ class JpaSavedItemCollectionTest : StorageTest() {
         val card = savedItemRepository.findCards(MEMBER, ItemFilter.ALL, after = null, limit = 1).single()
 
         assertEquals(
-            ItemCard(id, "브런치", "https://img.example.com/1.png", Platform.YOUTUBE, NOW, "주말", true, true),
+            ItemCard(
+                itemId = id,
+                title = "브런치",
+                thumbnailUrl = "https://img.example.com/1.png",
+                platform = Platform.YOUTUBE,
+                savedAt = NOW,
+                memo = "주말",
+                confirmed = true,
+                bookmarked = true,
+                originalUrl = "https://blog.example.com/1",
+                // 화면 이름은 저장소가 아니라 서비스가 채운다.
+                platformName = null,
+            ),
             card,
         )
     }

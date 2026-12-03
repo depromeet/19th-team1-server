@@ -1,26 +1,77 @@
 package com.depromeet.team1.core.item
 
+import com.depromeet.team1.core.common.KoreanDay
 import com.depromeet.team1.core.common.error.AppException
 import com.depromeet.team1.core.common.error.CommonError
+import com.depromeet.team1.core.job.ProcessingJobService
+import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
+import java.time.Clock
 
 /**
- * 컬렉션 · 저장물 상세 API(spec `be/api-collection.md`).
+ * 가져오기 API(spec `be/api-import.md`)와 컬렉션 · 저장물 상세 API(spec `be/api-collection.md`).
  *
- * 조회(S-1 · S-2 · S-3 · S-8)는 외부 AI 로 보내지 않아 약관 동의를 검사하지 않는다(spec 공통 규칙, PRD COMMON-03).
+ * 조회(S-1 · S-2 · S-3 · S-8 · I-4)는 외부 AI 로 보내지 않아 약관 동의를 검사하지 않는다(spec 공통 규칙, PRD COMMON-03).
  */
 @Service
-class ItemService(private val savedItemRepository: SavedItemRepository) {
+class ItemService(
+    private val savedItemRepository: SavedItemRepository,
+    private val writeService: ItemWriteService,
+    private val jobService: ProcessingJobService,
+    private val limitSettings: ItemLimitSettings,
+    private val domains: RegistrableDomains,
+    private val clock: Clock,
+) {
+    /**
+     * I-1 링크 저장. 저장물과 첫 정리 작업을 커밋한 뒤 작업을 발행한다.
+     * 발행이 실패해도 저장은 성공이다. 발행하지 못한 작업은 재발행 예약 작업(`republishStale`)이 다시 보낸다.
+     */
+    fun save(memberId: Long, url: String?, memo: String?): ItemSaveResult {
+        val now = clock.instant()
+        val outcome = writeService.save(memberId, url, memo, now)
+        if (outcome is ItemSaveOutcome.Saved) publish(outcome.jobId)
+        return ItemSaveResult(
+            alreadySaved = outcome is ItemSaveOutcome.AlreadySaved,
+            card = ImportCard.of(outcome.item, domains),
+            saveLimit = ItemDailyLimit(outcome.used, limitSettings.saveDaily, KoreanDay.nextStart(now)),
+        )
+    }
+
+    /** I-4 오늘 남은 한도. 다시 정리(E3-7) · 재분류(E4-7)가 생기기 전에는 그 둘의 `used` 가 0 이다. */
+    fun limits(memberId: Long): ImportLimits {
+        val now = clock.instant()
+        val resetAt = KoreanDay.nextStart(now)
+        val saved = savedItemRepository.countCreatedSince(memberId, KoreanDay.start(now)).toInt()
+        return ImportLimits(
+            save = ItemDailyLimit(saved, limitSettings.saveDaily, resetAt),
+            retry = ItemDailyLimit(0, limitSettings.retryDaily, resetAt),
+            reclassify = ItemDailyLimit(0, limitSettings.reclassifyDaily, resetAt),
+        )
+    }
+
+    private fun publish(jobId: Long) {
+        try {
+            jobService.publish(jobId)
+        } catch (e: Exception) {
+            log.warn("저장 뒤 작업 발행 실패, 재발행에 맡긴다: jobId={}, cause={}", jobId, e.javaClass.simpleName)
+        }
+    }
+
     /** S-1 현황 카드. */
-    fun summary(memberId: Long): ItemCollectionSummary =
-        savedItemRepository.findCollectionSummary(memberId, RECENT_SIZE, UNCONFIRMED_THUMBNAIL_SIZE)
+    fun summary(memberId: Long): ItemCollectionSummary {
+        val summary = savedItemRepository.findCollectionSummary(memberId, RECENT_SIZE, UNCONFIRMED_THUMBNAIL_SIZE)
+        return summary.copy(
+            recent = summary.recent.map { it.withPlatformName(domains) },
+            latestUnconfirmed = summary.latestUnconfirmed.map { it.withPlatformName(domains) },
+        )
+    }
 
     /** S-2 목록. [cursor] 가 없으면 첫 페이지이고, 첫 페이지에만 개수를 준다. */
     fun list(memberId: Long, filter: ItemFilter, cursor: String?, size: Int): ItemCardPage {
         if (size !in 1..PAGE_MAX) throw AppException(CommonError.INVALID_INPUT, "size=$size")
         val after = cursor?.let { ItemCursor.parse(it) }
         val cards = savedItemRepository.findCards(memberId, filter, after, size + 1)
-        val items = cards.take(size)
+        val items = cards.take(size).map { it.withPlatformName(domains) }
         return ItemCardPage(
             count = if (after == null) savedItemRepository.countCards(memberId, filter) else null,
             items = items,
@@ -33,7 +84,7 @@ class ItemService(private val savedItemRepository: SavedItemRepository) {
         val item = savedItemRepository.findById(itemId)
             ?.takeIf { it.memberId == memberId && it.deletedAt == null }
             ?: throw AppException(ItemError.ITEM_NOT_FOUND, "memberId=$memberId itemId=$itemId")
-        return ItemDetail.of(item)
+        return ItemDetail.of(item, domains)
     }
 
     /** S-8 고를 수 있는 카테고리. 고정 목록을 정해진 순서로 준다. */
@@ -43,5 +94,7 @@ class ItemService(private val savedItemRepository: SavedItemRepository) {
         const val RECENT_SIZE = 4
         const val UNCONFIRMED_THUMBNAIL_SIZE = 2
         const val PAGE_MAX = 50
+
+        private val log = LoggerFactory.getLogger(ItemService::class.java)
     }
 }

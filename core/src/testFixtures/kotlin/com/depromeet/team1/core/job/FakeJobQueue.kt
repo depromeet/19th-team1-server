@@ -26,8 +26,12 @@ class FakeJobQueue : JobQueue {
     val receiveRequests: List<Int>
         @Synchronized get() = requests.toList()
 
+    /** 있으면 [publish] 가 이 예외를 던진다. 큐 장애를 흉내 낸다. */
+    var publishFailure: RuntimeException? = null
+
     @Synchronized
     override fun publish(jobId: Long) {
+        publishFailure?.let { throw it }
         published += jobId
         waiting.addLast(JobMessage(jobId, "receipt-${nextReceipt++}"))
     }

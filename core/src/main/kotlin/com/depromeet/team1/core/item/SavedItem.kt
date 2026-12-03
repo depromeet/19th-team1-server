@@ -60,7 +60,7 @@ data class SavedItem(
         const val CODE_MAX = 30
         private val HASH_PATTERN = Regex("^[0-9a-f]{64}$")
 
-        /** 저장 요청에서 만든다. 처리 상태는 PENDING, 분석 결과는 비어 있다. */
+        /** 저장 요청에서 만든다. 처리 상태는 PENDING, 분석 결과는 비어 있다. 제목은 지원하지 않는 링크의 사이트 이름만 미리 넣는다. */
         fun create(
             memberId: Long,
             originalUrl: String,
@@ -70,6 +70,8 @@ data class SavedItem(
             collectLevel: CollectLevel,
             memo: String?,
             now: Instant,
+            title: String? = null,
+            videoStartSeconds: Int? = null,
         ): SavedItem = SavedItem(
             id = null,
             memberId = memberId,
@@ -79,7 +81,7 @@ data class SavedItem(
             platform = platform,
             collectLevel = collectLevel,
             memo = memo,
-            title = null,
+            title = title,
             ogImageUrl = null,
             processStatus = ProcessStatus.PENDING,
             failCode = null,
@@ -90,7 +92,7 @@ data class SavedItem(
             promptVersion = null,
             confirmedAt = null,
             bookmarkedAt = null,
-            videoStartSeconds = null,
+            videoStartSeconds = videoStartSeconds,
             version = 0,
             createdAt = now,
             updatedAt = now,

@@ -45,6 +45,24 @@ class OpenApiDocsTest {
     }
 
     @Test
+    fun `정리 상태 카드는 메모 안내와 재분류 중 여부를 참거짓으로 보인다`() {
+        mockMvc.perform(get("/v3/api-docs"))
+            .andExpect(jsonPath("$.components.schemas.ImportCardResponse.properties.memoNeeded.type").value("boolean"))
+            .andExpect(
+                jsonPath("$.components.schemas.ImportCardResponse.properties.reclassifying.type").value("boolean"),
+            )
+    }
+
+    @Test
+    fun `정리 상태 카드 · 저장물 카드 · 상세는 화면에 보이는 플랫폼 이름을 보인다`() {
+        val schemas = "$.components.schemas"
+        mockMvc.perform(get("/v3/api-docs"))
+            .andExpect(jsonPath("$schemas.ImportCardResponse.properties.platformName").exists())
+            .andExpect(jsonPath("$schemas.ItemCardResponse.properties.platformName").exists())
+            .andExpect(jsonPath("$schemas.ItemDetailResponse.properties.platformName").exists())
+    }
+
+    @Test
     fun `S-7 카테고리 직접 고르기의 category 는 필수로 보인다`() {
         mockMvc.perform(get("/v3/api-docs"))
             .andExpect(jsonPath("$.components.schemas.ItemCategoryRequest.required", hasItem("category")))

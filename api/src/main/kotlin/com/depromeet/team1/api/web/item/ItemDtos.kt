@@ -30,8 +30,10 @@ data class ItemCardResponse(
     val title: String?,
     @Schema(description = "없으면 null(대체 이미지)")
     val thumbnailUrl: String?,
-    @Schema(description = "C 유형 카드의 플랫폼 이름에 쓴다")
+    @Schema(description = "화면에 보이는 이름은 platformName 이다")
     val platform: Platform,
+    @Schema(description = PLATFORM_NAME_DESCRIPTION + ". C 유형 카드가 보여 준다")
+    val platformName: String?,
     @Schema(description = "저장한 시각")
     val savedAt: Instant,
     @Schema(description = "없으면 null. C 유형 카드가 보여 준다")
@@ -47,6 +49,7 @@ data class ItemCardResponse(
             title = card.title,
             thumbnailUrl = card.thumbnailUrl,
             platform = card.platform,
+            platformName = null,
             savedAt = card.savedAt,
             memo = card.memo,
             confirmed = card.confirmed,
@@ -128,6 +131,8 @@ data class ItemDetailResponse(
     val title: String?,
     val thumbnailUrl: String?,
     val platform: Platform,
+    @Schema(description = PLATFORM_NAME_DESCRIPTION)
+    val platformName: String?,
     val savedAt: Instant,
     @Schema(
         description = "원문 보기로 여는 주소. 시작 시점이 있는 유튜브 영상이면 서버가 t=N(초)을 붙여서 준다. " +
@@ -163,6 +168,7 @@ data class ItemDetailResponse(
             title = detail.title,
             thumbnailUrl = detail.thumbnailUrl,
             platform = detail.platform,
+            platformName = null,
             savedAt = detail.savedAt,
             originalUrl = detail.originalUrl,
             confirmed = detail.confirmed,
@@ -238,3 +244,8 @@ data class ItemViewRequest(
     )
     val entryPath: String,
 )
+
+/** 정리 상태 카드, 저장물 카드, 상세가 같이 쓰는 platformName 설명. */
+internal const val PLATFORM_NAME_DESCRIPTION =
+    "화면에 보이는 플랫폼 이름(예: \"브런치\", \"인스타그램\", \"쿠팡\"). 서버가 주소의 도메인으로 정하고 원문에 접속하지 않는다. " +
+        "서버가 모르는 도메인이면 null 이고 platform 은 OTHER 다. 지금은 늘 null 이다(링크 저장 스토리에서 채운다)"

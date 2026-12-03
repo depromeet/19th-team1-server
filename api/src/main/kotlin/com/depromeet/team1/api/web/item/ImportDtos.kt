@@ -39,10 +39,12 @@ data class ImportCardResponse(
     val itemId: Long,
     @Schema(description = "사용자가 넣은 링크. 글이 섞여 있었으면 뽑은 링크다")
     val originalUrl: String,
-    @Schema(description = "정리 중에 먼저 채워질 수 있다. 없으면 null")
+    @Schema(description = "정리 중에 먼저 채워질 수 있다. 지원하지 않는 링크는 사이트 이름이다. 없으면 null")
     val title: String?,
-    @Schema(description = "정리하면서 바뀔 수 있다")
+    @Schema(description = "정리하면서 바뀔 수 있다. 화면에 보이는 이름은 platformName 이다")
     val platform: Platform,
+    @Schema(description = PLATFORM_NAME_DESCRIPTION)
+    val platformName: String?,
     @Schema(
         description = "PENDING 정리 전, PROCESSING 정리 중(재분류 중 포함), FAILED 정리 실패, null 칩 없음. " +
             "동의를 철회한 회원의 정리 전 · 정리 중 저장물은 PENDING 이다",
@@ -62,6 +64,16 @@ data class ImportCardResponse(
     val requestedAt: Instant,
     @Schema(description = "처음 저장한 시각")
     val savedAt: Instant,
+    @Schema(
+        description = "참이면 링크만 저장된 카드의 안내(\"링크만 저장된 자료예요. 메모를 입력해주세요.\")를 보여 준다. " +
+            "S-3 linkOnly 가 참이고 메모가 없을 때다. 메모를 쓰면 거짓이 된다",
+    )
+    val memoNeeded: Boolean,
+    @Schema(
+        description = "참이면 재분류 중이다. chip 은 PROCESSING 이고 처음 정리와는 이 값으로 나눈다. " +
+            "S-3 reclassify 가 IN_PROGRESS 일 때와 같다. 재분류 문구가 메모 안내보다 먼저다",
+    )
+    val reclassifying: Boolean,
 )
 
 @Schema(description = "하루 한도 (DailyLimit). 채팅 하루 한도와 같은 모양이다")

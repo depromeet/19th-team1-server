@@ -1,7 +1,14 @@
 package com.depromeet.team1.core.item
 
+import com.depromeet.team1.core.common.FixedClock
 import com.depromeet.team1.core.common.error.AppException
 import com.depromeet.team1.core.common.error.CommonError
+import com.depromeet.team1.core.member.AuthError
+import com.depromeet.team1.core.member.FakeMemberRepository
+import com.depromeet.team1.core.member.Member
+import com.depromeet.team1.core.member.TermsAction
+import com.depromeet.team1.core.member.TermsAgreement
+import com.depromeet.team1.core.member.TermsType
 import org.junit.jupiter.api.Test
 import java.time.Instant
 import kotlin.test.assertEquals
@@ -11,7 +18,12 @@ import kotlin.test.assertNull
 
 class ItemServiceTest {
     private val repository = FakeSavedItemRepository()
-    private val service = itemService(repository)
+    private val memberRepository = FakeMemberRepository()
+    private val service = itemService(repository, memberRepository, clock = FixedClock(NOW))
+
+    init {
+        check(memberRepository.save(agreedMember()).id == MEMBER)
+    }
 
     @Test
     fun `현황은 최근 저장물 4개와 최근 미확인 저장물 2개를 준다`() {
@@ -153,18 +165,112 @@ class ItemServiceTest {
         )
     }
 
+    @Test
+    fun `카테고리를 고르면 출처는 USER 가 되고 상세 정보는 비고 version 이 오른다`() {
+        val id = repository.put(savedItem(memberId = MEMBER).copy(categoryData = mapOf("menu" to "국밥"))).id!!
+
+        val chosen = service.chooseCategory(MEMBER, id, Category.PLACE)
+
+        assertEquals(Category.PLACE, chosen)
+        val item = assertNotNull(repository.findById(id))
+        assertEquals(Category.PLACE, item.category)
+        assertEquals(CategorySource.USER, item.categorySource)
+        assertNull(item.categoryData)
+        assertEquals(1, item.version)
+        assertEquals(NOW, item.updatedAt)
+    }
+
+    @Test
+    fun `정리 실패 저장물도 카테고리를 고를 수 있다`() {
+        val id = put(status = ProcessStatus.FAILED, category = null)
+
+        service.chooseCategory(MEMBER, id, Category.PLACE)
+
+        assertEquals(Category.PLACE, repository.findById(id)?.category)
+    }
+
+    @Test
+    fun `정리 전 · 정리 중 저장물은 카테고리를 고를 수 없다`() {
+        listOf(ProcessStatus.PENDING, ProcessStatus.PROCESSING).forEach { status ->
+            val id = put(status = status, category = null)
+
+            val error = assertFailsWith<AppException> { service.chooseCategory(MEMBER, id, Category.PLACE) }
+
+            assertEquals(ItemError.ITEM_CATEGORY_NOT_EDITABLE, error.errorCode)
+            assertNull(repository.findById(id)?.category)
+        }
+    }
+
+    @Test
+    fun `없는 · 다른 회원의 · 지운 저장물의 카테고리는 ITEM_NOT_FOUND 다`() {
+        val ids = listOf(999L, put(memberId = OTHER_MEMBER), put(deletedAt = BASE))
+
+        ids.forEach { id ->
+            val error = assertFailsWith<AppException> { service.chooseCategory(MEMBER, id, Category.PLACE) }
+
+            assertEquals(ItemError.ITEM_NOT_FOUND, error.errorCode)
+        }
+    }
+
+    @Test
+    fun `지금 카테고리와 같은 값을 고르면 아무것도 바꾸지 않는다`() {
+        val id = put(category = Category.CONTENT)
+        val before = assertNotNull(repository.findById(id))
+
+        val chosen = service.chooseCategory(MEMBER, id, Category.CONTENT)
+
+        assertEquals(Category.CONTENT, chosen)
+        assertEquals(before, repository.findById(id))
+    }
+
+    @Test
+    fun `필수 약관 동의가 남은 회원은 카테고리를 고를 수 없다`() {
+        val id = put()
+        memberRepository.appendTermsAgreements(
+            MEMBER,
+            listOf(TermsAgreement(TermsType.PRIVACY, TermsType.PRIVACY.currentVersion, TermsAction.WITHDRAWN, NOW)),
+            NOW,
+        )
+
+        val error = assertFailsWith<AppException> { service.chooseCategory(MEMBER, id, Category.PLACE) }
+
+        assertEquals(AuthError.AUTH_TERMS_AGREEMENT_REQUIRED, error.errorCode)
+        assertEquals(Category.CONTENT, repository.findById(id)?.category)
+    }
+
+    @Test
+    fun `미분류 저장물의 카테고리를 고르면 재분류 버튼이 사라진다`() {
+        val id = put(category = null)
+
+        service.chooseCategory(MEMBER, id, Category.PLACE)
+
+        assertEquals(ItemReclassifyState.HIDDEN, service.detail(MEMBER, id).reclassify)
+    }
+
     private fun put(
         memberId: Long = MEMBER,
         savedAt: Instant = BASE,
         status: ProcessStatus = ProcessStatus.DONE,
         deletedAt: Instant? = null,
+        category: Category? = Category.CONTENT,
     ): Long = repository.put(
-        savedItem(memberId = memberId, createdAt = savedAt, processStatus = status, deletedAt = deletedAt),
+        savedItem(
+            memberId = memberId,
+            createdAt = savedAt,
+            processStatus = status,
+            deletedAt = deletedAt,
+            category = category,
+        ),
     ).id!!
+
+    private fun agreedMember() = Member.create("승환", null, NOW).copy(
+        termsAgreements = TermsType.entries.map { TermsAgreement(it, it.currentVersion, TermsAction.AGREED, NOW) },
+    )
 
     companion object {
         private const val MEMBER = 1L
         private const val OTHER_MEMBER = 2L
         private val BASE = Instant.parse("2026-12-01T00:00:00Z")
+        private val NOW = Instant.parse("2026-12-03T00:00:00Z")
     }
 }

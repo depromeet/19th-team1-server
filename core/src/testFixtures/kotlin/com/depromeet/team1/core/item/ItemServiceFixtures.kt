@@ -34,5 +34,13 @@ fun itemService(
         ),
         clock,
     )
-    return ItemService(items, ItemWriteService(members, items, jobs, settings), jobService, settings, domains, clock)
+    return ItemService(
+        items,
+        ItemWriteService(members, items, jobs, settings),
+        jobService,
+        settings,
+        domains,
+        members,
+        clock,
+    )
 }

@@ -130,6 +130,28 @@ class JpaSavedItemRepositoryTest : StorageTest() {
     }
 
     @Test
+    fun `정리 실패 저장물은 카테고리를 고칠 수 있다`() {
+        val id = savedItemRepository.insert(newItem()).id
+        savedItemRepository.updateProcessStatus(id, ProcessStatus.FAILED, ItemFailReason.TEMPORARY, NOW)
+
+        val updated = savedItemRepository.changeCategory(id, Category.SHOPPING, NOW)
+
+        assertEquals(1, updated)
+        assertEquals(Category.SHOPPING, savedItemRepository.findById(id)?.category)
+    }
+
+    @Test
+    fun `삭제된 저장물은 카테고리를 고칠 수 없다`() {
+        val id = savedItemRepository.insert(newItem()).id
+        savedItemRepository.updateProcessStatus(id, ProcessStatus.DONE, null, NOW)
+        jdbcTemplate.update("update saved_item set deleted_at = now() where id = ?", id)
+
+        val updated = savedItemRepository.changeCategory(id, Category.SHOPPING, NOW)
+
+        assertEquals(0, updated)
+    }
+
+    @Test
     fun `화면 처리 상태를 바꿔도 version 은 그대로다`() {
         val id = savedItemRepository.insert(newItem()).id
 

@@ -19,6 +19,7 @@ import com.depromeet.team1.core.item.ItemRetryState
 import com.depromeet.team1.core.item.ItemService
 import com.depromeet.team1.core.item.Platform
 import com.depromeet.team1.core.item.ProcessStatus
+import com.depromeet.team1.core.member.AuthError
 import org.junit.jupiter.api.Test
 import org.mockito.BDDMockito.given
 import org.springframework.beans.factory.annotation.Autowired
@@ -258,6 +259,45 @@ class ItemControllerTest {
         mockMvc.perform(authorized(post("/api/v1/items/55/category")).json("""{"category":"MUSIC"}"""))
             .andExpect(status().isBadRequest)
             .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+    }
+
+    @Test
+    fun `S-7 카테고리를 고르면 고른 카테고리의 코드와 이름을 준다`() {
+        given(itemService.chooseCategory(42, 55, Category.PLACE)).willReturn(Category.PLACE)
+
+        mockMvc.perform(authorized(post("/api/v1/items/55/category")).json("""{"category":"PLACE"}"""))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.category.code").value("PLACE"))
+            .andExpect(jsonPath("$.data.category.name").value(Category.PLACE.displayName))
+    }
+
+    @Test
+    fun `S-7 정리 전 · 정리 중이면 409 ITEM_CATEGORY_NOT_EDITABLE 이다`() {
+        given(itemService.chooseCategory(42, 55, Category.PLACE))
+            .willThrow(AppException(ItemError.ITEM_CATEGORY_NOT_EDITABLE))
+
+        mockMvc.perform(authorized(post("/api/v1/items/55/category")).json("""{"category":"PLACE"}"""))
+            .andExpect(status().isConflict)
+            .andExpect(jsonPath("$.code").value("ITEM_CATEGORY_NOT_EDITABLE"))
+    }
+
+    @Test
+    fun `S-7 필수 약관 동의가 남았으면 403 AUTH_TERMS_AGREEMENT_REQUIRED 다`() {
+        given(itemService.chooseCategory(42, 55, Category.PLACE))
+            .willThrow(AppException(AuthError.AUTH_TERMS_AGREEMENT_REQUIRED))
+
+        mockMvc.perform(authorized(post("/api/v1/items/55/category")).json("""{"category":"PLACE"}"""))
+            .andExpect(status().isForbidden)
+            .andExpect(jsonPath("$.code").value("AUTH_TERMS_AGREEMENT_REQUIRED"))
+    }
+
+    @Test
+    fun `S-7 내 저장물이 아니면 404 ITEM_NOT_FOUND 다`() {
+        given(itemService.chooseCategory(42, 55, Category.PLACE)).willThrow(AppException(ItemError.ITEM_NOT_FOUND))
+
+        mockMvc.perform(authorized(post("/api/v1/items/55/category")).json("""{"category":"PLACE"}"""))
+            .andExpect(status().isNotFound)
+            .andExpect(jsonPath("$.code").value("ITEM_NOT_FOUND"))
     }
 
     @Test

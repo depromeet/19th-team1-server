@@ -247,6 +247,61 @@ class ItemServiceTest {
         assertEquals(ItemReclassifyState.HIDDEN, service.detail(MEMBER, id).reclassify)
     }
 
+    @Test
+    fun `저장물을 지우면 지금 시각으로 삭제 시각을 채우고 상세는 ITEM_NOT_FOUND 다`() {
+        val id = put()
+
+        service.delete(MEMBER, id)
+
+        assertEquals(NOW, repository.findById(id)?.deletedAt)
+        val error = assertFailsWith<AppException> { service.detail(MEMBER, id) }
+        assertEquals(ItemError.ITEM_NOT_FOUND, error.errorCode)
+    }
+
+    @Test
+    fun `이미 지운 내 저장물을 다시 지우면 그대로 끝난다`() {
+        val id = put(deletedAt = BASE)
+
+        service.delete(MEMBER, id)
+
+        assertEquals(BASE, repository.findById(id)?.deletedAt)
+    }
+
+    @Test
+    fun `없는 · 다른 회원의 저장물은 지울 수 없고 ITEM_NOT_FOUND 다`() {
+        val other = put(memberId = OTHER_MEMBER)
+
+        listOf(999L, other).forEach { id ->
+            val error = assertFailsWith<AppException> { service.delete(MEMBER, id) }
+
+            assertEquals(ItemError.ITEM_NOT_FOUND, error.errorCode)
+        }
+        assertNull(repository.findById(other)?.deletedAt)
+    }
+
+    @Test
+    fun `정리 중인 저장물도 지운다`() {
+        val id = put(status = ProcessStatus.PROCESSING)
+
+        service.delete(MEMBER, id)
+
+        assertEquals(NOW, repository.findById(id)?.deletedAt)
+    }
+
+    @Test
+    fun `동의를 철회해도 저장물을 지운다`() {
+        val id = put()
+        memberRepository.appendTermsAgreements(
+            MEMBER,
+            listOf(TermsAgreement(TermsType.PRIVACY, TermsType.PRIVACY.currentVersion, TermsAction.WITHDRAWN, NOW)),
+            NOW,
+        )
+
+        service.delete(MEMBER, id)
+
+        assertEquals(NOW, repository.findById(id)?.deletedAt)
+    }
+
     private fun put(
         memberId: Long = MEMBER,
         savedAt: Instant = BASE,

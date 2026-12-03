@@ -167,6 +167,25 @@ class JpaSavedItemCollectionTest : StorageTest() {
         assertNull(summary.unconfirmedLastSavedAt)
     }
 
+    @Test
+    fun `삭제한 저장물은 현황과 목록과 개수에서 빠진다`() {
+        val kept = item(bookmarkedAt = NOW)
+        val removed = item(savedAt = NOW.plusSeconds(1), bookmarkedAt = NOW)
+
+        savedItemRepository.delete(removed, NOW.plusSeconds(2))
+
+        val summary = savedItemRepository.findCollectionSummary(MEMBER, recentLimit = 4, unconfirmedLimit = 2)
+        assertEquals(1, summary.totalCount)
+        assertEquals(1, summary.unconfirmedCount)
+        assertEquals(1, summary.bookmarkedCount)
+        assertEquals(listOf(kept), summary.recent.ids())
+        assertEquals(listOf(kept), summary.latestUnconfirmed.ids())
+        for (filter in ItemFilter.entries) {
+            assertEquals(listOf(kept), savedItemRepository.findCards(MEMBER, filter, after = null, limit = 50).ids())
+            assertEquals(1, savedItemRepository.countCards(MEMBER, filter))
+        }
+    }
+
     private fun item(
         memberId: Long = MEMBER,
         savedAt: Instant = NOW,

@@ -22,6 +22,8 @@ import com.depromeet.team1.core.item.ProcessStatus
 import com.depromeet.team1.core.member.AuthError
 import org.junit.jupiter.api.Test
 import org.mockito.BDDMockito.given
+import org.mockito.BDDMockito.then
+import org.mockito.BDDMockito.willThrow
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest
 import org.springframework.context.annotation.Import
@@ -32,8 +34,10 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.ResultActions
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.content
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import java.time.Instant
@@ -296,6 +300,24 @@ class ItemControllerTest {
         given(itemService.chooseCategory(42, 55, Category.PLACE)).willThrow(AppException(ItemError.ITEM_NOT_FOUND))
 
         mockMvc.perform(authorized(post("/api/v1/items/55/category")).json("""{"category":"PLACE"}"""))
+            .andExpect(status().isNotFound)
+            .andExpect(jsonPath("$.code").value("ITEM_NOT_FOUND"))
+    }
+
+    @Test
+    fun `S-10 저장물을 지우면 204 이고 본문이 없다`() {
+        mockMvc.perform(authorized(delete("/api/v1/items/55")))
+            .andExpect(status().isNoContent)
+            .andExpect(content().string(""))
+
+        then(itemService).should().delete(42, 55)
+    }
+
+    @Test
+    fun `S-10 내 저장물이 아니면 404 ITEM_NOT_FOUND 다`() {
+        willThrow(AppException(ItemError.ITEM_NOT_FOUND)).given(itemService).delete(42, 55)
+
+        mockMvc.perform(authorized(delete("/api/v1/items/55")))
             .andExpect(status().isNotFound)
             .andExpect(jsonPath("$.code").value("ITEM_NOT_FOUND"))
     }

@@ -277,6 +277,41 @@ class JpaSavedItemRepositoryTest : StorageTest() {
         assertEquals(0, savedItemRepository.countCreatedSince(1, NOW))
     }
 
+    @Test
+    fun `저장물을 지우면 삭제 시각만 채우고 version 과 수정 시각은 그대로다`() {
+        val id = savedItemRepository.insert(newItem()).id
+        val deletedAt = NOW.plusSeconds(60)
+
+        val deleted = savedItemRepository.delete(id, deletedAt)
+
+        assertEquals(1, deleted)
+        val item = assertNotNull(savedItemRepository.findById(id))
+        assertEquals(deletedAt, item.deletedAt)
+        assertEquals(0, item.version)
+        assertEquals(NOW, item.updatedAt)
+    }
+
+    @Test
+    fun `저장물을 지우면 임베딩 행도 지운다`() {
+        val id = savedItemRepository.insert(newItem()).id
+        savedItemRepository.saveEmbedding(SavedItemEmbedding(id, 1, floatArrayOf(1f), "embed-model", 0, NOW))
+
+        savedItemRepository.delete(id, NOW)
+
+        assertNull(savedItemRepository.findEmbedding(id))
+    }
+
+    @Test
+    fun `이미 지운 저장물은 다시 지우지 않는다`() {
+        val id = savedItemRepository.insert(newItem()).id
+        savedItemRepository.delete(id, NOW)
+
+        val deleted = savedItemRepository.delete(id, NOW.plusSeconds(60))
+
+        assertEquals(0, deleted)
+        assertEquals(NOW, savedItemRepository.findById(id)?.deletedAt)
+    }
+
     private fun newItem(memberId: Long = 1, createdAt: Instant = NOW, hash: String = "a".repeat(64)): SavedItem =
         SavedItem.create(
             memberId = memberId,

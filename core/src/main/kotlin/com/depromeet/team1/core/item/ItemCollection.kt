@@ -4,7 +4,10 @@ import java.time.Instant
 
 // 컬렉션 조회 모델. 컬렉션에는 정리가 끝났고(DONE) 지우지 않은 내 저장물만 들어간다(spec `be/api-collection.md` 2절).
 
-/** 저장물 카드 하나. 카테고리와 원문 주소는 넣지 않는다. */
+/**
+ * 저장물 카드 하나. 카테고리는 넣지 않는다. 원문 주소는 플랫폼 이름을 정하는 데만 쓰고 응답에 넣지 않는다.
+ * 저장소는 [platformName] 을 null 로 주고, 서비스가 [withPlatformName] 으로 채운다. 등록 도메인 계산이 경계 인터페이스라서다.
+ */
 data class ItemCard(
     val itemId: Long,
     val title: String?,
@@ -15,8 +18,14 @@ data class ItemCard(
     /** 원문을 연 적이 있다. 거짓이면 "미확인". */
     val confirmed: Boolean,
     val bookmarked: Boolean,
+    val originalUrl: String,
+    val platformName: String?,
 ) {
     val cardType: ItemCardType get() = ItemCardType.of(title, thumbnailUrl)
+
+    /** 원문 주소로 정한 화면 이름([LinkSites.platformName])을 채운 카드. */
+    fun withPlatformName(domains: RegistrableDomains): ItemCard =
+        copy(platformName = LinkSites.platformName(originalUrl, domains))
 }
 
 /** 현황 카드(S-1). 모든 값을 같은 시점에 읽는다. */

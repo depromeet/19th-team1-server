@@ -76,6 +76,7 @@ class ItemControllerTest {
             .andExpect(jsonPath("$.data.recent[0].title").value("브런치"))
             .andExpect(jsonPath("$.data.recent[0].thumbnailUrl").value("https://img.example.com/55.png"))
             .andExpect(jsonPath("$.data.recent[0].platform").value("NOTION"))
+            .andExpect(jsonPath("$.data.recent[0].platformName").value("노션"))
             .andExpect(jsonPath("$.data.recent[0].savedAt").value("2026-12-12T03:00:00Z"))
             .andExpect(jsonPath("$.data.recent[0].memo").value("주말"))
             .andExpect(jsonPath("$.data.recent[0].confirmed").value(false))
@@ -140,6 +141,7 @@ class ItemControllerTest {
                 title = "주말 브런치 맛집 정리",
                 thumbnailUrl = null,
                 platform = Platform.YOUTUBE,
+                platformName = "유튜브",
                 savedAt = SAVED_AT,
                 originalUrl = "https://www.youtube.com/watch?v=abc123&t=90",
                 confirmed = false,
@@ -160,6 +162,7 @@ class ItemControllerTest {
             .andExpect(jsonPath("$.data.title").value("주말 브런치 맛집 정리"))
             .andExpect(jsonPath("$.data.thumbnailUrl").value(null as Any?))
             .andExpect(jsonPath("$.data.platform").value("YOUTUBE"))
+            .andExpect(jsonPath("$.data.platformName").value("유튜브"))
             .andExpect(jsonPath("$.data.savedAt").value("2026-12-12T03:00:00Z"))
             .andExpect(jsonPath("$.data.originalUrl").value("https://www.youtube.com/watch?v=abc123&t=90"))
             .andExpect(jsonPath("$.data.confirmed").value(false))
@@ -271,13 +274,25 @@ class ItemControllerTest {
     }
 
     private fun card(id: Long, title: String? = "브런치", thumbnailUrl: String? = "https://img.example.com/$id.png") =
-        ItemCard(id, title, thumbnailUrl, Platform.NOTION, SAVED_AT, "주말", confirmed = false, bookmarked = true)
+        ItemCard(
+            id,
+            title,
+            thumbnailUrl,
+            Platform.NOTION,
+            SAVED_AT,
+            "주말",
+            confirmed = false,
+            bookmarked = true,
+            originalUrl = "https://www.notion.so/$id",
+            platformName = "노션",
+        )
 
     private fun detail(category: Category?) = ItemDetail(
         itemId = 55,
         title = "제목",
         thumbnailUrl = null,
         platform = Platform.BLOG,
+        platformName = "example",
         savedAt = SAVED_AT,
         originalUrl = "https://blog.example.com/1",
         confirmed = false,

@@ -6,6 +6,7 @@ import com.depromeet.team1.core.item.FetchMiss
 import com.depromeet.team1.core.item.FetchedLink
 import com.depromeet.team1.core.item.LinkContentFetcher
 import com.depromeet.team1.core.item.LinkError
+import com.depromeet.team1.core.item.LinkSites
 import com.depromeet.team1.core.item.Platform
 import com.depromeet.team1.core.item.SavedItem
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
@@ -38,7 +39,6 @@ import org.springframework.web.client.ResourceAccessException
 import org.springframework.web.client.RestClient
 import org.springframework.web.client.RestClientException
 import org.springframework.web.client.RestClientResponseException
-import org.springframework.web.util.UriComponents
 import org.springframework.web.util.UriComponentsBuilder
 import org.springframework.web.util.UriUtils
 import tools.jackson.core.JacksonException
@@ -160,13 +160,9 @@ class HttpLinkContentFetcher(
         }
         // 호스트는 대소문자를 가리지 않고, 끝의 점(`musinsa.com.`)은 같은 호스트다.
         val host = uri.host?.lowercase()?.removeSuffix(".").orEmpty()
-        val platform = when {
-            host == YOUTUBE_SHORT_HOST || host.isUnder(YOUTUBE_DOMAINS) -> Platform.YOUTUBE
-            host.isUnder(BLOG_DOMAINS) -> Platform.BLOG
-            host.isUnder(NOTION_DOMAINS) -> Platform.NOTION
-            else -> Platform.OTHER
-        }
-        if (host.isUnder(NOT_REQUESTED_DOMAINS)) return notRequested(url, Platform.OTHER)
+        // 도메인 표는 저장과 함께 쓰려고 core 의 [LinkSites] 에 둔다.
+        val platform = LinkSites.platformOf(host)
+        if (LinkSites.isNotRequested(host)) return notRequested(url, Platform.OTHER)
         // 요청하는 경로(유튜브, 웹 페이지)로 보내기 전에 주소 형태를 검사한다. 쓸 수 없는 글자가 들어 있어 주소로 읽히지 않는 주소도 요청하지 않는다.
         val parsed = try {
             URI.create(url)
@@ -176,11 +172,11 @@ class HttpLinkContentFetcher(
         if (parsed?.isAllowedForm() != true) return missed(url, platform, FetchMiss.UNSAFE_ADDRESS)
         if (platform == Platform.YOUTUBE) {
             // 유튜브는 oEmbed 만 쓴다. 영상이 아닌 주소(채널, 재생목록 등)는 페이지를 요청하지 않는다.
-            val videoId = youtubeVideoId(uri, host) ?: return notRequested(url, Platform.YOUTUBE)
+            val videoId = LinkSites.youtubeVideoId(url) ?: return notRequested(url, Platform.YOUTUBE)
             return fetchYouTubeVideo(url, videoId)
         }
         // 네이버 모바일 주소로 바꾼 결과가 이 링크에서 이미 요청한 주소면 바꾸지 않는다. 바꾸면 같은 요청과 같은 응답이 되풀이된다.
-        val pageUrl = naverBlogMobileUrl(uri, host)?.takeUnless { it in requestedBefore } ?: url
+        val pageUrl = LinkSites.naverBlogMobileUrl(url)?.takeUnless { it in requestedBefore } ?: url
         return fetchWebPage(pageUrl, platform, requestedBefore)
     }
 
@@ -365,46 +361,6 @@ class HttpLinkContentFetcher(
             miss = null,
         )
     }
-
-    private companion object {
-        /** 요청하지 않는 곳. 약관이나 봇 차단 때문에 요청하지 않는다. 도메인과 그 하위 도메인을 모두 막는다. */
-        val NOT_REQUESTED_DOMAINS = setOf(
-            // SNS
-            "instagram.com",
-            "x.com",
-            "twitter.com",
-            "pinterest.com",
-            "pinterest.co.kr",
-            "facebook.com",
-            "threads.net",
-            "threads.com",
-            "tiktok.com",
-            // 지도
-            "map.kakao.com",
-            "map.naver.com",
-            // 쇼핑·선물
-            "gift.kakao.com",
-            "coupang.com",
-            "smartstore.naver.com",
-            "musinsa.com",
-            "29cm.co.kr",
-            "ohou.se",
-            // 뉴스
-            "news.naver.com",
-            // 클로드 아티팩트·대화 공유. PRD 가져오기의 '지원하지 않는 링크'(12/2 논의)
-            "claude.ai",
-            "claude.site",
-        )
-
-        /** 블로그. 도메인과 그 하위 도메인이 BLOG 다. 목록에 없어도 페이지가 JSON-LD 로 블로그라고 밝히면 BLOG 다. */
-        val BLOG_DOMAINS = setOf(NAVER_BLOG_HOST, TISTORY_HOST, VELOG_HOST, "brunch.co.kr", "medium.com")
-
-        /** 노션. 공개 페이지(`*.notion.site`)와 노션 앱 주소다. */
-        val NOTION_DOMAINS = setOf("notion.site", "notion.so", "app.notion.com")
-
-        /** 유튜브. 도메인과 그 하위 도메인, 그리고 단축 주소 호스트(`youtu.be`)가 YOUTUBE 다. */
-        val YOUTUBE_DOMAINS = setOf("youtube.com", "youtube-nocookie.com")
-    }
 }
 
 /**
@@ -437,9 +393,6 @@ private fun HttpStatusCode.toLinkError(): LinkError? = when {
     isError -> LinkError.LINK_UNAVAILABLE
     else -> null
 }
-
-/** 호스트가 [domains] 의 도메인이거나 그 하위 도메인인지. */
-private fun String.isUnder(domains: Set<String>): Boolean = domains.any { this == it || endsWith(".$it") }
 
 /** 비공개 노션 페이지의 결과. 주소의 제목 조각만 제목으로 쓴다. */
 private fun privateNotion(url: String) = FetchedLink(
@@ -773,46 +726,6 @@ private fun Document.meta(attribute: String, value: String): String? =
     selectFirst("meta[$attribute=$value]")?.attr("content")?.ifBlank { null }
 
 /**
- * 네이버 블로그 글 주소를 모바일 주소(`m.blog.naver.com/{blogId}/{logNo}`)로 바꾼다.
- * PC 주소의 HTML 은 본문을 iframe 안에 둬서 모바일 주소로 받는다. 글 주소가 아니면 null 이다.
- */
-private fun naverBlogMobileUrl(uri: UriComponents, host: String): String? {
-    if (host != NAVER_BLOG_HOST && host != NAVER_BLOG_MOBILE_HOST) return null
-    val segments = uri.pathSegments
-    val query = uri.queryParams
-    val first = segments.firstOrNull()
-    val (blogId, logNo) = when {
-        // 글 보기·글 목록 화면(`PostView.naver?blogId=&logNo=`). 다른 `.naver`·`.nhn` 화면은 글 주소가 아니다.
-        first != null && first.isNaverPage() ->
-            if (first.substringBeforeLast('.') in
-                NAVER_BLOG_POST_PAGES
-            ) {
-                query.getFirst("blogId") to query.getFirst("logNo")
-            } else {
-                return null
-            }
-        // 옛 공유 주소 `/{blogId}?Redirect=Log&logNo={logNo}`
-        segments.size == 1 && query.getFirst("Redirect") == "Log" -> segments[0] to query.getFirst("logNo")
-        segments.size == 2 -> segments[0] to segments[1]
-        else -> return null
-    }
-    if (blogId == null ||
-        !NAVER_BLOG_ID.matches(blogId) ||
-        logNo.isNullOrEmpty() ||
-        !logNo.all { it in '0'..'9' }
-    ) {
-        return null
-    }
-    return UriComponentsBuilder.newInstance()
-        .scheme(uri.scheme)
-        .host(NAVER_BLOG_MOBILE_HOST)
-        .port(uri.port)
-        .pathSegment(blogId, logNo)
-        .build()
-        .toUriString()
-}
-
-/**
  * 블로그 주소에 든 계정. 네이버 블로그 `/{blogId}/{logNo}`, 벨로그 `/@{아이디}/…`, 티스토리 `{하위 도메인}.tistory.com` 이다.
  * 그 밖의 주소면 null 이다. 페이지에 meta author 가 없을 때 작성자로 쓴다.
  */
@@ -821,61 +734,20 @@ private fun accountInUrl(url: String): String? {
     val host = uri.host?.lowercase()?.removeSuffix(".") ?: return null
     val first = uri.pathSegments.firstOrNull()
     return when {
-        host == NAVER_BLOG_HOST || host == NAVER_BLOG_MOBILE_HOST ->
-            first?.takeIf { uri.pathSegments.size == 2 && NAVER_BLOG_ID.matches(it) }
-        host == VELOG_HOST -> first?.takeIf { it.startsWith("@") }?.removePrefix("@")?.ifBlank { null }
+        host == LinkSites.NAVER_BLOG_HOST || host == LinkSites.NAVER_BLOG_MOBILE_HOST ->
+            first?.takeIf { uri.pathSegments.size == 2 && LinkSites.NAVER_BLOG_ID.matches(it) }
+        host == LinkSites.VELOG_HOST -> first?.takeIf { it.startsWith("@") }?.removePrefix("@")?.ifBlank { null }
         host.endsWith(TISTORY_SUFFIX) -> host.removeSuffix(TISTORY_SUFFIX).takeIf { '.' !in it && it != "www" }
         else -> null
     }
 }
 
-private const val VELOG_HOST = "velog.io"
-
-private const val TISTORY_HOST = "tistory.com"
-
-private const val TISTORY_SUFFIX = ".$TISTORY_HOST"
-
-/** 유튜브 주소에서 영상 ID 를 뽑는다. watch·youtu.be·shorts·live·embed·v 형태를 받고, 영상이 아니면 null 이다. */
-private fun youtubeVideoId(uri: UriComponents, host: String): String? {
-    val segments = uri.pathSegments
-    val candidate = if (host == YOUTUBE_SHORT_HOST) {
-        segments.firstOrNull()
-    } else {
-        when (segments.firstOrNull()) {
-            "watch" -> uri.queryParams.getFirst("v")
-            // 옛 임베드 주소는 `?` 없이 `/v/{id}&hl=en` 처럼 경로 뒤에 `&` 로 값을 붙인다. youtu.be 는 이 형태가 없어 자르지 않는다.
-            "shorts", "live", "embed", "v" -> segments.getOrNull(1)?.substringBefore('&')
-            else -> null
-        }
-    }
-    return candidate?.takeIf { YOUTUBE_VIDEO_ID.matches(it) && it !in YOUTUBE_NON_VIDEO_EMBEDS }
-}
-
-/** 영상 ID 자리에 오지만 영상이 아닌 임베드 경로. 재생목록(`videoseries`)과 채널 라이브(`live_stream`)다. 둘 다 11자다. */
-private val YOUTUBE_NON_VIDEO_EMBEDS = setOf("videoseries", "live_stream")
-
-/** 유튜브 영상 ID 는 영문·숫자·`_`·`-` 11자다. */
-private val YOUTUBE_VIDEO_ID = Regex("[A-Za-z0-9_-]{11}")
-
-private const val YOUTUBE_SHORT_HOST = "youtu.be"
-
-private const val NAVER_BLOG_HOST = "blog.naver.com"
-
-private const val NAVER_BLOG_MOBILE_HOST = "m.blog.naver.com"
-
-/** 쿼리의 `logNo` 로 글 하나를 가리키는 네이버 블로그 화면. 확장자(`.naver`, 옛 공유 링크의 `.nhn`)는 뗀 이름이다. */
-private val NAVER_BLOG_POST_PAGES = setOf("PostView", "PostList")
+private const val TISTORY_SUFFIX = ".${LinkSites.TISTORY_HOST}"
 
 private val WEB_SCHEMES = setOf("http", "https")
 
 /** 생략한 포트(-1)는 스킴의 기본 포트다. */
 private val WEB_PORTS = setOf(-1, 80, 443)
-
-/** 네이버 블로그 아이디. 쿼리에서 온 값은 `/`·`?` 가 섞일 수 있어 이 형태일 때만 주소에 넣는다. */
-private val NAVER_BLOG_ID = Regex("[A-Za-z0-9_-]+")
-
-/** 네이버 화면 경로(`PostView.naver`, `PostList.nhn` 등)인지. */
-private fun String.isNaverPage(): Boolean = endsWith(".naver") || endsWith(".nhn")
 
 @JsonIgnoreProperties(ignoreUnknown = true)
 private data class YouTubeOembed(

@@ -49,7 +49,7 @@ data class ItemCardResponse(
             title = card.title,
             thumbnailUrl = card.thumbnailUrl,
             platform = card.platform,
-            platformName = null,
+            platformName = card.platformName,
             savedAt = card.savedAt,
             memo = card.memo,
             confirmed = card.confirmed,
@@ -168,7 +168,7 @@ data class ItemDetailResponse(
             title = detail.title,
             thumbnailUrl = detail.thumbnailUrl,
             platform = detail.platform,
-            platformName = null,
+            platformName = detail.platformName,
             savedAt = detail.savedAt,
             originalUrl = detail.originalUrl,
             confirmed = detail.confirmed,
@@ -248,4 +248,7 @@ data class ItemViewRequest(
 /** 정리 상태 카드, 저장물 카드, 상세가 같이 쓰는 platformName 설명. */
 internal const val PLATFORM_NAME_DESCRIPTION =
     "화면에 보이는 플랫폼 이름(예: \"브런치\", \"인스타그램\", \"쿠팡\"). 서버가 주소의 도메인으로 정하고 원문에 접속하지 않는다. " +
-        "서버가 모르는 도메인이면 null 이고 platform 은 OTHER 다. 지금은 늘 null 이다(링크 저장 스토리에서 채운다)"
+        "서버의 표에 없는 도메인이면 등록 도메인의 이름 부분을 주고(예: blog.example.co.kr → \"example\") platform 은 OTHER 다. " +
+        "표의 도메인을 흉내 낸 주소는 실제 주인의 이름이다(coupang.com.evil.xyz → \"evil\"). " +
+        "이름 부분이 표의 사이트와 같은데 표에 없는 도메인은 접미사까지 준다(coupang.shop → \"coupang.shop\"). " +
+        "IP 주소처럼 도메인이 없는 주소는 null 이다"

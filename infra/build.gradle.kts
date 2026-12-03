@@ -24,6 +24,8 @@ dependencies {
     implementation(libs.jsoup)
     // 링크 수집기의 robots.txt 규칙 해석
     implementation(libs.crawler.commons)
+    // 저장물 화면 이름의 등록 도메인 계산(Public Suffix List). core 의 RegistrableDomains 구현만 쓴다.
+    implementation(libs.guava)
     // 링크 수집기의 웹 페이지 요청. 연결할 IP 를 정하는 DNS 해석기를 바꿔 끼울 수 있다.
     implementation("org.apache.httpcomponents.client5:httpclient5")
 

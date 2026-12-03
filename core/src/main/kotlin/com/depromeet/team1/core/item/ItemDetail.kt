@@ -8,6 +8,8 @@ data class ItemDetail(
     val title: String?,
     val thumbnailUrl: String?,
     val platform: Platform,
+    /** 화면에 보이는 플랫폼 이름. 사용자가 넣은 주소의 도메인으로 정한다([LinkSites.platformName], 표에 없으면 등록 도메인). */
+    val platformName: String?,
     val savedAt: Instant,
     /** 원문 보기로 여는 주소. 유튜브 시작 시점을 붙인 값이다. */
     val originalUrl: String,
@@ -22,7 +24,7 @@ data class ItemDetail(
     val reclassify: ItemReclassifyState,
 ) {
     companion object {
-        fun of(item: SavedItem): ItemDetail {
+        fun of(item: SavedItem, domains: RegistrableDomains): ItemDetail {
             val failReason = when (item.processStatus) {
                 // 원인이 기록되지 않은 정리 실패는 일시적 오류로 본다.
                 ProcessStatus.FAILED -> item.failCode ?: ItemFailReason.TEMPORARY
@@ -33,6 +35,7 @@ data class ItemDetail(
                 title = item.title,
                 thumbnailUrl = item.ogImageUrl,
                 platform = item.platform,
+                platformName = LinkSites.platformName(item.originalUrl, domains),
                 savedAt = item.createdAt,
                 originalUrl = OriginalUrl.withStart(item.originalUrl, item.platform, item.videoStartSeconds),
                 confirmed = item.confirmedAt != null,

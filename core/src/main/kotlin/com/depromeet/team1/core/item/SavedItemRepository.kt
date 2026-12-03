@@ -12,6 +12,12 @@ interface SavedItemRepository {
      */
     fun findById(id: Long): SavedItem?
 
+    /** 회원이 저장한, 지우지 않은 같은 링크(URL 해시). 없으면 null. */
+    fun findActiveByUrlHash(memberId: Long, normalizedUrlHash: String): SavedItem?
+
+    /** 회원이 [since] 이후에 만든 저장물 수. 지운 저장물도 센다(하루 저장 한도). */
+    fun countCreatedSince(memberId: Long, since: Instant): Long
+
     /**
      * 작업 시작 때 읽은 [expectedVersion] 이 그대로이고 삭제되지 않았을 때만 결과를 반영하고 version 을 올린다.
      * 갱신한 행 수(0 또는 1)를 돌려준다. 0 이면 다시 읽어 판단한다.

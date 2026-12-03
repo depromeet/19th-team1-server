@@ -11,7 +11,7 @@ import kotlin.test.assertNull
 
 class ItemServiceTest {
     private val repository = FakeSavedItemRepository()
-    private val service = ItemService(repository)
+    private val service = itemService(repository)
 
     @Test
     fun `현황은 최근 저장물 4개와 최근 미확인 저장물 2개를 준다`() {
@@ -22,6 +22,32 @@ class ItemServiceTest {
         assertEquals(6, summary.totalCount)
         assertEquals(ids.subList(0, 4), summary.recent.map { it.itemId })
         assertEquals(ids.subList(0, 2), summary.latestUnconfirmed.map { it.itemId })
+    }
+
+    @Test
+    fun `현황 카드에 원문 주소의 도메인으로 플랫폼 이름을 채운다`() {
+        put()
+
+        val summary = service.summary(MEMBER)
+
+        assertEquals(listOf("example"), summary.recent.map { it.platformName })
+        assertEquals(listOf("example"), summary.latestUnconfirmed.map { it.platformName })
+    }
+
+    @Test
+    fun `목록 카드에 원문 주소의 도메인으로 플랫폼 이름을 채운다`() {
+        put()
+
+        val page = service.list(MEMBER, ItemFilter.ALL, cursor = null, size = 20)
+
+        assertEquals(listOf("example"), page.items.map { it.platformName })
+    }
+
+    @Test
+    fun `상세에 원문 주소의 도메인으로 플랫폼 이름을 채운다`() {
+        val id = put()
+
+        assertEquals("example", service.detail(MEMBER, id).platformName)
     }
 
     @Test

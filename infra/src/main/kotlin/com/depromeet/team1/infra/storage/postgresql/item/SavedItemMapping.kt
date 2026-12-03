@@ -1,5 +1,6 @@
 package com.depromeet.team1.infra.storage.postgresql.item
 
+import com.depromeet.team1.core.item.ItemCard
 import com.depromeet.team1.core.item.SavedItem
 import com.depromeet.team1.core.item.SavedItemEmbedding
 import com.depromeet.team1.core.item.SavedItemKeyword
@@ -31,6 +32,17 @@ internal fun SavedItemJpaEntity.toDomain() = SavedItem(
     createdAt = createdAt,
     updatedAt = updatedAt,
     deletedAt = deletedAt,
+)
+
+internal fun SavedItemJpaEntity.toCard() = ItemCard(
+    itemId = checkNotNull(id),
+    title = title,
+    thumbnailUrl = ogImageUrl,
+    platform = platform,
+    savedAt = createdAt,
+    memo = memo,
+    confirmed = confirmedAt != null,
+    bookmarked = bookmarkedAt != null,
 )
 
 internal fun SavedItemKeywordJpaEntity.toDomain() = SavedItemKeyword(

@@ -1,0 +1,138 @@
+package com.depromeet.team1.core.item
+
+import java.time.Instant
+
+/**
+ * 메모리에 저장하는 [SavedItemRepository]. 실제 구현(JpaSavedItemRepository)의 번호 발급, 부분 유일 제약(회원 · URL 해시,
+ * 지우지 않은 것), 조건부 UPDATE 의 조건과 갱신 행 수를 따른다.
+ */
+class FakeSavedItemRepository : SavedItemRepository {
+    private val items = linkedMapOf<Long, SavedItem>()
+    private val keywords = mutableMapOf<Long, List<SavedItemKeyword>>()
+    private val embeddings = mutableMapOf<Long, SavedItemEmbedding>()
+    private var nextId = 1L
+
+    override fun insert(item: SavedItem): SavedItemInsertResult {
+        require(item.id == null && item.category == null && item.categoryData == null) { "새 저장물만 삽입한다" }
+        items.values.firstOrNull {
+            it.memberId == item.memberId && it.normalizedUrlHash == item.normalizedUrlHash && it.deletedAt == null
+        }?.let { return SavedItemInsertResult.AlreadySaved(it.id!!) }
+        val saved = item.copy(id = nextId++, version = 0, updatedAt = item.createdAt)
+        items[saved.id!!] = saved
+        return SavedItemInsertResult.Inserted(saved.id)
+    }
+
+    override fun findById(id: Long): SavedItem? = items[id]
+
+    override fun saveAnalysisResult(id: Long, expectedVersion: Long, result: AnalysisResult, now: Instant): Int =
+        update(id, { it.version == expectedVersion && it.deletedAt == null }) {
+            it.copy(
+                title = result.title,
+                ogImageUrl = result.ogImageUrl,
+                platform = result.platform,
+                collectLevel = result.collectLevel,
+                category = result.category,
+                categorySource = result.categorySource,
+                summary = result.summary,
+                categoryData = result.categoryData,
+                promptVersion = result.promptVersion,
+                version = it.version + 1,
+                updatedAt = now,
+            )
+        }
+
+    override fun changeCategory(id: Long, category: Category, now: Instant): Int =
+        update(id, { it.deletedAt == null && it.processStatus in CATEGORY_CHANGEABLE }) {
+            it.copy(
+                category = category,
+                categorySource = CategorySource.USER,
+                categoryData = null,
+                version = it.version + 1,
+                updatedAt = now,
+            )
+        }
+
+    override fun updateProcessStatus(id: Long, status: ProcessStatus, failCode: ItemFailReason?, now: Instant): Int =
+        update(id, { it.deletedAt == null }) { it.copy(processStatus = status, failCode = failCode, updatedAt = now) }
+
+    override fun replaceKeywords(savedItemId: Long, keywords: List<String>, now: Instant): List<SavedItemKeyword> {
+        val replaced = keywords.distinct().mapIndexed { index, keyword ->
+            SavedItemKeyword(savedItemId, keyword, index, now)
+        }
+        this.keywords[savedItemId] = replaced
+        return replaced
+    }
+
+    override fun findKeywords(savedItemId: Long): List<SavedItemKeyword> = keywords[savedItemId].orEmpty()
+
+    override fun saveEmbedding(embedding: SavedItemEmbedding): Boolean {
+        val existing = embeddings[embedding.savedItemId]
+        if (existing != null && existing.savedItemVersion >= embedding.savedItemVersion) return false
+        embeddings[embedding.savedItemId] = embedding
+        return true
+    }
+
+    override fun findEmbedding(savedItemId: Long): SavedItemEmbedding? = embeddings[savedItemId]
+
+    override fun findCollectionSummary(memberId: Long, recentLimit: Int, unconfirmedLimit: Int): ItemCollectionSummary =
+        ItemCollectionSummary(
+            totalCount = countCards(memberId, ItemFilter.ALL),
+            unconfirmedCount = countCards(memberId, ItemFilter.UNCONFIRMED),
+            bookmarkedCount = countCards(memberId, ItemFilter.BOOKMARKED),
+            recent = findCards(memberId, ItemFilter.ALL, after = null, limit = recentLimit),
+            latestUnconfirmed = findCards(memberId, ItemFilter.UNCONFIRMED, after = null, limit = unconfirmedLimit),
+        )
+
+    override fun findCards(memberId: Long, filter: ItemFilter, after: ItemCursor?, limit: Int): List<ItemCard> =
+        collection(memberId, filter)
+            .filter {
+                after == null ||
+                    it.createdAt < after.savedAt ||
+                    (it.createdAt == after.savedAt && it.id!! < after.id)
+            }
+            .take(limit)
+            .map { it.toCard() }
+
+    override fun countCards(memberId: Long, filter: ItemFilter): Long = collection(memberId, filter).size.toLong()
+
+    /** 실제 구현과 같은 컬렉션 기준(DONE, 지우지 않음, 회원)과 순서(저장 시각, ID 내림차순). */
+    private fun collection(memberId: Long, filter: ItemFilter): List<SavedItem> = items.values
+        .filter { it.memberId == memberId && it.deletedAt == null && it.processStatus == ProcessStatus.DONE }
+        .filter {
+            when (filter) {
+                ItemFilter.ALL -> true
+                ItemFilter.UNCONFIRMED -> it.confirmedAt == null
+                ItemFilter.BOOKMARKED -> it.bookmarkedAt != null
+            }
+        }
+        .sortedWith(compareByDescending<SavedItem> { it.createdAt }.thenByDescending { it.id })
+
+    private fun SavedItem.toCard() = ItemCard(
+        itemId = id!!,
+        title = title,
+        thumbnailUrl = ogImageUrl,
+        platform = platform,
+        savedAt = createdAt,
+        memo = memo,
+        confirmed = confirmedAt != null,
+        bookmarked = bookmarkedAt != null,
+    )
+
+    /** 테스트 준비용. 저장소 계약을 거치지 않고 [item] 을 그대로 넣는다. ID 가 없으면 새로 매긴다. */
+    fun put(item: SavedItem): SavedItem {
+        val saved = item.copy(id = item.id ?: nextId++)
+        nextId = maxOf(nextId, saved.id!! + 1)
+        items[saved.id] = saved
+        return saved
+    }
+
+    private fun update(id: Long, condition: (SavedItem) -> Boolean, change: (SavedItem) -> SavedItem): Int {
+        val item = items[id]?.takeIf(condition) ?: return 0
+        items[id] = change(item)
+        return 1
+    }
+
+    companion object {
+        private val CATEGORY_CHANGEABLE = setOf(ProcessStatus.DONE, ProcessStatus.FAILED)
+    }
+}

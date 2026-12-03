@@ -1,6 +1,14 @@
 package com.depromeet.team1.api.web.item
 
 import com.depromeet.team1.core.item.Category
+import com.depromeet.team1.core.item.ItemCard
+import com.depromeet.team1.core.item.ItemCardPage
+import com.depromeet.team1.core.item.ItemCardType
+import com.depromeet.team1.core.item.ItemCollectionSummary
+import com.depromeet.team1.core.item.ItemDetail
+import com.depromeet.team1.core.item.ItemFailReason
+import com.depromeet.team1.core.item.ItemReclassifyState
+import com.depromeet.team1.core.item.ItemRetryState
 import com.depromeet.team1.core.item.Platform
 import com.depromeet.team1.core.item.ProcessStatus
 import com.fasterxml.jackson.annotation.JsonProperty
@@ -8,67 +16,24 @@ import io.swagger.v3.oas.annotations.media.ArraySchema
 import io.swagger.v3.oas.annotations.media.Schema
 import java.time.Instant
 
-// 컬렉션 · 저장물 상세 API(spec `be/api-collection.md`)의 요청 · 응답 모양. 동작은 E3-2 ~ E3-6 · E4-7에서 채운다.
-
-/** S-2 목록의 필터. 세 목록 모두 저장한 시각 순이다. */
-enum class ItemFilter { ALL, UNCONFIRMED, BOOKMARKED }
-
-/** 저장물 카드 유형 (PRD 4-3). 서버가 정한다. */
-enum class ItemCardType {
-    /** 제목 + 썸네일 */
-    A,
-
-    /** 제목만 */
-    B,
-
-    /** 제목 없음(링크만). S-3 linkOnly 와 같은 기준 */
-    C,
-}
-
-/** S-3 [다시 정리하기] 버튼 상태. 위에 있는 값이 먼저다. */
-enum class ItemRetryState {
-    /** 버튼 없음: 정리 실패가 아님, 원문 접근 제한(ACCESS_DENIED) */
-    HIDDEN,
-
-    /** 비활성과 이유: 하루 한도 초과(DAILY_LIMIT)로 실패한 날. 한국 시간 자정에 풀린다 */
-    WAIT_NEXT_DAY,
-
-    /** 비활성과 이유: 오늘 다시 정리 5번을 다 씀 */
-    LIMIT_REACHED,
-
-    /** 누를 수 있음: 일시적 오류, 하루 한도 초과로 실패하고 날이 지남 */
-    AVAILABLE,
-}
-
-/** S-3 재분류 버튼 상태. 위에 있는 값이 먼저다. */
-enum class ItemReclassifyState {
-    /** 버튼 없음: 카테고리를 직접 고름, AI 가 분류함, 정리 실패 */
-    HIDDEN,
-
-    /** 비활성과 안내: 정리 전 · 정리 중 */
-    NOT_READY,
-
-    /** 로딩 "분류 중", 비활성: 재분류 중 */
-    IN_PROGRESS,
-
-    /** 비활성과 이유: 오늘 재분류 5번을 다 씀 */
-    LIMIT_REACHED,
-
-    /** 누를 수 있음: 정리가 끝난 미분류 저장물('링크만' 포함) */
-    AVAILABLE,
-}
+// 컬렉션 · 저장물 상세 API(spec `be/api-collection.md`)의 요청 · 응답 모양과 조회 모델에서 바꾸는 함수.
 
 @Schema(description = "저장물 카드 (ItemCard). 카테고리와 원문 주소는 넣지 않는다")
 data class ItemCardResponse(
     val itemId: Long,
-    @Schema(description = "A 제목 + 썸네일, B 제목만, C 제목 없음(링크만). 서버가 정한다")
+    @Schema(
+        description = "A 제목 + 썸네일, B 제목만, C 제목 없음(링크만). 서버가 정한다. S-3 linkOnly 와는 기준이 다르다. " +
+            "사이트 이름이 제목인 지원하지 않는 링크는 linkOnly 가 참이어도 B 다",
+    )
     val cardType: ItemCardType,
     @Schema(description = "없으면 null")
     val title: String?,
     @Schema(description = "없으면 null(대체 이미지)")
     val thumbnailUrl: String?,
-    @Schema(description = "C 유형 카드의 플랫폼 이름에 쓴다")
+    @Schema(description = "화면에 보이는 이름은 platformName 이다")
     val platform: Platform,
+    @Schema(description = PLATFORM_NAME_DESCRIPTION + ". C 유형 카드가 보여 준다")
+    val platformName: String?,
     @Schema(description = "저장한 시각")
     val savedAt: Instant,
     @Schema(description = "없으면 null. C 유형 카드가 보여 준다")
@@ -76,7 +41,22 @@ data class ItemCardResponse(
     @Schema(description = "거짓이면 \"미확인\" 표시")
     val confirmed: Boolean,
     val bookmarked: Boolean,
-)
+) {
+    companion object {
+        fun from(card: ItemCard) = ItemCardResponse(
+            itemId = card.itemId,
+            cardType = card.cardType,
+            title = card.title,
+            thumbnailUrl = card.thumbnailUrl,
+            platform = card.platform,
+            platformName = null,
+            savedAt = card.savedAt,
+            memo = card.memo,
+            confirmed = card.confirmed,
+            bookmarked = card.bookmarked,
+        )
+    }
+}
 
 data class ItemSummaryResponse(
     val unconfirmed: ItemUnconfirmedSummaryResponse,
@@ -85,7 +65,20 @@ data class ItemSummaryResponse(
     val bookmarked: ItemCountResponse,
     @Schema(description = "최근 저장한 정보. 최근 저장순 최대 4개, 기간 조건 없음")
     val recent: List<ItemCardResponse>,
-)
+) {
+    companion object {
+        fun from(summary: ItemCollectionSummary) = ItemSummaryResponse(
+            unconfirmed = ItemUnconfirmedSummaryResponse(
+                count = summary.unconfirmedCount,
+                lastSavedAt = summary.unconfirmedLastSavedAt,
+                thumbnailUrls = summary.unconfirmedThumbnailUrls,
+            ),
+            total = ItemCountResponse(summary.totalCount),
+            bookmarked = ItemCountResponse(summary.bookmarkedCount),
+            recent = summary.recent.map(ItemCardResponse::from),
+        )
+    }
+}
 
 data class ItemUnconfirmedSummaryResponse(
     val count: Long,
@@ -112,20 +105,34 @@ data class ItemCardPageResponse(
     val items: List<ItemCardResponse>,
     @Schema(description = "다음 페이지 커서. null 이면 끝이다. 웹은 해석하지 않고 그대로 돌려보낸다")
     val nextCursor: String?,
-)
+) {
+    companion object {
+        fun from(page: ItemCardPage) = ItemCardPageResponse(
+            count = page.count,
+            items = page.items.map(ItemCardResponse::from),
+            nextCursor = page.nextCursor?.encode(),
+        )
+    }
+}
 
 @Schema(description = "카테고리")
 data class CategoryResponse(
     val code: Category,
     @Schema(description = "화면에 보여 줄 이름", example = "맛집·장소")
     val name: String,
-)
+) {
+    companion object {
+        fun from(category: Category) = CategoryResponse(code = category, name = category.displayName)
+    }
+}
 
 data class ItemDetailResponse(
     val itemId: Long,
     val title: String?,
     val thumbnailUrl: String?,
     val platform: Platform,
+    @Schema(description = PLATFORM_NAME_DESCRIPTION)
+    val platformName: String?,
     val savedAt: Instant,
     @Schema(
         description = "원문 보기로 여는 주소. 시작 시점이 있는 유튜브 영상이면 서버가 t=N(초)을 붙여서 준다. " +
@@ -147,13 +154,35 @@ data class ItemDetailResponse(
     @Schema(description = "[다시 정리하기] 버튼 상태. 동의를 철회해도 그대로다")
     val retry: ItemRetryState,
     @Schema(
-        description = "참이면 \"링크만 저장된 자료예요\". 정리가 끝났는데 제목이 없는 저장물이다. " +
-            "목록의 C 유형과 같은 기준이고, 정리 실패 저장물은 거짓이다",
+        description = "참이면 \"링크만 저장된 자료예요\". 정리가 끝났고 원문을 요청하지 않아 링크만 남은 저장물이다" +
+            "(지원하지 않는 링크, 유튜브 채널 · 재생목록, 인스타그램). 지원하지 않는 링크는 사이트 이름이 제목이라 B 카드다. " +
+            "메모가 있어도 참이다. 정리 실패 저장물은 거짓이다",
     )
     val linkOnly: Boolean,
     @Schema(description = "재분류 버튼 상태. 동의를 철회해도 그대로다")
     val reclassify: ItemReclassifyState,
-)
+) {
+    companion object {
+        fun from(detail: ItemDetail) = ItemDetailResponse(
+            itemId = detail.itemId,
+            title = detail.title,
+            thumbnailUrl = detail.thumbnailUrl,
+            platform = detail.platform,
+            platformName = null,
+            savedAt = detail.savedAt,
+            originalUrl = detail.originalUrl,
+            confirmed = detail.confirmed,
+            bookmarked = detail.bookmarked,
+            memo = detail.memo,
+            category = detail.category?.let(CategoryResponse::from),
+            processStatus = detail.processStatus,
+            failReason = detail.failReason,
+            retry = detail.retry,
+            linkOnly = detail.linkOnly,
+            reclassify = detail.reclassify,
+        )
+    }
+}
 
 data class ItemOpenRequest(
     @Schema(
@@ -215,3 +244,8 @@ data class ItemViewRequest(
     )
     val entryPath: String,
 )
+
+/** 정리 상태 카드, 저장물 카드, 상세가 같이 쓰는 platformName 설명. */
+internal const val PLATFORM_NAME_DESCRIPTION =
+    "화면에 보이는 플랫폼 이름(예: \"브런치\", \"인스타그램\", \"쿠팡\"). 서버가 주소의 도메인으로 정하고 원문에 접속하지 않는다. " +
+        "서버가 모르는 도메인이면 null 이고 platform 은 OTHER 다. 지금은 늘 null 이다(링크 저장 스토리에서 채운다)"

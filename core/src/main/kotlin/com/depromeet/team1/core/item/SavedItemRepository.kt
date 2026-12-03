@@ -32,7 +32,7 @@ interface SavedItemRepository {
      * 화면 처리 상태를 바꾼다. version 은 올리지 않는다. 삭제된 저장물은 바꾸지 않는다. 갱신한 행 수를 돌려준다.
      * 지금 상태는 검사하지 않는다. 처리 작업 전이(3, 4, 6)가 성공한 뒤에만 부른다.
      */
-    fun updateProcessStatus(id: Long, status: ProcessStatus, failCode: String?, now: Instant): Int
+    fun updateProcessStatus(id: Long, status: ProcessStatus, failCode: ItemFailReason?, now: Instant): Int
 
     /** 주제어를 [keywords] 로 바꾼다. 중복은 앞의 것만 남기고, 순서는 목록 순서다. */
     fun replaceKeywords(savedItemId: Long, keywords: List<String>, now: Instant): List<SavedItemKeyword>
@@ -46,4 +46,14 @@ interface SavedItemRepository {
     fun saveEmbedding(embedding: SavedItemEmbedding): Boolean
 
     fun findEmbedding(savedItemId: Long): SavedItemEmbedding?
+
+    // 아래 컬렉션 조회는 정리가 끝났고(DONE) 지우지 않은 [memberId] 의 저장물만 본다. 순서는 저장한 시각, ID 내림차순이다.
+
+    /** 현황 카드(S-1). 개수 셋과 두 목록을 한 시점(같은 스냅샷)에서 읽는다. */
+    fun findCollectionSummary(memberId: Long, recentLimit: Int, unconfirmedLimit: Int): ItemCollectionSummary
+
+    /** [after] 보다 뒤(오래된 것)의 카드를 [limit] 개까지. [after] 가 null 이면 처음부터. */
+    fun findCards(memberId: Long, filter: ItemFilter, after: ItemCursor?, limit: Int): List<ItemCard>
+
+    fun countCards(memberId: Long, filter: ItemFilter): Long
 }

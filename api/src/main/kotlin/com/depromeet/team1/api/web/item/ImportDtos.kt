@@ -1,0 +1,125 @@
+package com.depromeet.team1.api.web.item
+
+import com.depromeet.team1.core.item.Platform
+import io.swagger.v3.oas.annotations.media.Schema
+import java.time.Instant
+
+// 가져오기 API(spec `be/api-import.md`)의 요청 · 응답 모양. 동작은 E3-1 · E3-7에서 채운다.
+
+/** I-2 정리 상태 목록의 필터. */
+enum class ImportFilter {
+    /** 정리와 분류가 정상으로 끝나지 않은 저장물: 정리 전, 정리 중, 정리 실패, 정리가 끝난 미분류(재분류 중 포함). */
+    ALL,
+
+    /** 정리가 끝났고 카테고리가 없는 저장물(재분류 중 포함). */
+    UNCLASSIFIED,
+}
+
+/** 정리 상태 카드의 칩. 칩이 없으면 null 이다. */
+enum class ImportChip { PENDING, PROCESSING, FAILED }
+
+/** 정리 실패 원인 (PRD 4-1 정리 실패). 가져오기 카드와 컬렉션 상세(S-3)가 같은 값을 쓴다. */
+enum class ItemFailReason {
+    /** 일시적 오류. 저장하고 5분이 지나도 끝나지 않은 것도 들어간다. */
+    TEMPORARY,
+
+    /** 원문 접근 제한. 비공개 · 없는 페이지. 다시 정리할 수 없다. */
+    ACCESS_DENIED,
+
+    /** 하루 한도 초과(정리 한도). 실패한 날에는 다시 정리할 수 없다. */
+    DAILY_LIMIT,
+}
+
+data class ItemSaveRequest(
+    @Schema(
+        description = "링크. 글이 섞여 있으면 http:// · https:// 링크 부분만 뽑고, 여러 개면 첫 번째를 쓴다. " +
+            "유튜브 링크의 시작 시점(t, start)은 함께 저장한다",
+        example = "이거 나중에 보기 https://youtu.be/abc123?t=90",
+        requiredMode = Schema.RequiredMode.REQUIRED,
+    )
+    val url: String?,
+    @Schema(
+        description = "메모. 앞뒤 공백을 뺀 뒤 200자까지. 비었거나 공백만이면 메모 없음(null)으로 저장한다",
+        example = "주말에 볼 것",
+    )
+    val memo: String?,
+)
+
+@Schema(description = "정리 상태 카드 (ImportCard)")
+data class ImportCardResponse(
+    val itemId: Long,
+    @Schema(description = "사용자가 넣은 링크. 글이 섞여 있었으면 뽑은 링크다")
+    val originalUrl: String,
+    @Schema(description = "정리 중에 먼저 채워질 수 있다. 없으면 null")
+    val title: String?,
+    @Schema(description = "정리하면서 바뀔 수 있다")
+    val platform: Platform,
+    @Schema(
+        description = "PENDING 정리 전, PROCESSING 정리 중(재분류 중 포함), FAILED 정리 실패, null 칩 없음. " +
+            "동의를 철회한 회원의 정리 전 · 정리 중 저장물은 PENDING 이다",
+    )
+    val chip: ImportChip?,
+    @Schema(description = "chip 이 FAILED 일 때만 있다")
+    val failReason: ItemFailReason?,
+    @Schema(
+        description = "참이면 [다시 정리]를 누를 수 있다. TEMPORARY 는 오늘 다시 정리 한도가 남았을 때, ACCESS_DENIED 는 항상 거짓, " +
+            "DAILY_LIMIT 는 실패한 날이 지났고 오늘 다시 정리 한도가 남았을 때 참이다. 동의를 철회해도 그대로다",
+    )
+    val retryable: Boolean,
+    @Schema(
+        description = "정리 시작 시점(\"방금 전\", \"3분 전\")의 기준. 저장 · 다시 정리 · 재분류를 요청한 시각과 " +
+            "멈춘 정리가 다시 이어진 시각 중 가장 최근이다",
+    )
+    val requestedAt: Instant,
+    @Schema(description = "처음 저장한 시각")
+    val savedAt: Instant,
+)
+
+@Schema(description = "하루 한도 (DailyLimit). 채팅 하루 한도와 같은 모양이다")
+data class ItemDailyLimitResponse(
+    @Schema(description = "오늘 쓴 횟수")
+    val used: Int,
+    @Schema(description = "하루 한도. 저장 20, 다시 정리 5, 재분류 5")
+    val limit: Int,
+    @Schema(description = "다시 채워지는 시각. 한국 시간 자정이다")
+    val resetAt: Instant,
+)
+
+data class ItemSaveResponse(
+    @Schema(description = "참이면 이미 저장한 링크다(200). 새로 만들지 않고 기존 저장물의 메모도 바꾸지 않는다")
+    val alreadySaved: Boolean,
+    @Schema(description = "새로 저장했으면 새 카드, 이미 저장한 링크면 기존 저장물의 카드")
+    val item: ImportCardResponse,
+    @Schema(description = "저장 한도. '오늘 N개 남음'을 고친다")
+    val saveLimit: ItemDailyLimitResponse,
+)
+
+data class ImportCardPageResponse(
+    @Schema(description = "최근 저장순")
+    val items: List<ImportCardResponse>,
+    @Schema(description = "다음 페이지 커서. null 이면 끝이다. 웹은 해석하지 않고 그대로 돌려보낸다")
+    val nextCursor: String?,
+)
+
+data class ItemRetryResponse(
+    @Schema(description = "다시 정리를 받아들인 저장물의 카드. chip 이 PENDING 이다")
+    val item: ImportCardResponse,
+    @Schema(description = "다시 정리 한도")
+    val retryLimit: ItemDailyLimitResponse,
+)
+
+data class ImportLimitsResponse(
+    @Schema(description = "저장 한도(하루 20개). '오늘 N개 남음'은 save.limit - save.used")
+    val save: ItemDailyLimitResponse,
+    @Schema(description = "다시 정리 한도(하루 5번)")
+    val retry: ItemDailyLimitResponse,
+    @Schema(description = "재분류 한도(하루 5번)")
+    val reclassify: ItemDailyLimitResponse,
+)
+
+data class ImportStatusResponse(
+    @Schema(description = "아직 정리 상태 목록에 있는 저장물의 카드")
+    val items: List<ImportCardResponse>,
+    @Schema(description = "정리 · 분류가 정상으로 끝나 목록에서 빠진 저장물. 정리 완료 토스트를 띄운다")
+    val completedItemIds: List<Long>,
+)

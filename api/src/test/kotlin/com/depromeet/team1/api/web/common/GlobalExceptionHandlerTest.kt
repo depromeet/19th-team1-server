@@ -2,8 +2,12 @@ package com.depromeet.team1.api.web.common
 
 import com.depromeet.team1.core.common.error.AppException
 import com.depromeet.team1.core.common.error.CommonError
+import com.depromeet.team1.core.item.ItemError
 import com.depromeet.team1.core.member.AuthError
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import org.springframework.http.MediaType
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
@@ -15,8 +19,10 @@ import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RestController
+import kotlin.test.assertTrue
 
 /** 응답 형식 규약 검사. DB 없이 컨트롤러와 예외 처리기만 띄운다. */
+@ExtendWith(OutputCaptureExtension::class)
 class GlobalExceptionHandlerTest {
     private val mockMvc: MockMvc =
         MockMvcBuilders
@@ -55,6 +61,31 @@ class GlobalExceptionHandlerTest {
             .perform(get("/sample/forbidden"))
             .andExpect(status().isForbidden)
             .andExpect(jsonPath("$.code").value("AUTH_TERMS_AGREEMENT_REQUIRED"))
+    }
+
+    @Test
+    fun `한도 초과 분류의 AppException 은 429 로 응답한다`() {
+        mockMvc
+            .perform(get("/sample/too-many-requests"))
+            .andExpect(status().isTooManyRequests)
+            .andExpect(jsonPath("$.code").value("ITEM_SAVE_LIMIT_EXCEEDED"))
+    }
+
+    @Test
+    fun `아직 동작이 없는 API 는 501 NOT_IMPLEMENTED 로 응답한다`() {
+        mockMvc
+            .perform(get("/sample/not-implemented"))
+            .andExpect(status().isNotImplemented)
+            .andExpect(jsonPath("$.code").value("NOT_IMPLEMENTED"))
+            .andExpect(jsonPath("$.message").value(CommonError.NOT_IMPLEMENTED.message))
+    }
+
+    @Test
+    fun `아직 동작이 없는 API 의 501 은 알림 대상인 ERROR 가 아니라 WARN 으로 기록한다`(output: CapturedOutput) {
+        mockMvc.perform(get("/sample/not-implemented"))
+
+        val line = output.out.lines().single { it.contains("[NOT_IMPLEMENTED]") }
+        assertTrue(line.contains("WARN"), line)
     }
 
     @Test
@@ -103,6 +134,12 @@ class GlobalExceptionHandlerTest {
 
         @GetMapping("/sample/forbidden")
         fun forbidden(): ApiResponse<Unit> = throw AppException(AuthError.AUTH_TERMS_AGREEMENT_REQUIRED, "sample")
+
+        @GetMapping("/sample/too-many-requests")
+        fun tooManyRequests(): ApiResponse<Unit> = throw AppException(ItemError.ITEM_SAVE_LIMIT_EXCEEDED, "sample")
+
+        @GetMapping("/sample/not-implemented")
+        fun notImplemented(): ApiResponse<Unit> = throw AppException(CommonError.NOT_IMPLEMENTED, "sample")
 
         @GetMapping("/sample/unexpected")
         fun unexpected(): ApiResponse<Unit> = throw IllegalStateException("내부 상태 메시지")

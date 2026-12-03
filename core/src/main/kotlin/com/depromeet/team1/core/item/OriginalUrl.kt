@@ -5,12 +5,16 @@ object OriginalUrl {
     private val START_PARAM = Regex("[?&]t=")
 
     /**
-     * 유튜브 영상의 시작 시점(초)을 `t` 로 붙인다. 주소에 이미 `t` 가 있으면 그대로 둔다.
+     * 유튜브 영상의 시작 시점(초)을 쿼리 `t` 로 붙인다. 쿼리에 이미 `t` 가 있으면 그대로 둔다.
+     * 프래그먼트(`#` 뒤)는 쿼리가 아니므로 그 앞에 붙이고, 프래그먼트 안의 `t` 는 보지 않는다.
      * PRD IMPORT-02 시작 시점은 논의 중이라 임시 가정이다.
      */
     fun withStart(url: String, platform: Platform, startSeconds: Int?): String {
-        if (platform != Platform.YOUTUBE || startSeconds == null || START_PARAM.containsMatchIn(url)) return url
-        val separator = if (url.contains('?')) '&' else '?'
-        return "$url${separator}t=$startSeconds"
+        if (platform != Platform.YOUTUBE || startSeconds == null) return url
+        val base = url.substringBefore('#')
+        if (START_PARAM.containsMatchIn(base)) return url
+        val fragment = url.substring(base.length)
+        val separator = if (base.contains('?')) '&' else '?'
+        return "$base${separator}t=$startSeconds$fragment"
     }
 }

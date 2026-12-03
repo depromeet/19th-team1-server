@@ -19,6 +19,20 @@ class OriginalUrlTest {
     }
 
     @Test
+    fun `주소에 프래그먼트가 있으면 시작 시점을 프래그먼트 앞에 붙인다`() {
+        val url = OriginalUrl.withStart("https://www.youtube.com/watch?v=abc#comments", Platform.YOUTUBE, 90)
+
+        assertEquals("https://www.youtube.com/watch?v=abc&t=90#comments", url)
+    }
+
+    @Test
+    fun `프래그먼트에만 있는 t 는 시작 시점으로 보지 않는다`() {
+        val url = OriginalUrl.withStart("https://youtu.be/abc#?t=30", Platform.YOUTUBE, 90)
+
+        assertEquals("https://youtu.be/abc?t=90#?t=30", url)
+    }
+
+    @Test
     fun `주소에 이미 시작 시점이 있으면 그대로 둔다`() {
         val url = OriginalUrl.withStart("https://www.youtube.com/watch?v=abc&t=30", Platform.YOUTUBE, 90)
 

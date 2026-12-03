@@ -803,7 +803,7 @@ sequenceDiagram
   - 응답 메시지는 에러 코드에 정의된 문구만 쓴다. 상세 사유는 로그에만 남긴다.
   - 변환은 `api`의 `GlobalExceptionHandler` 한 곳에서 한다. 500대 응답은 ERROR, 나머지는 WARN으로 기록한다. 501은 계약만 열어 둔 API의 정해진 응답이라 WARN으로 기록한다. 모니터링을 붙이면 ERROR를 알림 기준으로 삼는다.
 - **API 문서**: API 규격의 원본은 spec 레포(`depromeet/19th-team1-spec`)의 `be/` 폴더다. springdoc이 `/swagger-ui.html`에 만드는 문서는 참고용이고, `prod` 프로필에서는 꺼 둔다.
-  - 계약 먼저 공개: 웹이 동작 전에 붙어야 하는 API는 컨트롤러와 요청·응답 DTO만 먼저 만들어 Swagger에 올린다. 이 API는 서비스를 거치지 않고 501 `NOT_IMPLEMENTED`를 던지며(`api`의 `web/item/NotImplemented.kt`), 설명 앞에 501임을 적는다. 스토리에서 동작을 채울 때 서비스 호출로 바꾼다. 모두 바뀌면 `NotImplemented.kt`, `CommonError`와 `ErrorCategory`의 `NOT_IMPLEMENTED`, `GlobalExceptionHandler`의 501 분기를 지운다. 지금 해당하는 API는 가져오기 I-2 · I-3 · I-5, 컬렉션 S-4 ~ S-7 · S-9 ~ S-11이다
+  - 계약 먼저 공개: 웹이 동작 전에 붙어야 하는 API는 컨트롤러와 요청·응답 DTO만 먼저 만들어 Swagger에 올린다. 이 API는 서비스를 거치지 않고 501 `NOT_IMPLEMENTED`를 던지며(`api`의 `web/item/NotImplemented.kt`), 설명 앞에 501임을 적는다. 스토리에서 동작을 채울 때 서비스 호출로 바꾼다. 모두 바뀌면 `NotImplemented.kt`, `CommonError`와 `ErrorCategory`의 `NOT_IMPLEMENTED`, `GlobalExceptionHandler`의 501 분기를 지운다. 지금 해당하는 API는 가져오기 I-2 · I-3 · I-5, 컬렉션 S-4 ~ S-6 · S-9 ~ S-11이다
 - **상태 확인**: actuator의 `/actuator/health`만 연다. 배포 후 확인과 외부 상태 점검에 쓴다. 힙 덤프·환경변수 같은 엔드포인트는 비밀값이 드러날 수 있어 열지 않는다.
 - **로그**: LLM에 보낸 내용, 받은 응답 원문, 사용자가 저장한 내용은 로그에 남기지 않는다. 저장물·작업 번호와 외부 호출의 상태 코드·오류 종류·오류 코드는 남길 수 있다.
 - **테스트**: 계층별 방식과 규칙은 [docs/testing.md](testing.md)에 둔다.

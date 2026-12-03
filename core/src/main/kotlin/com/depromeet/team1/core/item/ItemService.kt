@@ -4,6 +4,8 @@ import com.depromeet.team1.core.common.KoreanDay
 import com.depromeet.team1.core.common.error.AppException
 import com.depromeet.team1.core.common.error.CommonError
 import com.depromeet.team1.core.job.ProcessingJobService
+import com.depromeet.team1.core.member.AuthError
+import com.depromeet.team1.core.member.MemberRepository
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import java.time.Clock
@@ -20,6 +22,7 @@ class ItemService(
     private val jobService: ProcessingJobService,
     private val limitSettings: ItemLimitSettings,
     private val domains: RegistrableDomains,
+    private val memberRepository: MemberRepository,
     private val clock: Clock,
 ) {
     /**
@@ -89,6 +92,45 @@ class ItemService(
 
     /** S-8 고를 수 있는 카테고리. 고정 목록을 정해진 순서로 준다. */
     fun categories(): List<Category> = Category.entries
+
+    /**
+     * S-7 카테고리 직접 고르기. 처리 작업을 만들지 않고, 재분류 중에도 받는다(PRD PROCESS-02).
+     * 지금 카테고리와 같으면 아무것도 바꾸지 않는다. 고른 값을 나중에 끝난 분석 · 재분류가 덮지 않게 하는 일은 E4-6 · E4-7 이 한다.
+     */
+    fun chooseCategory(memberId: Long, itemId: Long, category: Category): Category {
+        requireTermsAgreed(memberId)
+        val item = findMine(memberId, itemId)
+        if (!item.canChooseCategory()) {
+            throw AppException(
+                ItemError.ITEM_CATEGORY_NOT_EDITABLE,
+                "itemId=$itemId processStatus=${item.processStatus}",
+            )
+        }
+        if (item.category == category) return category
+        if (savedItemRepository.changeCategory(itemId, category, clock.instant()) == 0) {
+            // 읽은 뒤에 지워졌거나(findMine 이 404) 정리 상태가 바뀌었다(409).
+            val current = findMine(memberId, itemId)
+            throw AppException(
+                ItemError.ITEM_CATEGORY_NOT_EDITABLE,
+                "itemId=$itemId processStatus=${current.processStatus}",
+            )
+        }
+        return category
+    }
+
+    private fun findMine(memberId: Long, itemId: Long): SavedItem = savedItemRepository.findById(itemId)
+        ?.takeIf { it.memberId == memberId && it.deletedAt == null }
+        ?: throw AppException(ItemError.ITEM_NOT_FOUND, "memberId=$memberId itemId=$itemId")
+
+    /** 필수 약관 동의가 남은 회원은 외부 AI 로 보내는 일을 할 수 없다. 동의 철회 검사는 E2-5 가 여기에 더한다. */
+    private fun requireTermsAgreed(memberId: Long) {
+        val member =
+            memberRepository.findById(memberId) ?: throw AppException(AuthError.AUTH_UNAUTHORIZED, "memberId=$memberId")
+        val missing = member.missingRequiredTerms()
+        if (missing.isNotEmpty()) {
+            throw AppException(AuthError.AUTH_TERMS_AGREEMENT_REQUIRED, "memberId=$memberId missing=$missing")
+        }
+    }
 
     companion object {
         const val RECENT_SIZE = 4

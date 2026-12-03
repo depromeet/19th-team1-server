@@ -25,12 +25,11 @@ interface SavedItemRepository {
     fun saveAnalysisResult(id: Long, expectedVersion: Long, result: AnalysisResult, now: Instant): Int
 
     /**
-     * 사용자가 카테고리를 고친다. 처리 상태가 DONE·FAILED 이고 삭제되지 않았을 때만 바꾼다.
+     * 사용자가 카테고리를 직접 고른다(S-7). 처리 상태가 DONE·FAILED 이고 삭제되지 않았을 때만 바꾼다.
      * 출처는 USER, 상세 정보는 비우고 version 을 올린다. 갱신한 행 수를 돌려준다.
      *
-     * 재분석 작업과 한 트랜잭션으로 부른다. 먼저 [com.depromeet.team1.core.job.ProcessingJobRepository.create] 로
-     * CATEGORY_CHANGED 작업을 만들고, null 이면(진행 중인 작업이 있음) 여기서 끝낸다(409).
-     * 그다음 이 메서드를 부르고 0 이면 롤백한다. 순서가 반대면 카테고리만 바뀌고 재분석 작업이 없는 상태가 생길 수 있다.
+     * 처리 작업을 만들지 않고, 진행 중인 작업(재분류)이 있어도 바꾼다. version 이 올라가므로 나중에 끝난 분석 · 재분류는
+     * [saveAnalysisResult] 에서 0 을 받고, 다시 읽어 USER 카테고리를 빼고 반영한다.
      */
     fun changeCategory(id: Long, category: Category, now: Instant): Int
 

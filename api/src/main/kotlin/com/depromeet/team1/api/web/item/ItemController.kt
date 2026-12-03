@@ -118,8 +118,7 @@ class ItemController(private val itemService: ItemService) {
 
     @Operation(
         summary = "S-7 카테고리 직접 고르기",
-        description = NOT_IMPLEMENTED_NOTE +
-            "정리 완료 · 정리 실패 저장물만 고를 수 있다. 재분류 중에 고르면 고른 값을 따르고 재분류 결과는 버린다. " +
+        description = "정리 완료 · 정리 실패 저장물만 고를 수 있다. 재분류 중에 고르면 고른 값을 따르고 재분류 결과는 버린다. " +
             "고르면 재분류 버튼이 사라진다. 지금 카테고리와 같은 값이면 그대로 200 이다. " +
             "400 INVALID_INPUT(없는 카테고리), 403 AUTH_TERMS_AGREEMENT_REQUIRED, 404 ITEM_NOT_FOUND, " +
             "409 ITEM_CATEGORY_NOT_EDITABLE(정리 전 · 정리 중).",
@@ -129,7 +128,9 @@ class ItemController(private val itemService: ItemService) {
         @Parameter(hidden = true) @CurrentMemberId memberId: Long,
         @PathVariable itemId: Long,
         @RequestBody request: ItemCategoryRequest,
-    ): ApiResponse<ItemCategoryResponse> = notImplemented("S-7")
+    ): ApiResponse<ItemCategoryResponse> = ApiResponse(
+        ItemCategoryResponse(CategoryResponse.from(itemService.chooseCategory(memberId, itemId, request.category))),
+    )
 
     @Operation(
         summary = "S-8 카테고리 목록",

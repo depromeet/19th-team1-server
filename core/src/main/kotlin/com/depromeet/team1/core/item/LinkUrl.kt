@@ -45,7 +45,13 @@ class LinkUrl private constructor(
         private val PORT = Regex("[0-9]{1,5}")
         private val IPV4 = Regex("""[0-9]{1,3}(\.[0-9]{1,3}){3}""")
 
-        /** 호스트를 읽을 수 없으면(빈 호스트, 닫히지 않은 `[`, 잘못된 포트 등) null 이다. */
+        /** 도메인 · IPv4 호스트에 쓸 수 있는 문자. `_` 는 실제 하위 도메인에 쓰이는 경우가 있어 받는다. */
+        private val NAME_HOST = Regex("""[a-z0-9._-]+""")
+
+        /** 대괄호 안 IPv6 호스트에 쓸 수 있는 문자. */
+        private val IPV6_HOST = Regex("""[0-9a-f:.]+""")
+
+        /** 호스트를 읽을 수 없으면(빈 호스트, 닫히지 않은 `[`, 잘못된 포트, 호스트에 쓸 수 없는 문자 등) null 이다. */
         fun parse(url: String): LinkUrl? {
             val m = PARTS.matchEntire(url) ?: return null
             val (scheme, authority, path) = m.destructured
@@ -61,7 +67,8 @@ class LinkUrl private constructor(
             }
             if (rawPort != null && !PORT.matches(rawPort)) return null
             val host = asciiHost(rawHost.lowercase().removeSuffix(".")) ?: return null
-            if (host.isEmpty()) return null
+            val bracketed = hostPort.startsWith('[')
+            if (!(if (bracketed) IPV6_HOST else NAME_HOST).matches(host)) return null
             return LinkUrl(
                 scheme = scheme.lowercase(),
                 userInfo = userInfo,

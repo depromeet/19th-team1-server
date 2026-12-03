@@ -49,6 +49,18 @@ class SavedLinkTest {
     }
 
     @Test
+    fun `스킴의 기본 포트가 아닌 포트는 다른 링크다`() {
+        assertDifferentLink("https://a.com:80/p", "https://a.com/p")
+        assertDifferentLink("http://a.com:443/p", "https://a.com/p")
+    }
+
+    @Test
+    fun `IPv6 주소는 대괄호를 지켜 포트와 섞이지 않는다`() {
+        assertDifferentLink("https://[2001:db8::1]:8080/a", "https://[2001:db8::1:8080]/a")
+        assertEquals("https://[2001:db8::1]:8080/a", normalized("http://[2001:DB8::1]:8080/a"))
+    }
+
+    @Test
     fun `네이버 블로그 모바일 주소와 PC 주소는 같은 링크다`() {
         assertSameLink("https://m.blog.naver.com/abc/223456", "https://blog.naver.com/abc/223456")
         assertSameLink(
@@ -172,7 +184,13 @@ class SavedLinkTest {
 
     @Test
     fun `호스트를 읽을 수 없는 주소는 링크를 찾을 수 없다`() {
-        listOf("https://[::1/a", "https://:80/a", "https://user@/a").forEach {
+        listOf(
+            "https://[::1/a",
+            "https://:80/a",
+            "https://user@/a",
+            "https://exa<mple.com/x",
+            "https://a b.com/x",
+        ).forEach {
             val e = assertFailsWith<AppException>(it) { SavedLink.of(it) }
 
             assertEquals(ItemError.ITEM_INVALID_URL, e.errorCode)

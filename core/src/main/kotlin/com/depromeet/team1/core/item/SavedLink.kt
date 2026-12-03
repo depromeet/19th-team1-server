@@ -59,8 +59,11 @@ data class SavedLink(
             LinkSites.naverBlogMobileUrl(url)?.let { mobile ->
                 return "https://${LinkSites.NAVER_BLOG_HOST}${LinkUrl.parse(mobile)!!.path}"
             }
-            val host = link.host.removePrefix("www.")
-            val port = if (link.port in DEFAULT_PORTS) "" else ":${link.port}"
+            // IPv6 는 대괄호로 감싸야 포트와 섞이지 않는다.
+            val host = link.host.removePrefix("www.").let { if (':' in it) "[$it]" else it }
+            // 입력한 스킴의 기본 포트만 뗀다. https 로 맞추므로 `https://a.com:80` 은 `https://a.com` 과 다르다.
+            val defaultPort = if (link.scheme == "http") 80 else 443
+            val port = if (link.port == -1 || link.port == defaultPort) "" else ":${link.port}"
             val path = link.path.trimEnd('/')
             val query = link.queryParams.filterNot { (name, _) -> name.isTracking() }
                 .joinToString("&") { (name, value) -> if (value == null) name else "$name=$value" }
@@ -80,8 +83,6 @@ data class SavedLink(
 
         private fun sha256(value: String): String =
             MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).joinToString("") { "%02x".format(it) }
-
-        private val DEFAULT_PORTS = setOf(-1, 80, 443)
 
         private val DURATION = Regex("""(?:([0-9]{1,6})h)?(?:([0-9]{1,6})m)?(?:([0-9]{1,9})s)?""")
 

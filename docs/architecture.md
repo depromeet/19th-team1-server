@@ -623,7 +623,7 @@ stateDiagram-v2
 - 회원 행을 잠그는 것은 같은 회원의 저장이 동시에 와도 하루 한도를 넘기지 않기 위해서다. 같은 링크가 동시에 오는 경우는 유일 인덱스(`ON CONFLICT`)로도 막힌다.
 - 하루 저장 수는 그 회원이 한국 시간 오늘 만든 저장물 수다. 지운 저장물도 센다. 한도 값은 `item.limit.*`(application.yml)이다.
 - 같은 링크는 정규화한 주소의 해시로 가린다(`SavedLink`). 정규화는 문자열 변환만 하고 원문에 접속하지 않는다(결정 15).
-- 도메인 표(플랫폼, 요청하지 않는 곳, 화면 이름)는 `core/item/LinkSites.kt` 하나에 두고 저장과 수집기(`external/link`)가 같이 쓴다. 표의 도메인은 그 도메인과 하위 도메인에만 맞는다. 표에 없는 도메인의 화면 이름(`platformName`)은 등록 도메인의 이름 부분(`blog.example.co.kr` → `example`)이다. 이름 부분이 표의 사이트와 같은데 표에 없는 도메인(`coupang.shop`)은 진짜처럼 보이지 않게 접미사까지 준다. 퓨니코드는 풀지 않는다. 등록 도메인을 정할 수 없으면 `www.`만 뗀 호스트다.
+- 도메인 표(플랫폼, 요청하지 않는 곳, 화면 이름)는 `core/item/LinkSites.kt` 하나에 두고 저장과 수집기(`external/link`)가 같이 쓴다. 표의 도메인은 그 도메인과 하위 도메인에만 맞는다. 표에 없는 도메인의 화면 이름(`platformName`)은 등록 도메인의 이름 부분(`blog.example.co.kr` → `example`)이다. 이름 부분이 표의 사이트와 같은데 표에 없는 도메인(`coupang.shop`)은 진짜처럼 보이지 않게 접미사까지 준다. 퓨니코드는 풀지 않는다. 등록 도메인을 정할 수 없으면 `www.`만 뗀 호스트다. IP 주소나 `localhost`처럼 점이 없는 주소는 이름이 없다(`null`).
 - 등록 도메인은 공용 접미사 목록(Public Suffix List)이 있어야 정할 수 있다. 목록을 담은 라이브러리(Guava)를 core에 들이지 않으려고 경계 인터페이스(`RegistrableDomains`)로 빼고 infra(`external/item`)에서 구현한다. 연동 대상이 없는 경계 구현이라 core의 기능 이름 패키지에 둔다. 그래서 컬렉션 카드(`ItemCard`)의 화면 이름은 저장소가 아니라 `ItemService`가 채운다.
 - 지원하지 않는 링크는 저장할 때 사이트 이름을 제목으로 넣는다. 인스타그램과 유튜브 채널 · 재생목록은 제목 없이 링크만 저장한다.
 - 저장물을 삭제하면 `saved_item_embedding` 행도 지운다. 임베딩 작업은 쓰기 전에 저장물이 살아 있는지 확인한다.
@@ -803,7 +803,7 @@ sequenceDiagram
   - 응답 메시지는 에러 코드에 정의된 문구만 쓴다. 상세 사유는 로그에만 남긴다.
   - 변환은 `api`의 `GlobalExceptionHandler` 한 곳에서 한다. 500대 응답은 ERROR, 나머지는 WARN으로 기록한다. 501은 계약만 열어 둔 API의 정해진 응답이라 WARN으로 기록한다. 모니터링을 붙이면 ERROR를 알림 기준으로 삼는다.
 - **API 문서**: API 규격의 원본은 spec 레포(`depromeet/19th-team1-spec`)의 `be/` 폴더다. springdoc이 `/swagger-ui.html`에 만드는 문서는 참고용이고, `prod` 프로필에서는 꺼 둔다.
-  - 계약 먼저 공개: 웹이 동작 전에 붙어야 하는 API는 컨트롤러와 요청·응답 DTO만 먼저 만들어 Swagger에 올린다. 이 API는 서비스를 거치지 않고 501 `NOT_IMPLEMENTED`를 던지며(`api`의 `web/item/NotImplemented.kt`), 설명 앞에 501임을 적는다. 스토리에서 동작을 채울 때 서비스 호출로 바꾼다. 모두 바뀌면 `NotImplemented.kt`, `CommonError`와 `ErrorCategory`의 `NOT_IMPLEMENTED`, `GlobalExceptionHandler`의 501 분기를 지운다. 지금 해당하는 API는 가져오기 I-1 ~ I-5, 컬렉션 S-4 ~ S-7 · S-9 ~ S-11이다
+  - 계약 먼저 공개: 웹이 동작 전에 붙어야 하는 API는 컨트롤러와 요청·응답 DTO만 먼저 만들어 Swagger에 올린다. 이 API는 서비스를 거치지 않고 501 `NOT_IMPLEMENTED`를 던지며(`api`의 `web/item/NotImplemented.kt`), 설명 앞에 501임을 적는다. 스토리에서 동작을 채울 때 서비스 호출로 바꾼다. 모두 바뀌면 `NotImplemented.kt`, `CommonError`와 `ErrorCategory`의 `NOT_IMPLEMENTED`, `GlobalExceptionHandler`의 501 분기를 지운다. 지금 해당하는 API는 가져오기 I-2 · I-3 · I-5, 컬렉션 S-4 ~ S-7 · S-9 ~ S-11이다
 - **상태 확인**: actuator의 `/actuator/health`만 연다. 배포 후 확인과 외부 상태 점검에 쓴다. 힙 덤프·환경변수 같은 엔드포인트는 비밀값이 드러날 수 있어 열지 않는다.
 - **로그**: LLM에 보낸 내용, 받은 응답 원문, 사용자가 저장한 내용은 로그에 남기지 않는다. 저장물·작업 번호와 외부 호출의 상태 코드·오류 종류·오류 코드는 남길 수 있다.
 - **테스트**: 계층별 방식과 규칙은 [docs/testing.md](testing.md)에 둔다.

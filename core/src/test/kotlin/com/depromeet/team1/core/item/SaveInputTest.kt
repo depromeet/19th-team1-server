@@ -81,6 +81,18 @@ class SaveInputTest {
     }
 
     @Test
+    fun `메모의 앞뒤 공백은 JS trim 이 지우는 문자와 같다`() {
+        // BOM(U+FEFF), 줄 바꿈 문자(U+2028), 넓은 공백(U+3000)은 JS trim 이 지운다
+        assertEquals("메모", SaveInput.memo("\uFEFF\u2028\u3000메모\u00A0\uFEFF"))
+        assertNull(SaveInput.memo("\uFEFF"))
+    }
+
+    @Test
+    fun `JS trim 이 지우지 않는 제어 문자는 메모에 남긴다`() {
+        assertEquals("\u001F메모", SaveInput.memo("\u001F메모"))
+    }
+
+    @Test
     fun `메모는 앞뒤 공백을 뺀 뒤 200자까지 받는다`() {
         val memo = "가".repeat(200)
 

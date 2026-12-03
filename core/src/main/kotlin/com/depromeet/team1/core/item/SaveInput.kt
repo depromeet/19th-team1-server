@@ -19,11 +19,20 @@ object SaveInput {
 
     /**
      * 앞뒤 공백을 뺀 메모. 비었거나 공백만이면 메모 없음(null)이다.
-     * 메모 쓰기(S-6)도 같은 셈법이다(spec `be/api-collection.md` S-6).
+     * 메모 쓰기(S-6)도 같은 셈법이다(spec `be/api-collection.md` S-6). 공백은 웹과 같게 JS `trim()` 이 지우는 문자다([isJsTrimSpace]).
      */
     fun memo(raw: String?): String? {
-        val memo = raw?.trim()?.ifEmpty { null } ?: return null
+        val memo = raw?.trim { it.isJsTrimSpace() }?.ifEmpty { null } ?: return null
         if (memo.length > SavedItem.MEMO_MAX) throw AppException(ItemError.ITEM_MEMO_TOO_LONG, "length=${memo.length}")
         return memo
+    }
+
+    /**
+     * JS `trim()` 이 지우는 문자(ECMAScript WhiteSpace · LineTerminator): 탭, 세로 탭, 폼 피드, 줄 바꿈, BOM(U+FEFF),
+     * U+2028 · U+2029, 공백 구분자(Zs, 일반 공백 · U+00A0 · U+3000 등). Kotlin `trim()` 과 달리 BOM 을 지우고 U+001C ~ U+001F 는 남긴다.
+     */
+    private fun Char.isJsTrimSpace(): Boolean = when (this) {
+        '\t', '\u000B', '\u000C', '\n', '\r', '\uFEFF', '\u2028', '\u2029' -> true
+        else -> Character.getType(this) == Character.SPACE_SEPARATOR.toInt()
     }
 }

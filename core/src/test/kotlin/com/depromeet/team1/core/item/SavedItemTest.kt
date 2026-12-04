@@ -57,6 +57,13 @@ class SavedItemTest {
         assertEquals(listOf(ProcessStatus.DONE, ProcessStatus.FAILED), choosable)
     }
 
+    @Test
+    fun `정리 완료 · 정리 실패 저장물만 메모를 쓸 수 있다`() {
+        val editable = ProcessStatus.entries.filter { newItem().copy(processStatus = it).canEditMemo() }
+
+        assertEquals(listOf(ProcessStatus.DONE, ProcessStatus.FAILED), editable)
+    }
+
     private fun newItem(hash: String = "0".repeat(64), memo: String? = null) = SavedItem.create(
         memberId = 1,
         originalUrl = "https://example.com",

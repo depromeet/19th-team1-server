@@ -59,6 +59,13 @@ enum class JobType {
     EMBED,
 }
 
-enum class JobReason { INITIAL, CATEGORY_CHANGED, RETRY }
+enum class JobReason {
+    INITIAL,
+    CATEGORY_CHANGED,
+    RETRY,
+
+    /** 사용자가 메모를 바꿨다(S-6). EMBED 작업만 이 사유로 만든다. */
+    MEMO_CHANGED,
+}
 
 enum class JobStatus { PENDING, QUEUED, RUNNING, DONE, FAILED }

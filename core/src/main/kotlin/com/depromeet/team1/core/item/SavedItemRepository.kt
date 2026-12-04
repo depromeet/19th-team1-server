@@ -80,4 +80,11 @@ interface SavedItemRepository {
 
     /** 북마크를 끈다. */
     fun unbookmark(id: Long): Int
+
+    /**
+     * 사용자가 메모를 쓰고 고치고 지운다(S-6). 처리 상태가 DONE·FAILED 이고 삭제되지 않았을 때만 바꾼다.
+     * 메모와 수정 시각만 바꾸고 version 을 올린다. 카테고리는 건드리지 않는다. 갱신한 행 수를 돌려준다.
+     * 같은 값인지는 부르는 쪽이 먼저 본다. 같은 값으로 불러도 version 을 올린다.
+     */
+    fun updateMemo(id: Long, memo: String?, now: Instant): Int
 }

@@ -182,7 +182,14 @@ class JpaSavedItemRepository(
         return deleted
     }
 
+    @Transactional
+    override fun updateMemo(id: Long, memo: String?, now: Instant): Int =
+        savedItemJpaRepository.updateMemo(id, memo, MEMO_EDITABLE, now)
+
     companion object {
+        /** 정리 전 · 정리 중에는 메모를 쓸 수 없다(S-6 409). */
+        private val MEMO_EDITABLE = listOf(ProcessStatus.DONE, ProcessStatus.FAILED)
+
         /** 처리가 끝난 저장물만 카테고리를 고칠 수 있다. 처리 중에 고치면 PROCESSING 에 갇힐 수 있다. */
         private val CATEGORY_CHANGEABLE = listOf(ProcessStatus.DONE, ProcessStatus.FAILED)
     }

@@ -159,7 +159,13 @@ class FakeSavedItemRepository : SavedItemRepository {
         return deleted
     }
 
+    override fun updateMemo(id: Long, memo: String?, now: Instant): Int =
+        update(id, { it.deletedAt == null && it.processStatus in MEMO_EDITABLE }) {
+            it.copy(memo = memo, version = it.version + 1, updatedAt = now)
+        }
+
     companion object {
+        private val MEMO_EDITABLE = setOf(ProcessStatus.DONE, ProcessStatus.FAILED)
         private val CATEGORY_CHANGEABLE = setOf(ProcessStatus.DONE, ProcessStatus.FAILED)
     }
 }

@@ -71,4 +71,22 @@ class ItemWriteService(
             throw AppException(AuthError.AUTH_TERMS_AGREEMENT_REQUIRED, "memberId=$memberId missing=$missing")
         }
     }
+
+    /**
+     * S-6 메모를 바꾸고 임베딩 작업을 한 트랜잭션으로 등록한다. 만든 작업 ID 를 돌려주고, 대기 중인 임베딩 작업이 이미 있으면 null 이다.
+     * 그 작업이 실행될 때 최신 메모를 읽는다. 정리 실패 저장물도 임베딩 작업만 등록한다(분류는 E4-7 에서 정한다).
+     * 검사는 [ItemService.writeMemo] 가 먼저 한다. 그 사이 지워졌거나 정리 상태가 바뀌어 바꾸지 못하면 404 · 409 다.
+     */
+    @Transactional
+    fun changeMemo(itemId: Long, memo: String?, now: Instant): Long? {
+        if (savedItemRepository.updateMemo(itemId, memo, now) == 0) {
+            val current = savedItemRepository.findById(itemId)?.takeIf { it.deletedAt == null }
+                ?: throw AppException(ItemError.ITEM_NOT_FOUND, "itemId=$itemId")
+            throw AppException(
+                ItemError.ITEM_MEMO_NOT_EDITABLE,
+                "itemId=$itemId processStatus=${current.processStatus}",
+            )
+        }
+        return jobRepository.create(ProcessingJob.create(itemId, JobType.EMBED, JobReason.MEMO_CHANGED, now))?.id
+    }
 }

@@ -153,6 +153,20 @@ interface SavedItemJpaRepository : JpaRepository<SavedItemJpaEntity, Long> {
         """,
     )
     fun updateUnbookmarked(@Param("id") id: Long): Int
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(
+        """
+        update SavedItemJpaEntity e set e.memo = :memo, e.version = e.version + 1, e.updatedAt = :now
+        where e.id = :id and e.deletedAt is null and e.processStatus in :editable
+        """,
+    )
+    fun updateMemo(
+        @Param("id") id: Long,
+        @Param("memo") memo: String?,
+        @Param("editable") editable: Collection<ProcessStatus>,
+        @Param("now") now: Instant,
+    ): Int
 }
 
 /**

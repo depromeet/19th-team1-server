@@ -54,6 +54,9 @@ interface ProcessingJobRepository {
      */
     fun findLatestAnalyzeCreatedAt(savedItemIds: Collection<Long>): Map<Long, Instant>
 
+    /** 저장물에 진행 중(PENDING·QUEUED·RUNNING)인 정리(ANALYZE) 작업이 있는가. 사유는 가리지 않는다. */
+    fun existsActiveAnalyze(savedItemId: Long): Boolean
+
     // 재분류(S-9) 작업은 ANALYZE · CATEGORY_CHANGED 다. 이 사유의 작업은 재분류 요청만 만든다.
 
     /** [savedItemIds] 중 진행 중(PENDING·QUEUED·RUNNING)인 재분류 작업. 저장물마다 많아야 하나다(진행 중인 ANALYZE 는 하나). */

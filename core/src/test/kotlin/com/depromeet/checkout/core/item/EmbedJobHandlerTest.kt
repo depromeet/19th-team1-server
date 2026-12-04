@@ -22,7 +22,9 @@ import com.depromeet.checkout.core.member.TermsAgreement
 import com.depromeet.checkout.core.member.TermsType
 import com.depromeet.checkout.core.member.agreedMember
 import com.depromeet.checkout.core.member.aiTransferWithdrawnMember
+import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.TestFactory
 import org.junit.jupiter.api.assertThrows
 import java.time.Instant
 import kotlin.test.assertContentEquals
@@ -250,29 +252,80 @@ class EmbedJobHandlerTest {
         assertEquals(ItemFailReason.TEMPORARY, items.findById(broken.id)!!.failCode)
     }
 
-    @Test
-    fun `다시 정리 중에 메모 벡터 작업이 먼저 끝나도 정리 완료로 바꾸지 않는다`() {
-        // 메모를 바꾼 직후 다시 정리를 눌러 저장물이 정리 중이다. 정리 완료는 다시 정리의 벡터 작업이 정한다.
-        val item = analyzedItem(summary = "요약", memo = "메모")
+    /**
+     * 정리 중인 저장물에서 벡터 작업이 끝날 때의 화면 상태. 사유 × 같은 저장물에 진행 중인 정리 작업 × 결과의 모든 조합이다.
+     * 정리 중으로 남기는 칸은 진행 중인 정리 작업이 있을 때뿐이고, 그 작업(처음 정리 · 다시 정리)이 정리 완료 · 실패를 정한다.
+     * 정리 중인 저장물에는 재분류를 요청할 수 없어서, 진행 중인 정리 작업은 처음 정리 · 다시 정리다.
+     */
+    @TestFactory
+    fun `정리 중인 저장물의 벡터 작업이 끝날 때의 화면 상태`(): List<DynamicTest> {
+        data class Case(
+            val reason: JobReason,
+            val analyzeActive: Boolean,
+            val succeeds: Boolean,
+            val expected: ProcessStatus,
+        )
+        val cases = listOf(
+            Case(JobReason.INITIAL, analyzeActive = false, succeeds = true, expected = ProcessStatus.DONE),
+            Case(JobReason.INITIAL, analyzeActive = false, succeeds = false, expected = ProcessStatus.FAILED),
+            Case(JobReason.INITIAL, analyzeActive = true, succeeds = true, expected = ProcessStatus.DONE),
+            Case(JobReason.INITIAL, analyzeActive = true, succeeds = false, expected = ProcessStatus.FAILED),
+            Case(JobReason.RETRY, analyzeActive = false, succeeds = true, expected = ProcessStatus.DONE),
+            Case(JobReason.RETRY, analyzeActive = false, succeeds = false, expected = ProcessStatus.FAILED),
+            Case(JobReason.RETRY, analyzeActive = true, succeeds = true, expected = ProcessStatus.DONE),
+            Case(JobReason.RETRY, analyzeActive = true, succeeds = false, expected = ProcessStatus.FAILED),
+            Case(JobReason.MEMO_CHANGED, analyzeActive = false, succeeds = true, expected = ProcessStatus.DONE),
+            Case(JobReason.MEMO_CHANGED, analyzeActive = false, succeeds = false, expected = ProcessStatus.FAILED),
+            Case(JobReason.MEMO_CHANGED, analyzeActive = true, succeeds = true, expected = ProcessStatus.PROCESSING),
+            Case(JobReason.MEMO_CHANGED, analyzeActive = true, succeeds = false, expected = ProcessStatus.PROCESSING),
+            Case(JobReason.CATEGORY_CHANGED, analyzeActive = false, succeeds = true, expected = ProcessStatus.DONE),
+            Case(JobReason.CATEGORY_CHANGED, analyzeActive = false, succeeds = false, expected = ProcessStatus.FAILED),
+            Case(
+                JobReason.CATEGORY_CHANGED,
+                analyzeActive = true,
+                succeeds = true,
+                expected = ProcessStatus.PROCESSING,
+            ),
+            Case(
+                JobReason.CATEGORY_CHANGED,
+                analyzeActive = true,
+                succeeds = false,
+                expected = ProcessStatus.PROCESSING,
+            ),
+        )
+        return cases.map { case ->
+            val analyze = if (case.analyzeActive) "진행 중인 정리 작업 있음" else "진행 중인 정리 작업 없음"
+            val result = if (case.succeeds) "성공" else "실패"
+            DynamicTest.dynamicTest("${case.reason} · $analyze · $result → ${case.expected}") {
+                val item = analyzedItem(summary = "요약", memo = "메모")
+                if (case.analyzeActive) {
+                    jobs.create(ProcessingJob.create(item.id!!, JobType.ANALYZE, JobReason.RETRY, clock.instant()))
+                }
+                val job = jobFor(item, case.reason)
 
-        handler.handle(jobFor(item, JobReason.MEMO_CHANGED)).save()
+                if (case.succeeds) {
+                    handler.handle(job).save()
+                } else {
+                    handler.onFailed(job, JobFailure(LlmError.LLM_UNAVAILABLE.name, retryable = true))
+                }
 
-        assertTrue(items.findEmbedding(item.id!!) != null)
-        assertEquals(ProcessStatus.PROCESSING, items.findById(item.id)!!.processStatus)
+                assertEquals(case.expected, items.findById(item.id!!)!!.processStatus)
+            }
+        }
     }
 
     @Test
-    fun `다시 정리 중에 메모 벡터 작업이 실패해도 정리 실패로 바꾸지 않는다`() {
+    fun `다시 정리의 벡터 작업이 대기 중인 메모 벡터 작업에 막혀도 메모 벡터 작업이 정리 완료로 끝낸다`() {
+        // 정리 완료 저장물에 메모를 바꿔 벡터 작업이 대기 중일 때 다시 정리가 먼저 끝나, 다시 정리의 벡터 작업이 생기지 않았다.
         val item = analyzedItem(summary = "요약", memo = "메모")
+        val memoJob = jobFor(item, JobReason.MEMO_CHANGED)
+        val retry = jobs.create(ProcessingJob.create(item.id!!, JobType.ANALYZE, JobReason.RETRY, clock.instant()))!!
+        completeJob(retry)
+        assertNull(jobs.create(ProcessingJob.create(item.id, JobType.EMBED, JobReason.RETRY, clock.instant())))
 
-        handler.onFailed(
-            jobFor(item, JobReason.MEMO_CHANGED),
-            JobFailure(LlmError.LLM_UNAVAILABLE.name, retryable = true),
-        )
+        handler.handle(memoJob).save()
 
-        val saved = items.findById(item.id!!)!!
-        assertEquals(ProcessStatus.PROCESSING, saved.processStatus)
-        assertNull(saved.failCode)
+        assertEquals(ProcessStatus.DONE, items.findById(item.id)!!.processStatus)
     }
 
     @Test

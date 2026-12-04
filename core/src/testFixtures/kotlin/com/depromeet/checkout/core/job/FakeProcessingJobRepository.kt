@@ -109,6 +109,10 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
         .mapValues { (_, jobs) -> jobs.maxOf { it.createdAt } }
 
     @Synchronized
+    override fun existsActiveAnalyze(savedItemId: Long): Boolean =
+        jobs.values.any { it.savedItemId == savedItemId && it.jobType == JobType.ANALYZE && it.status in ACTIVE }
+
+    @Synchronized
     override fun findActiveReclassify(savedItemIds: Collection<Long>): List<ProcessingJob> =
         jobs.values.filter { it.savedItemId in savedItemIds && it.isReclassify() && it.status in ACTIVE }
 

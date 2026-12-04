@@ -129,6 +129,15 @@ interface ProcessingJobJpaRepository : JpaRepository<ProcessingJobJpaEntity, Lon
     )
     fun findLatestAnalyzeCreatedAt(@Param("savedItemIds") savedItemIds: Collection<Long>): List<LatestJobCreatedAt>
 
+    /** 진행 중인 정리 작업이 있는가. uk_processing_job_active_analyze 를 탄다. */
+    @Query(
+        """
+        select count(j) > 0 from ProcessingJobJpaEntity j
+        where j.savedItemId = :savedItemId and j.jobType = 'ANALYZE' and j.status in ('PENDING', 'QUEUED', 'RUNNING')
+        """,
+    )
+    fun existsActiveAnalyze(@Param("savedItemId") savedItemId: Long): Boolean
+
     /** 진행 중인 재분류 작업. uk_processing_job_active_analyze 를 탄다. */
     @Query(
         """

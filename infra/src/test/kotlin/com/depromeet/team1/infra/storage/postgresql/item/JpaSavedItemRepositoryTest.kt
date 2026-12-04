@@ -399,17 +399,120 @@ class JpaSavedItemRepositoryTest : StorageTest() {
         assertEquals(NOW, savedItemRepository.findById(id)?.deletedAt)
     }
 
-    private fun newItem(memberId: Long = 1, createdAt: Instant = NOW, hash: String = "a".repeat(64)): SavedItem =
-        SavedItem.create(
-            memberId = memberId,
-            originalUrl = "https://example.com/a?utm_source=x",
-            normalizedUrl = "https://example.com/a",
-            normalizedUrlHash = hash,
-            platform = Platform.OTHER,
-            collectLevel = CollectLevel.AUTO,
-            memo = null,
-            now = createdAt,
-        )
+    @Test
+    fun `메모를 바꾸면 메모와 수정 시각을 바꾸고 version 을 올린다`() {
+        val id = savedItemRepository.insert(newItem()).id
+        savedItemRepository.updateProcessStatus(id, ProcessStatus.DONE, null, NOW)
+        val changedAt = NOW.plusSeconds(60)
+
+        val updated = savedItemRepository.updateMemo(id, "주말에 갈 곳", changedAt)
+
+        assertEquals(1, updated)
+        val item = assertNotNull(savedItemRepository.findById(id))
+        assertEquals("주말에 갈 곳", item.memo)
+        assertEquals(1, item.version)
+        assertEquals(changedAt, item.updatedAt)
+    }
+
+    @Test
+    fun `메모를 null 로 바꾸면 지운다`() {
+        val id = savedItemRepository.insert(newItem(memo = "지울 메모")).id
+        savedItemRepository.updateProcessStatus(id, ProcessStatus.DONE, null, NOW)
+
+        savedItemRepository.updateMemo(id, null, NOW)
+
+        assertNull(savedItemRepository.findById(id)?.memo)
+    }
+
+    @Test
+    fun `메모를 바꿔도 직접 고른 카테고리는 그대로다`() {
+        val id = savedItemRepository.insert(newItem()).id
+        savedItemRepository.updateProcessStatus(id, ProcessStatus.DONE, null, NOW)
+        savedItemRepository.changeCategory(id, Category.SHOPPING, NOW)
+
+        savedItemRepository.updateMemo(id, "메모", NOW)
+
+        val item = assertNotNull(savedItemRepository.findById(id))
+        assertEquals(Category.SHOPPING, item.category)
+        assertEquals(CategorySource.USER, item.categorySource)
+        assertEquals(2, item.version)
+    }
+
+    @Test
+    fun `정리 실패 저장물은 메모를 바꿀 수 있다`() {
+        val id = savedItemRepository.insert(newItem()).id
+        savedItemRepository.updateProcessStatus(id, ProcessStatus.FAILED, ItemFailReason.TEMPORARY, NOW)
+
+        val updated = savedItemRepository.updateMemo(id, "메모", NOW)
+
+        assertEquals(1, updated)
+        assertEquals("메모", savedItemRepository.findById(id)?.memo)
+    }
+
+    @Test
+    fun `정리 전 · 정리 중 저장물은 메모를 바꾸지 않는다`() {
+        listOf(ProcessStatus.PENDING, ProcessStatus.PROCESSING).forEachIndexed { index, status ->
+            val id = savedItemRepository.insert(newItem(hash = index.toString().repeat(64))).id
+            savedItemRepository.updateProcessStatus(id, status, null, NOW)
+
+            val updated = savedItemRepository.updateMemo(id, "메모", NOW)
+
+            assertEquals(0, updated)
+            assertNull(savedItemRepository.findById(id)?.memo)
+        }
+    }
+
+    @Test
+    fun `지금 메모와 같은 값이면 바꾸지 않고 version 도 그대로다`() {
+        val id = savedItemRepository.insert(newItem(memo = "같은 메모")).id
+        savedItemRepository.updateProcessStatus(id, ProcessStatus.DONE, null, NOW)
+
+        val updated = savedItemRepository.updateMemo(id, "같은 메모", NOW.plusSeconds(60))
+
+        assertEquals(0, updated)
+        val item = assertNotNull(savedItemRepository.findById(id))
+        assertEquals(0, item.version)
+        assertEquals(NOW, item.updatedAt)
+    }
+
+    @Test
+    fun `메모가 없는 저장물을 지우면 바꾸지 않고 version 도 그대로다`() {
+        val id = savedItemRepository.insert(newItem()).id
+        savedItemRepository.updateProcessStatus(id, ProcessStatus.DONE, null, NOW)
+
+        val updated = savedItemRepository.updateMemo(id, null, NOW.plusSeconds(60))
+
+        assertEquals(0, updated)
+        assertEquals(0, savedItemRepository.findById(id)?.version)
+    }
+
+    @Test
+    fun `지운 저장물은 메모를 바꾸지 않는다`() {
+        val id = savedItemRepository.insert(newItem()).id
+        savedItemRepository.updateProcessStatus(id, ProcessStatus.DONE, null, NOW)
+        savedItemRepository.delete(id, NOW)
+
+        val updated = savedItemRepository.updateMemo(id, "메모", NOW)
+
+        assertEquals(0, updated)
+        assertNull(savedItemRepository.findById(id)?.memo)
+    }
+
+    private fun newItem(
+        memberId: Long = 1,
+        createdAt: Instant = NOW,
+        hash: String = "a".repeat(64),
+        memo: String? = null,
+    ): SavedItem = SavedItem.create(
+        memberId = memberId,
+        originalUrl = "https://example.com/a?utm_source=x",
+        normalizedUrl = "https://example.com/a",
+        normalizedUrlHash = hash,
+        platform = Platform.OTHER,
+        collectLevel = CollectLevel.AUTO,
+        memo = memo,
+        now = createdAt,
+    )
 
     private fun analysisResult(summary: String = "요약") = AnalysisResult(
         title = "제목",

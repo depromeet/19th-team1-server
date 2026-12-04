@@ -102,8 +102,7 @@ class ItemController(private val itemService: ItemService) {
 
     @Operation(
         summary = "S-6 메모 쓰기 · 고치기 · 지우기",
-        description = NOT_IMPLEMENTED_NOTE +
-            "지금 메모와 같은 값이면 아무것도 바꾸지 않고 200 이다. 메모를 바꿔도 직접 고른 카테고리는 그대로다. " +
+        description = "지금 메모와 같은 값이면 아무것도 바꾸지 않고 200 이다. 메모를 바꿔도 직접 고른 카테고리는 그대로다. " +
             "정리 실패 · 재분류 중에도 쓸 수 있다. 400 INVALID_INPUT(memo 키 없음) · ITEM_MEMO_TOO_LONG, " +
             "403 AUTH_TERMS_AGREEMENT_REQUIRED, 404 ITEM_NOT_FOUND, 409 ITEM_MEMO_NOT_EDITABLE(정리 전 · 정리 중).",
     )
@@ -112,7 +111,8 @@ class ItemController(private val itemService: ItemService) {
         @Parameter(hidden = true) @CurrentMemberId memberId: Long,
         @PathVariable itemId: Long,
         @RequestBody request: ItemMemoRequest,
-    ): ApiResponse<ItemMemoResponse> = notImplemented("S-6")
+    ): ApiResponse<ItemMemoResponse> =
+        ApiResponse(ItemMemoResponse(itemService.writeMemo(memberId, itemId, request.memo)))
 
     @Operation(
         summary = "S-7 카테고리 직접 고르기",

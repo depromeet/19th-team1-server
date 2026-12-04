@@ -135,6 +135,23 @@ class ItemService(
         savedItemRepository.delete(itemId, clock.instant())
     }
 
+    /**
+     * S-6 메모 쓰기 · 고치기 · 지우기. 저장한 메모를 돌려준다(앞뒤 공백을 뺀 값, 지웠으면 null).
+     * 판정 순서: 약관 동의(403) → 내 저장물(404) → 길이(400) → 정리 상태(409) → 같은 값이면 그대로(200).
+     * 바뀌면 메모와 임베딩 작업을 커밋한 뒤 작업을 발행한다. 발행이 실패해도 메모는 저장된 것이고 재발행에 맡긴다.
+     */
+    fun writeMemo(memberId: Long, itemId: Long, memo: String?): String? {
+        requireTermsAgreed(memberId)
+        val item = findMine(memberId, itemId)
+        val newMemo = SaveInput.memo(memo)
+        if (!item.canEditMemo()) {
+            throw AppException(ItemError.ITEM_MEMO_NOT_EDITABLE, "itemId=$itemId processStatus=${item.processStatus}")
+        }
+        if (item.memo == newMemo) return newMemo
+        writeService.changeMemo(itemId, newMemo, clock.instant())?.let { publish(it) }
+        return newMemo
+    }
+
     private fun findMine(memberId: Long, itemId: Long): SavedItem = savedItemRepository.findById(itemId)
         ?.takeIf { it.memberId == memberId && it.deletedAt == null }
         ?: throw AppException(ItemError.ITEM_NOT_FOUND, "memberId=$memberId itemId=$itemId")

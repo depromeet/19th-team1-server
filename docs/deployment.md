@@ -61,7 +61,7 @@ CI가 `develop`·`main` 푸시에서 이미지를 만들어 GHCR에 올린다. �
 | --- | --- | --- |
 | `SPRING_PROFILES_ACTIVE` | 앱, 서버 | `dev` 또는 `prod`. 비우면 `local` |
 | `APP_IMAGE_TAG` | 서버 Compose | `app` 서비스의 이미지 태그. 개발 서버는 `develop`. 되돌릴 때는 이력 태그(3절) |
-| `SITE_ADDRESS` | 서버 Compose | Caddy가 받는 호스트 이름. 이 이름으로 HTTPS 인증서를 받는다. 개발 서버는 고정 IP의 임시 sslip.io 주소(실제 값은 팀 디스코드에 공유) |
+| `SITE_ADDRESS` | 서버 Compose | Caddy가 받는 호스트 이름. 이 이름으로 HTTPS 인증서를 받는다. 개발 서버는 `dev-api.check-out.dev`. 12/7까지는 고정 IP의 임시 sslip.io 주소(실제 값은 팀 디스코드에 공유)도 쉼표로 함께 적어 받고, 이후 뺀다 |
 | `DB_URL` | 앱, 로컬 | JDBC URL (예: `jdbc:postgresql://localhost:5432/DB이름`). 서버는 Compose가 `DB_NAME`으로 만들어 넘기므로 `.env`에 두지 않는다 |
 | `DB_USERNAME`, `DB_PASSWORD` | 앱, Compose | DB 계정. PostgreSQL 컨테이너가 처음 뜰 때 이 계정을 만든다 |
 | `DB_NAME` | Compose | PostgreSQL 컨테이너가 처음 뜰 때 만들 DB. 서버 Compose는 `DB_URL`도 이 이름으로 만든다 |
@@ -131,7 +131,7 @@ CI가 `develop`·`main` 푸시에서 이미지를 만들어 GHCR에 올린다. �
 | 항목 | 개발 |
 | --- | --- |
 | 서버 | Lightsail `team1-dev`, Ubuntu 24.04, 2GB 메모리·2 vCPU·60GB |
-| 고정 IP·주소 | Lightsail 고정 IP · 임시 sslip.io 주소 (실제 값은 팀 디스코드에 공유). 도메인을 정하기 전 임시 주소다 |
+| 고정 IP·주소 | Lightsail 고정 IP (실제 값은 팀 디스코드에 공유) · `dev-api.check-out.dev`. Porkbun DNS의 A 레코드가 고정 IP를 가리킨다. 12/7까지는 임시 sslip.io 주소도 받는다 |
 | 방화벽 | 22, 80, 443 (IPv4·IPv6) |
 | 이미지 태그 (`APP_IMAGE_TAG`) | `develop`. `develop` 이미지가 생기기 전에는 `main` |
 | 프로필 (`SPRING_PROFILES_ACTIVE`) | `dev` |
@@ -206,7 +206,7 @@ docker stats --no-stream                            # 메모리 확인
 | Secret | `DEPLOY_SSH_KEY` | 배포 전용 SSH 개인키. 공개키는 서버 `deploy` 사용자에 등록한다 |
 | Variable | `DEPLOY_HOST`, `DEPLOY_USER` | 서버 고정 IP, `deploy` |
 | Variable | `DEPLOY_KNOWN_HOSTS` | 서버 호스트 키 한 줄(`ssh-keyscan -t ed25519 <고정 IP>`). 다른 키면 접속하지 않는다 |
-| Variable | `DEV_HEALTH_URL` | `https://<SITE_ADDRESS>/actuator/health` |
+| Variable | `DEV_HEALTH_URL` | `https://dev-api.check-out.dev/actuator/health` |
 
 ## 8. 로컬 실행
 

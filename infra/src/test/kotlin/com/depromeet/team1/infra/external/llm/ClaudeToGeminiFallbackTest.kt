@@ -1,6 +1,7 @@
 package com.depromeet.team1.infra.external.llm
 
 import com.depromeet.team1.core.common.error.AppException
+import com.depromeet.team1.core.llm.FakeEmbeddingClient
 import com.depromeet.team1.core.llm.FakeLlmUsageRepository
 import com.depromeet.team1.core.llm.LlmError
 import com.depromeet.team1.core.llm.LlmPurpose
@@ -42,6 +43,7 @@ class ClaudeToGeminiFallbackTest {
         )
         service = LlmService(
             llmClient = FallbackLlmClient(primary = claude, fallback = gemini),
+            embeddingClient = FakeEmbeddingClient(),
             usageRepository = usageRepository,
             settings = LlmUsageSettings(memberDailyTokenLimit = 1_000_000, globalDailyTokenLimit = 1_000_000),
             clock = Clock.fixed(Instant.parse("2026-12-02T00:00:00Z"), ZoneOffset.UTC),

@@ -1,10 +1,12 @@
 package com.depromeet.team1.worker.job
 
 import com.depromeet.team1.core.item.AnalyzeJobHandler
+import com.depromeet.team1.core.item.EmbedJobHandler
 import com.depromeet.team1.core.item.ItemAnalyzer
 import com.depromeet.team1.core.item.LinkContentFetcher
 import com.depromeet.team1.core.item.SavedItemRepository
 import com.depromeet.team1.core.job.ProcessingJobRepository
+import com.depromeet.team1.core.llm.LlmService
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import java.time.Clock
@@ -23,4 +25,8 @@ class JobHandlerConfig {
         analyzer: ItemAnalyzer,
         clock: Clock,
     ): AnalyzeJobHandler = AnalyzeJobHandler(itemRepository, jobRepository, fetcher, analyzer, clock)
+
+    @Bean
+    fun embedJobHandler(itemRepository: SavedItemRepository, llmService: LlmService, clock: Clock): EmbedJobHandler =
+        EmbedJobHandler(itemRepository, llmService, clock)
 }

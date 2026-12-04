@@ -5,7 +5,7 @@ import org.springframework.stereotype.Service
 import java.time.Clock
 
 /**
- * LLM 호출의 입구. 상한 검사 → 호출 → 사용량 기록 순서로 한다.
+ * LLM · 임베딩 호출의 입구. 상한 검사 → 호출 → 사용량 기록 순서로 한다.
  *
  * 외부 호출을 하므로 `@Transactional` 을 붙이지 않는다. 사용량은 [LlmUsageRepository.save] 가 스스로 커밋해,
  * 부른 쪽의 저장이 실패해도 쓴 토큰이 남는다.
@@ -13,6 +13,7 @@ import java.time.Clock
 @Service
 class LlmService(
     private val llmClient: LlmClient,
+    private val embeddingClient: EmbeddingClient,
     private val usageRepository: LlmUsageRepository,
     settings: LlmUsageSettings,
     private val clock: Clock,
@@ -51,6 +52,36 @@ class LlmService(
         if (response.text.isBlank()) {
             throw AppException(LlmError.LLM_UNAVAILABLE, "empty text model=${response.model}")
         }
+        return response
+    }
+
+    /**
+     * 임베딩. [generate] 와 같은 상한 검사와 사용량 기록(EMBED, 출력 토큰 0)을 한다. 응답에 토큰 수가 없으면 0 으로 기록한다.
+     *
+     * @param processingJobId 저장물 벡터면 처리 작업 ID
+     * @param chatMessageId 질문 벡터면 답변 메시지 ID
+     */
+    fun embed(
+        memberId: Long,
+        request: EmbeddingRequest,
+        processingJobId: Long? = null,
+        chatMessageId: Long? = null,
+    ): EmbeddingResponse {
+        usageGuard.check(memberId)
+        val response = embeddingClient.embed(request)
+        usageRepository.save(
+            LlmUsage(
+                id = null,
+                memberId = memberId,
+                purpose = LlmPurpose.EMBED,
+                model = response.model,
+                inputTokens = response.inputTokens,
+                outputTokens = 0,
+                processingJobId = processingJobId,
+                chatMessageId = chatMessageId,
+                createdAt = clock.instant(),
+            ),
+        )
         return response
     }
 }

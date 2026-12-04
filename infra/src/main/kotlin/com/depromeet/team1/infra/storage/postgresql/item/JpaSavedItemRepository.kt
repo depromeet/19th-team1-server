@@ -124,6 +124,9 @@ class JpaSavedItemRepository(
     override fun findEmbedding(savedItemId: Long): SavedItemEmbedding? =
         embeddingJpaRepository.findById(savedItemId).orElse(null)?.toDomain()
 
+    override fun findEmbeddings(memberId: Long): List<SavedItemEmbedding> =
+        embeddingJpaRepository.findSearchable(memberId).map { it.toDomain() }
+
     /** 개수 셋과 두 목록을 REPEATABLE READ 한 트랜잭션에서 읽어 같은 스냅샷을 본다. */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     override fun findCollectionSummary(memberId: Long, recentLimit: Int, unconfirmedLimit: Int): ItemCollectionSummary =

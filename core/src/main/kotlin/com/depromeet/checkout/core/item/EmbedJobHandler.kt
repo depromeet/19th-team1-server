@@ -6,6 +6,7 @@ import com.depromeet.checkout.core.job.JobHandler
 import com.depromeet.checkout.core.job.JobResult
 import com.depromeet.checkout.core.job.JobType
 import com.depromeet.checkout.core.job.ProcessingJob
+import com.depromeet.checkout.core.job.ProcessingJobRepository
 import com.depromeet.checkout.core.llm.EmbeddingRequest
 import com.depromeet.checkout.core.llm.EmbeddingTask
 import com.depromeet.checkout.core.llm.LlmError
@@ -21,10 +22,13 @@ import java.time.Clock
  * 처음 정리(정리 중인 저장물)는 벡터를 저장하는 트랜잭션에서 정리 완료가 된다. 벡터를 만들 재료가 없으면 벡터 없이 완료가 된다.
  * 정리가 끝난 저장물(메모 변경 등)의 화면 상태는 바꾸지 않는다.
  *
- * 외부 AI 로 보낼 수 없는 회원([MemberConsentService.canSendToExternalAi])이면 임베딩 호출 없이 작업만 끝낸다. 저장물은 정리 중에 그대로 둔다.
+ * 외부 AI 로 보낼 수 없는 회원([MemberConsentService.canSendToExternalAi])이면 임베딩 호출 없이 작업만 끝낸다. 처음 정리 중이던 저장물은
+ * 정리 전(PENDING)으로 되돌리고, 그사이 다시 동의했으면 처음 정리 작업을 다시 넣는다([pauseForExternalAiWithdrawal]).
+ * 정리가 끝난 저장물(메모 변경 등)은 그대로 둔다.
  */
 class EmbedJobHandler(
     private val itemRepository: SavedItemRepository,
+    private val jobRepository: ProcessingJobRepository,
     private val llmService: LlmService,
     private val consentService: MemberConsentService,
     private val clock: Clock,
@@ -36,7 +40,9 @@ class EmbedJobHandler(
             ?: throw JobFailure(ERROR_ITEM_DELETED, retryable = false)
         if (!consentService.canSendToExternalAi(item.memberId)) {
             log.info("외부 AI 로 보낼 수 없는 회원이라 벡터 만들기를 건너뛴다: jobId={}, savedItemId={}", job.id, item.id)
-            return JobResult.NOTHING
+            return JobResult {
+                pauseForExternalAiWithdrawal(item.id!!, itemRepository, jobRepository, consentService, clock.instant())
+            }
         }
         val text = documentText(item, itemRepository.findKeywords(item.id!!).map { it.keyword })
 

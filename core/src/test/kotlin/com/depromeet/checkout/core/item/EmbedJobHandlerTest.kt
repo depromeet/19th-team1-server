@@ -17,6 +17,9 @@ import com.depromeet.checkout.core.llm.LlmService
 import com.depromeet.checkout.core.llm.LlmUsageSettings
 import com.depromeet.checkout.core.member.FakeMemberRepository
 import com.depromeet.checkout.core.member.MemberConsentService
+import com.depromeet.checkout.core.member.TermsAction
+import com.depromeet.checkout.core.member.TermsAgreement
+import com.depromeet.checkout.core.member.TermsType
 import com.depromeet.checkout.core.member.agreedMember
 import com.depromeet.checkout.core.member.aiTransferWithdrawnMember
 import org.junit.jupiter.api.Test
@@ -45,7 +48,7 @@ class EmbedJobHandlerTest {
         save(agreedMember(id = MEMBER))
         save(aiTransferWithdrawnMember(id = WITHDRAWN_MEMBER))
     }
-    private val handler = EmbedJobHandler(items, llmService, MemberConsentService(members), clock)
+    private val handler = EmbedJobHandler(items, jobs, llmService, MemberConsentService(members), clock)
 
     @Test
     fun `제목 · 요약 · 주제어 · 메모로 벡터를 만든다`() {
@@ -61,7 +64,7 @@ class EmbedJobHandlerTest {
     }
 
     @Test
-    fun `외부 AI 전송 동의를 철회한 회원이면 벡터 없이 건너뛰고 정리 중에 그대로 둔다`() {
+    fun `외부 AI 전송 동의를 철회한 회원이면 벡터 없이 건너뛰고 처음 정리 중이던 저장물을 정리 전으로 되돌린다`() {
         val item = analyzedItem(summary = "요약", memo = "메모", memberId = WITHDRAWN_MEMBER)
 
         val next = handler.handle(jobFor(item)).save()
@@ -71,8 +74,38 @@ class EmbedJobHandlerTest {
         assertTrue(usages.all().isEmpty())
         assertNull(items.findEmbedding(item.id!!))
         val saved = items.findById(item.id)!!
-        assertEquals(ProcessStatus.PROCESSING, saved.processStatus)
+        assertEquals(ProcessStatus.PENDING, saved.processStatus)
         assertNull(saved.failCode)
+    }
+
+    @Test
+    fun `철회로 건너뛴 벡터 작업을 완료하기 전에 다시 동의했으면 처음 정리 작업을 넣는다`() {
+        val item = analyzedItem(summary = "요약", memberId = WITHDRAWN_MEMBER)
+        val result = handler.handle(jobFor(item))
+        // 이어 가기(ItemService.resumePendingItems)는 이 저장물이 아직 정리 중이라 찾지 못한 상태다.
+        reagree(WITHDRAWN_MEMBER)
+
+        val nextJobId = result.save()
+
+        val next = jobs.findById(nextJobId!!)!!
+        assertEquals(item.id, next.savedItemId)
+        assertEquals(JobType.ANALYZE, next.jobType)
+        assertEquals(JobReason.INITIAL, next.reason)
+        assertEquals(ProcessStatus.PENDING, items.findById(item.id!!)!!.processStatus)
+    }
+
+    @Test
+    fun `철회 상태에서 메모를 바꿔 만드는 벡터 작업은 건너뛰고 화면 상태를 바꾸지 않는다`() {
+        val item = items.put(
+            savedItem(memberId = WITHDRAWN_MEMBER, processStatus = ProcessStatus.DONE, summary = "요약", memo = "메모"),
+        )
+
+        val next = handler.handle(jobFor(item, JobReason.MEMO_CHANGED)).save()
+
+        assertNull(next)
+        assertTrue(embeddingClient.requests.isEmpty())
+        assertEquals(ProcessStatus.DONE, items.findById(item.id!!)!!.processStatus)
+        assertEquals(1, jobs.all().size)
     }
 
     @Test
@@ -220,6 +253,17 @@ class EmbedJobHandlerTest {
 
     private fun jobFor(item: SavedItem, reason: JobReason = JobReason.INITIAL): ProcessingJob =
         jobs.create(ProcessingJob.create(item.id!!, JobType.EMBED, reason, clock.instant()))!!
+
+    private fun reagree(memberId: Long) {
+        val agreed =
+            TermsAgreement(
+                TermsType.AI_TRANSFER,
+                TermsType.AI_TRANSFER.currentVersion,
+                TermsAction.AGREED,
+                clock.instant(),
+            )
+        members.appendTermsAgreements(memberId, listOf(agreed), clock.instant())
+    }
 
     companion object {
         /** 저장물 픽스처의 기본 회원. 모든 약관에 동의했다. */

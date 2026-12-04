@@ -72,7 +72,7 @@ class AnalyzeJobHandlerTest {
     }
 
     @Test
-    fun `철회로 건너뛴 작업을 완료하기 전에 다시 동의했으면 같은 사유로 정리 작업을 다시 넣는다`() {
+    fun `철회로 건너뛴 다시 정리 작업을 완료하기 전에 다시 동의했으면 처음 정리 작업을 넣는다`() {
         val item = pendingItem(memberId = WITHDRAWN_MEMBER)
         val job = jobFor(item, JobReason.RETRY)
         val result = handler.handle(job)
@@ -96,8 +96,35 @@ class AnalyzeJobHandlerTest {
         val next = jobs.findById(nextJobId!!)!!
         assertEquals(item.id, next.savedItemId)
         assertEquals(JobType.ANALYZE, next.jobType)
-        assertEquals(JobReason.RETRY, next.reason)
+        // 다시 정리 횟수(I-3)에 세지 않도록 이어 가기와 같은 처음 정리로 넣는다.
+        assertEquals(JobReason.INITIAL, next.reason)
         assertEquals(ProcessStatus.PENDING, items.findById(item.id!!)!!.processStatus)
+    }
+
+    @Test
+    fun `정리 중으로 바꾼 뒤 철회했으면 건너뛸 때 정리 전으로 되돌린다`() {
+        val item = pendingItem(memberId = WITHDRAWN_MEMBER)
+        items.updateProcessStatus(item.id!!, ProcessStatus.PROCESSING, null, clock.instant())
+        val job = jobFor(item)
+        val result = handler.handle(job)
+        completeJob(job)
+
+        assertNull(result.save())
+        val saved = items.findById(item.id)!!
+        assertEquals(ProcessStatus.PENDING, saved.processStatus)
+        assertNull(saved.failCode)
+    }
+
+    @Test
+    fun `철회 상태에서 건너뛴 재분류 작업은 화면 상태를 바꾸지 않는다`() {
+        val item = items.put(savedItem(memberId = WITHDRAWN_MEMBER, processStatus = ProcessStatus.DONE))
+        val job = jobFor(item, JobReason.CATEGORY_CHANGED)
+        val result = handler.handle(job)
+        completeJob(job)
+
+        assertNull(result.save())
+        assertEquals(ProcessStatus.DONE, items.findById(item.id!!)!!.processStatus)
+        assertEquals(1, jobs.all().size)
     }
 
     @Test

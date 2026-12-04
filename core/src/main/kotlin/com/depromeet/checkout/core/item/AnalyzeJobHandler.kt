@@ -19,8 +19,9 @@ import java.time.Clock
  *
  * 처음 정리 · 다시 정리(INITIAL · RETRY)만 저장물의 화면 상태를 바꾼다. 정리 완료(DONE)는 벡터를 저장할 때 바꾼다([EmbedJobHandler]).
  *
- * 외부 AI 로 보낼 수 없는 회원([MemberConsentService.canSendToExternalAi])이면 수집 · 분석 없이 작업만 끝낸다. 저장물은 정리 중으로도,
- * 정리 실패로도 바꾸지 않아 처음 정리면 정리 전(PENDING)에 남는다. 작업을 끝낼 때 그사이 다시 동의했으면 정리 작업을 다시 넣는다.
+ * 외부 AI 로 보낼 수 없는 회원([MemberConsentService.canSendToExternalAi])이면 수집 · 분석 없이 작업만 끝낸다. 시작할 때 정리 중으로
+ * 바꾸지 않고, 시작한 뒤 철회했으면 작업을 끝낼 때 정리 전(PENDING)으로 되돌린다. 정리 실패로는 바꾸지 않는다.
+ * 작업을 끝낼 때 그사이 다시 동의했으면 정리 작업을 다시 넣는다([pauseForExternalAiWithdrawal]).
  */
 class AnalyzeJobHandler(
     private val itemRepository: SavedItemRepository,
@@ -45,7 +46,7 @@ class AnalyzeJobHandler(
 
         if (!consentService.canSendToExternalAi(item.memberId)) {
             log.info("외부 AI 로 보낼 수 없는 회원이라 분석을 건너뛴다: jobId={}, savedItemId={}", job.id, item.id)
-            return requeueIfAllowedAgain(job, item.memberId)
+            return requeueIfAllowedAgain(job)
         }
 
         val fetched = fetch(item)
@@ -128,19 +129,17 @@ class AnalyzeJobHandler(
         return if (hasText) analysis else analysis.copy(summary = null)
     }
 
-    /**
-     * 건너뛴 작업을 완료하는 트랜잭션에서 동의를 다시 확인한다. 작업이 DONE 으로 바뀐 뒤이므로, 그사이 다시 동의했으면 같은 사유로
-     * 정리 작업을 넣는다. 다시 동의할 때의 이어 가기([ItemService.resumePendingItems])는 이 작업이 실행 중이면 작업을 넣지 못하기 때문이다.
-     * 다시 동의가 이 확인보다 늦게 커밋되면 이어 가기가 넣는다. 둘 다 넣으려 하면 정리 작업 유일 인덱스가 하나만 받는다.
-     * 화면 상태를 바꾸는 처음 정리 · 다시 정리만 다시 넣는다.
-     */
-    private fun requeueIfAllowedAgain(job: ProcessingJob, memberId: Long): JobResult {
+    /** 처음 정리 · 다시 정리만 저장물을 정리 전으로 되돌리거나 다시 넣는다([pauseForExternalAiWithdrawal]). 재분류는 작업만 끝낸다. */
+    private fun requeueIfAllowedAgain(job: ProcessingJob): JobResult {
         if (!job.changesScreenStatus()) return JobResult.NOTHING
         return JobResult {
-            if (!consentService.canSendToExternalAi(memberId)) return@JobResult null
-            jobRepository.create(
-                ProcessingJob.create(job.savedItemId, JobType.ANALYZE, job.reason, clock.instant()),
-            )?.id
+            pauseForExternalAiWithdrawal(
+                job.savedItemId,
+                itemRepository,
+                jobRepository,
+                consentService,
+                clock.instant(),
+            )
         }
     }
 

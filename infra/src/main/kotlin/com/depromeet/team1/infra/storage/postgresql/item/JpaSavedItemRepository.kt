@@ -183,8 +183,11 @@ class JpaSavedItemRepository(
     }
 
     @Transactional
-    override fun updateMemo(id: Long, memo: String?, now: Instant): Int =
+    override fun updateMemo(id: Long, memo: String?, now: Instant): Int = if (memo == null) {
+        savedItemJpaRepository.clearMemo(id, MEMO_EDITABLE, now)
+    } else {
         savedItemJpaRepository.updateMemo(id, memo, MEMO_EDITABLE, now)
+    }
 
     companion object {
         /** 정리 전 · 정리 중에는 메모를 쓸 수 없다(S-6 409). */

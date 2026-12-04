@@ -160,7 +160,7 @@ class FakeSavedItemRepository : SavedItemRepository {
     }
 
     override fun updateMemo(id: Long, memo: String?, now: Instant): Int =
-        update(id, { it.deletedAt == null && it.processStatus in MEMO_EDITABLE }) {
+        update(id, { it.deletedAt == null && it.processStatus in MEMO_EDITABLE && it.memo != memo }) {
             it.copy(memo = memo, version = it.version + 1, updatedAt = now)
         }
 

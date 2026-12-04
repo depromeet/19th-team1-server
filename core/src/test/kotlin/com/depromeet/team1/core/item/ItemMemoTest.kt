@@ -26,6 +26,7 @@ class ItemMemoTest {
     private val jobs = FakeProcessingJobRepository()
     private val queue = FakeJobQueue()
     private val service = itemService(items, members, jobs, queue, clock = clock)
+    private val writeService = ItemWriteService(members, items, jobs, ItemLimitSettings(20, 5, 5))
     private val memberId = member(agreed = true)
 
     @Test
@@ -191,6 +192,28 @@ class ItemMemoTest {
 
         assertEquals(AuthError.AUTH_TERMS_AGREEMENT_REQUIRED, error.errorCode)
         assertNull(items.findById(id)?.memo)
+    }
+
+    @Test
+    fun `같은 메모를 동시에 보내 앞단 검사를 함께 지나도 두 번째는 version 을 올리지 않고 작업도 만들지 않는다`() {
+        val id = put(memo = "새 메모")
+
+        val jobId = writeService.changeMemo(id, "새 메모", NOW)
+
+        assertNull(jobId)
+        assertEquals(0, items.findById(id)?.version)
+        assertEquals(emptyList(), jobs.all())
+    }
+
+    @Test
+    fun `메모 지우기를 동시에 보내 앞단 검사를 함께 지나도 두 번째는 version 을 올리지 않는다`() {
+        val id = put(memo = null)
+
+        val jobId = writeService.changeMemo(id, null, NOW)
+
+        assertNull(jobId)
+        assertEquals(0, items.findById(id)?.version)
+        assertEquals(emptyList(), jobs.all())
     }
 
     private fun put(

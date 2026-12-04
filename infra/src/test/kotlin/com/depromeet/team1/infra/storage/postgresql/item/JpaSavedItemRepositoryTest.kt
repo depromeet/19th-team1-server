@@ -463,6 +463,30 @@ class JpaSavedItemRepositoryTest : StorageTest() {
     }
 
     @Test
+    fun `지금 메모와 같은 값이면 바꾸지 않고 version 도 그대로다`() {
+        val id = savedItemRepository.insert(newItem(memo = "같은 메모")).id
+        savedItemRepository.updateProcessStatus(id, ProcessStatus.DONE, null, NOW)
+
+        val updated = savedItemRepository.updateMemo(id, "같은 메모", NOW.plusSeconds(60))
+
+        assertEquals(0, updated)
+        val item = assertNotNull(savedItemRepository.findById(id))
+        assertEquals(0, item.version)
+        assertEquals(NOW, item.updatedAt)
+    }
+
+    @Test
+    fun `메모가 없는 저장물을 지우면 바꾸지 않고 version 도 그대로다`() {
+        val id = savedItemRepository.insert(newItem()).id
+        savedItemRepository.updateProcessStatus(id, ProcessStatus.DONE, null, NOW)
+
+        val updated = savedItemRepository.updateMemo(id, null, NOW.plusSeconds(60))
+
+        assertEquals(0, updated)
+        assertEquals(0, savedItemRepository.findById(id)?.version)
+    }
+
+    @Test
     fun `지운 저장물은 메모를 바꾸지 않는다`() {
         val id = savedItemRepository.insert(newItem()).id
         savedItemRepository.updateProcessStatus(id, ProcessStatus.DONE, null, NOW)

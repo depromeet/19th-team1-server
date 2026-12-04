@@ -154,16 +154,31 @@ interface SavedItemJpaRepository : JpaRepository<SavedItemJpaEntity, Long> {
     )
     fun updateUnbookmarked(@Param("id") id: Long): Int
 
+    // 지금 메모와 다를 때만 바꾼다. SQL 에서 `<> null` 은 참이 되지 않아 지우기(null)는 clearMemo 로 따로 둔다.
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query(
         """
         update SavedItemJpaEntity e set e.memo = :memo, e.version = e.version + 1, e.updatedAt = :now
         where e.id = :id and e.deletedAt is null and e.processStatus in :editable
+            and (e.memo is null or e.memo <> :memo)
         """,
     )
     fun updateMemo(
         @Param("id") id: Long,
-        @Param("memo") memo: String?,
+        @Param("memo") memo: String,
+        @Param("editable") editable: Collection<ProcessStatus>,
+        @Param("now") now: Instant,
+    ): Int
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(
+        """
+        update SavedItemJpaEntity e set e.memo = null, e.version = e.version + 1, e.updatedAt = :now
+        where e.id = :id and e.deletedAt is null and e.processStatus in :editable and e.memo is not null
+        """,
+    )
+    fun clearMemo(
+        @Param("id") id: Long,
         @Param("editable") editable: Collection<ProcessStatus>,
         @Param("now") now: Instant,
     ): Int

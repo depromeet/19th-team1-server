@@ -1,5 +1,5 @@
 # 개발 서버용. 서버 설정값은 같은 폴더의 .env 로 준다(docs/deployment.md 7절).
-# 서버에서는 /srv/team1 에 이 파일, Caddyfile, .env 를 두고 그 폴더에서 실행한다.
+# 서버에서는 /srv/checkout 에 이 파일, Caddyfile, .env 를 두고 그 폴더에서 실행한다.
 #
 # 배포는 `docker compose pull app && docker compose up -d` 만 쓴다. `docker compose down` 은 쓰지 않는다.
 # down 은 모든 컨테이너를 지워 DB·Caddy까지 멈추고, -v 를 붙이면 인증서 볼륨이 지워진다.

@@ -1,8 +1,10 @@
 package com.depromeet.team1.infra.external.llm
 
+import com.depromeet.team1.core.llm.EmbeddingClient
 import com.depromeet.team1.core.llm.LlmClient
 import com.depromeet.team1.infra.external.llm.claude.ClaudeLlmClient
 import com.depromeet.team1.infra.external.llm.claude.ClaudeProperties
+import com.depromeet.team1.infra.external.llm.gemini.GeminiEmbeddingClient
 import com.depromeet.team1.infra.external.llm.gemini.GeminiLlmClient
 import com.depromeet.team1.infra.external.llm.gemini.GeminiProperties
 import org.slf4j.LoggerFactory
@@ -13,7 +15,7 @@ import org.springframework.core.env.Environment
 import org.springframework.core.env.Profiles
 
 /**
- * `LlmClient` 빈을 하나만 띄운다. 어떤 구현을 띄울지는 채워진 키(ANTHROPIC_API_KEY, GEMINI_API_KEY)로 정한다.
+ * `LlmClient` 빈을 하나만 띄우고, 임베딩용 `EmbeddingClient`(Gemini) 빈을 띄운다. 어떤 구현을 띄울지는 채워진 키(ANTHROPIC_API_KEY, GEMINI_API_KEY)로 정한다.
  * - 둘 다 있으면 Claude → Gemini 로 넘어가는 [FallbackLlmClient]
  * - 하나만 있으면 그 벤더만 부른다. Claude 만 있으면 소진돼도 넘길 곳이 없어 연동 실패로 끝난다.
  *   비어 있는 키 이름을 WARN 으로 남긴다(키 값은 남기지 않는다)
@@ -50,6 +52,15 @@ class LlmClientConfiguration {
                 FallbackLlmClient(primary = claudeClient, fallback = geminiClient)
             }
         }
+    }
+
+    /**
+     * 임베딩은 Gemini 만 쓴다. 키가 없어도 뜨고, 호출만 실패한다(저장물은 벡터를 만들지 못해 정리 실패가 된다).
+     */
+    @Bean
+    fun embeddingClient(gemini: GeminiProperties): EmbeddingClient {
+        if (!gemini.isConfigured()) log.warn("GEMINI_API_KEY 가 비어 있다. 임베딩 호출은 실패한다")
+        return GeminiEmbeddingClient(gemini)
     }
 
     companion object {

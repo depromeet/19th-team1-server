@@ -4,6 +4,7 @@ import com.depromeet.team1.core.common.FixedClock
 import com.depromeet.team1.core.common.error.AppException
 import com.depromeet.team1.core.item.AnalysisRequest
 import com.depromeet.team1.core.item.Category
+import com.depromeet.team1.core.llm.FakeEmbeddingClient
 import com.depromeet.team1.core.llm.FakeLlmClient
 import com.depromeet.team1.core.llm.FakeLlmUsageRepository
 import com.depromeet.team1.core.llm.LlmError
@@ -24,6 +25,7 @@ class LlmItemAnalyzerTest {
     private val usages = FakeLlmUsageRepository()
     private val llmService = LlmService(
         llmClient,
+        FakeEmbeddingClient(),
         usages,
         LlmUsageSettings(memberDailyTokenLimit = 1_000_000, globalDailyTokenLimit = 10_000_000),
         FixedClock(Instant.parse("2026-12-04T03:00:00Z")),

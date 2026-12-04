@@ -445,7 +445,7 @@ erDiagram
 | --- | --- | --- | --- |
 | saved_item_id | bigint | N | 참조 saved_item |
 | job_type | varchar(20) | N | `ANALYZE`(수집 + LLM 분석), `EMBED`(임베딩 생성) |
-| reason | varchar(20) | N | `INITIAL`, `CATEGORY_CHANGED`, `RETRY` |
+| reason | varchar(20) | N | `INITIAL`, `CATEGORY_CHANGED`, `RETRY`, `MEMO_CHANGED`(메모를 바꿔 만든 EMBED 작업) |
 | status | varchar(20) | N | `PENDING`, `QUEUED`, `RUNNING`, `DONE`, `FAILED` |
 | attempt_count | int | N | 워커가 실행을 시작한 횟수 |
 | last_error_code | varchar(30) | Y | 워커의 자세한 실패 사유. 저장물 `fail_code`보다 자세하다 |
@@ -545,7 +545,7 @@ SQS는 워커가 작업을 가져오는 방법만 대신한다. 상태·시도 �
 
 ```mermaid
 stateDiagram-v2
-    [*] --> PENDING: 1 저장·다시 정리·재분류·실패 저장물 메모
+    [*] --> PENDING: 1 저장·다시 정리·재분류·메모 변경
     PENDING --> QUEUED: 2 발행
     PENDING --> RUNNING: 3 수신
     QUEUED --> RUNNING: 3 수신
@@ -564,7 +564,7 @@ stateDiagram-v2
 
 | # | 전이 | 누가 | WHERE 조건 | 함께 바꾸는 것 |
 | --- | --- | --- | --- | --- |
-| 1 | 없음 → PENDING | 저장 · 다시 정리 · 재분류 요청 API, 정리 실패 저장물의 메모 쓰기 | 같은 저장물에 PENDING·QUEUED·RUNNING인 ANALYZE 작업이 없음. 부분 유일 인덱스 + `ON CONFLICT ... DO NOTHING`으로 막고, 삽입되지 않으면 API가 409. EMBED는 이 인덱스 대상이 아님 | 저장물과 한 트랜잭션 |
+| 1 | 없음 → PENDING | 저장 · 다시 정리 · 재분류 요청 API, 메모 쓰기(EMBED) | 같은 저장물에 PENDING·QUEUED·RUNNING인 ANALYZE 작업이 없음. 부분 유일 인덱스 + `ON CONFLICT ... DO NOTHING`으로 막고, 삽입되지 않으면 API가 409. EMBED는 이 인덱스 대상이 아님. 메모 쓰기는 대기 중(PENDING·QUEUED)인 EMBED 작업이 있으면 새로 만들지 않고 200이다. 그 작업이 실행될 때 최신 메모를 읽는다 | 저장물과 한 트랜잭션 |
 | 2 | PENDING → QUEUED | 발행자(커밋 후) | `status = 'PENDING'` | |
 | 3 | PENDING·QUEUED → RUNNING | 워커(메시지 수신) | `status IN ('PENDING','QUEUED')` 또는 `status = 'RUNNING' AND status_changed_at < now() - 가시성 제한 시간` | `attempt_count + 1`, 워커는 올린 값을 자기 차례 번호로 기억. INITIAL·RETRY ANALYZE면 저장물 `process_status = PROCESSING` |
 | 4 | RUNNING → DONE | 워커 | `status = 'RUNNING' AND attempt_count = 내 차례 번호` | 결과 저장, ANALYZE면 EMBED 작업 생성과 저장물 `process_status = DONE`을 한 트랜잭션으로 |
@@ -630,7 +630,7 @@ stateDiagram-v2
 - 임베딩 작업은 만든 시점이 아니라 실행하는 시점의 저장물을 읽는다.
 - 확인 · 북마크 · 삭제는 그 컬럼만 바꾸는 UPDATE로 하고 `version`을 건드리지 않는다. `version`은 분석 결과 · 메모 · 카테고리가 바뀔 때만 올린다.
 - 원문 열기(S-4) · 조회 기록(S-11)의 행동 이벤트는 `BehaviorEventService`로 남긴다. 기록이 실패하면 로그만 남기고 응답은 그대로 성공한다. 트랜잭션 밖에서 불러, 기록 실패가 확인을 되돌리지 않는다.
-- 메모가 바뀌면 임베딩 작업만 등록한다. 정리 실패 저장물에 메모를 쓰면 분류 작업만 등록하고, 분류는 재분류와 같은 장치로 한다(PRD PROCESS-02, 논의).
+- 메모가 바뀌면 메모와 같은 트랜잭션에서 임베딩 작업만 등록하고(`MEMO_CHANGED`), 커밋 뒤 발행한다. 대기 중인 임베딩 작업이 있으면 새로 만들지 않는다. 정리 실패 저장물도 같다. 정리 실패 저장물에 메모를 쓰면 분류할지는 E4-7에서 정한다(PRD PROCESS-02 논의, OQ-51).
 - 컬렉션 조회(S-1 · S-2)는 정리가 끝났고(`DONE`) 지우지 않은 그 회원의 저장물만 본다. 현황 개수 · 최근 저장물 · 미확인 썸네일과 목록 세 개가 같은 조건을 쓴다(`SavedItemRepository`의 컬렉션 조회 메서드).
 - 현황(S-1)은 저장소 메서드 하나가 REPEATABLE READ 읽기 전용 트랜잭션에서 읽는다. 개수와 최근 저장물이 같은 스냅샷이라 서로 어긋나지 않는다.
 - 목록(S-2)은 (`created_at`, `id`) 내림차순 키셋으로 이어 받는다. 커서는 마지막 카드의 두 값을 서버가 문자열로 만든 것이다. 오프셋을 쓰지 않아, 스크롤하는 사이 저장 · 삭제 · 확인 · 북마크 해제가 있어도 카드가 겹치거나 빠지지 않는다. `idx_saved_item_member_created`를 탄다.
@@ -770,7 +770,7 @@ sequenceDiagram
 - **실패 판정은 DB의 시도 횟수**: 다시 발행한 메시지는 SQS 수신 횟수가 0부터 시작하므로 기준으로 쓰지 않는다. SQS 최대 수신 횟수는 DB 재시도 상한보다 크게 두고, DLQ는 경보용 안전망으로 쓴다. DLQ로 간 작업은 실패로 기록한다.
 - **재발행**: 커밋 뒤 발행이 빠졌거나(발행 실패, 재시작) 메시지를 잃은 작업은 스케줄러가 DB 상태를 보고 다시 발행한다. 메시지가 겹쳐도 실행을 잡는 조건이 하나만 통과시킨다.
 - **결과 저장**: 작업을 시작할 때 읽은 저장물의 버전으로 조건부 UPDATE를 한다. 버전이 어긋나면 다시 읽어, 삭제됐으면 버리고, 아니면 사용자가 정한 값(직접 고른 카테고리, 메모)은 빼고 분석 결과를 반영한다. 정리 전 · 정리 중 저장물의 카테고리 고르기와 다시 정리 요청은 거절한다(409). 카테고리 고르기는 처리 작업을 만들지 않는다.
-- **메모**: 메모가 바뀌면 메모 서비스는 임베딩 작업만 등록한다. 정리 실패 저장물에 메모를 쓰면 분류 작업만 등록하고, 분류는 재분류와 같은 장치로 한다(PRD PROCESS-02, 논의).
+- **메모**: 메모가 바뀌면 메모 서비스는 임베딩 작업만 등록한다. 정리 실패 저장물도 같고, 분류할지는 E4-7에서 정한다(PRD PROCESS-02 논의, OQ-51).
 - **삭제**: 저장물 삭제 API는 소프트 딜리트만 하고 `version`을 올리지 않는다. 진행 중인 처리 작업은 워커(E4-6)가 메시지를 받거나 결과를 저장할 때 삭제를 보고 `ITEM_DELETED`로 끝낸다.
 - **임베딩**: 분석이 끝나면 같은 트랜잭션에서 임베딩 작업을 만든다. 임베딩 실패는 저장물의 화면 상태를 바꾸지 않고, 최종 실패하면 스케줄러가 다시 만든다.
 - **동시 처리 수**: 워커의 동시 처리 수에 상한(`WORKER_CONCURRENCY`)을 두고, 한 번에 받는 메시지 수를 비어 있는 처리 칸 수로 제한한다. API와 같은 프로세스에서 돌고 DB 커넥션을 나눠 쓰기 때문이다.
@@ -804,7 +804,7 @@ sequenceDiagram
   - 응답 메시지는 에러 코드에 정의된 문구만 쓴다. 상세 사유는 로그에만 남긴다.
   - 변환은 `api`의 `GlobalExceptionHandler` 한 곳에서 한다. 500대 응답은 ERROR, 나머지는 WARN으로 기록한다. 501은 계약만 열어 둔 API의 정해진 응답이라 WARN으로 기록한다. 모니터링을 붙이면 ERROR를 알림 기준으로 삼는다.
 - **API 문서**: API 규격의 원본은 spec 레포(`depromeet/19th-team1-spec`)의 `be/` 폴더다. springdoc이 `/swagger-ui.html`에 만드는 문서는 참고용이고, `prod` 프로필에서는 꺼 둔다.
-  - 계약 먼저 공개: 웹이 동작 전에 붙어야 하는 API는 컨트롤러와 요청·응답 DTO만 먼저 만들어 Swagger에 올린다. 이 API는 서비스를 거치지 않고 501 `NOT_IMPLEMENTED`를 던지며(`api`의 `web/item/NotImplemented.kt`), 설명 앞에 501임을 적는다. 스토리에서 동작을 채울 때 서비스 호출로 바꾼다. 모두 바뀌면 `NotImplemented.kt`, `CommonError`와 `ErrorCategory`의 `NOT_IMPLEMENTED`, `GlobalExceptionHandler`의 501 분기를 지운다. 지금 해당하는 API는 가져오기 I-2 · I-3 · I-5, 컬렉션 S-6 · S-9이다
+  - 계약 먼저 공개: 웹이 동작 전에 붙어야 하는 API는 컨트롤러와 요청·응답 DTO만 먼저 만들어 Swagger에 올린다. 이 API는 서비스를 거치지 않고 501 `NOT_IMPLEMENTED`를 던지며(`api`의 `web/item/NotImplemented.kt`), 설명 앞에 501임을 적는다. 스토리에서 동작을 채울 때 서비스 호출로 바꾼다. 모두 바뀌면 `NotImplemented.kt`, `CommonError`와 `ErrorCategory`의 `NOT_IMPLEMENTED`, `GlobalExceptionHandler`의 501 분기를 지운다. 지금 해당하는 API는 가져오기 I-2 · I-3 · I-5, 컬렉션 S-9이다
 - **상태 확인**: actuator의 `/actuator/health`만 연다. 배포 후 확인과 외부 상태 점검에 쓴다. 힙 덤프·환경변수 같은 엔드포인트는 비밀값이 드러날 수 있어 열지 않는다.
 - **로그**: LLM에 보낸 내용, 받은 응답 원문, 사용자가 저장한 내용은 로그에 남기지 않는다. 저장물·작업 번호와 외부 호출의 상태 코드·오류 종류·오류 코드는 남길 수 있다.
 - **테스트**: 계층별 방식과 규칙은 [docs/testing.md](testing.md)에 둔다.

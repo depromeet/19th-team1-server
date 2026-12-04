@@ -1,10 +1,15 @@
 package com.depromeet.team1.infra.storage.postgresql.item
 
 import com.depromeet.team1.core.common.error.AppException
+import com.depromeet.team1.core.item.CollectLevel
 import com.depromeet.team1.core.item.ItemError
 import com.depromeet.team1.core.item.ItemLimitSettings
 import com.depromeet.team1.core.item.ItemSaveOutcome
 import com.depromeet.team1.core.item.ItemWriteService
+import com.depromeet.team1.core.item.Platform
+import com.depromeet.team1.core.item.ProcessStatus
+import com.depromeet.team1.core.item.SavedItem
+import com.depromeet.team1.core.item.SavedItemInsertResult
 import com.depromeet.team1.core.item.SavedItemRepository
 import com.depromeet.team1.core.job.ProcessingJobRepository
 import com.depromeet.team1.core.member.Member
@@ -14,6 +19,7 @@ import com.depromeet.team1.infra.storage.postgresql.StorageTest
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.transaction.support.TransactionTemplate
+import java.util.Optional
 import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
@@ -69,6 +75,35 @@ class ItemSaveStorageTest : StorageTest() {
         assertEquals(1, countItems(memberId))
         assertEquals(1, countJobs(memberId))
     }
+
+    @Test
+    fun `같은 메모를 동시에 보내도 version 은 한 번만 오르고 임베딩 작업은 하나다`() {
+        val memberId = agreedMember()
+        val itemId = (savedItemRepository.insert(newItem(memberId)) as SavedItemInsertResult.Inserted).id
+        savedItemRepository.updateProcessStatus(itemId, ProcessStatus.DONE, null, NOW)
+
+        val jobIds = concurrently(4) { Optional.ofNullable(changeMemo(itemId, "새 메모")) }
+
+        assertEquals(1, jobIds.count { (it as Optional<*>).isPresent })
+        val item = savedItemRepository.findById(itemId)!!
+        assertEquals("새 메모", item.memo)
+        assertEquals(1, item.version)
+        assertEquals(1, countJobs(memberId))
+    }
+
+    private fun changeMemo(itemId: Long, memo: String?): Long? =
+        transactionTemplate.execute { writeService.changeMemo(itemId, memo, NOW) }
+
+    private fun newItem(memberId: Long) = SavedItem.create(
+        memberId = memberId,
+        originalUrl = "https://example.com/memo",
+        normalizedUrl = "https://example.com/memo",
+        normalizedUrlHash = "b".repeat(64),
+        platform = Platform.OTHER,
+        collectLevel = CollectLevel.AUTO,
+        memo = null,
+        now = NOW,
+    )
 
     /** 저장 결과나 에러 코드. */
     private fun save(memberId: Long, url: String): Any = try {

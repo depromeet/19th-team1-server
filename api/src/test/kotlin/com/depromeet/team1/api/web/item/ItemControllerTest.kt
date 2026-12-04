@@ -21,6 +21,7 @@ import com.depromeet.team1.core.item.Platform
 import com.depromeet.team1.core.item.ProcessStatus
 import com.depromeet.team1.core.member.AuthError
 import com.depromeet.team1.core.metric.EntryPath
+import org.hamcrest.Matchers.nullValue
 import org.junit.jupiter.api.Test
 import org.mockito.BDDMockito.given
 import org.mockito.BDDMockito.then
@@ -255,9 +256,58 @@ class ItemControllerTest {
     }
 
     @Test
-    fun `S-6 memo 가 null 이면 지우기 요청으로 받아들인다`() {
+    fun `S-6 memo 가 null 이면 지우기 요청으로 넘기고 null 을 준다`() {
         mockMvc.perform(authorized(post("/api/v1/items/55/memo")).json("""{"memo":null}"""))
-            .andExpectAccepted()
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.memo").value(nullValue()))
+
+        verify(itemService).writeMemo(42, 55, null)
+    }
+
+    @Test
+    fun `S-6 메모를 쓰면 저장된 메모를 준다`() {
+        given(itemService.writeMemo(42, 55, "  주말에 갈 곳 ")).willReturn("주말에 갈 곳")
+
+        mockMvc.perform(authorized(post("/api/v1/items/55/memo")).json("""{"memo":"  주말에 갈 곳 "}"""))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.memo").value("주말에 갈 곳"))
+    }
+
+    @Test
+    fun `S-6 200자를 넘으면 400 ITEM_MEMO_TOO_LONG 이다`() {
+        given(itemService.writeMemo(42, 55, "긴 메모")).willThrow(AppException(ItemError.ITEM_MEMO_TOO_LONG))
+
+        mockMvc.perform(authorized(post("/api/v1/items/55/memo")).json("""{"memo":"긴 메모"}"""))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("ITEM_MEMO_TOO_LONG"))
+    }
+
+    @Test
+    fun `S-6 정리 전 · 정리 중이면 409 ITEM_MEMO_NOT_EDITABLE 이다`() {
+        given(itemService.writeMemo(42, 55, "메모")).willThrow(AppException(ItemError.ITEM_MEMO_NOT_EDITABLE))
+
+        mockMvc.perform(authorized(post("/api/v1/items/55/memo")).json("""{"memo":"메모"}"""))
+            .andExpect(status().isConflict)
+            .andExpect(jsonPath("$.code").value("ITEM_MEMO_NOT_EDITABLE"))
+    }
+
+    @Test
+    fun `S-6 필수 약관 동의가 남았으면 403 AUTH_TERMS_AGREEMENT_REQUIRED 다`() {
+        given(itemService.writeMemo(42, 55, "메모"))
+            .willThrow(AppException(AuthError.AUTH_TERMS_AGREEMENT_REQUIRED))
+
+        mockMvc.perform(authorized(post("/api/v1/items/55/memo")).json("""{"memo":"메모"}"""))
+            .andExpect(status().isForbidden)
+            .andExpect(jsonPath("$.code").value("AUTH_TERMS_AGREEMENT_REQUIRED"))
+    }
+
+    @Test
+    fun `S-6 내 저장물이 아니면 404 ITEM_NOT_FOUND 다`() {
+        given(itemService.writeMemo(42, 55, "메모")).willThrow(AppException(ItemError.ITEM_NOT_FOUND))
+
+        mockMvc.perform(authorized(post("/api/v1/items/55/memo")).json("""{"memo":"메모"}"""))
+            .andExpect(status().isNotFound)
+            .andExpect(jsonPath("$.code").value("ITEM_NOT_FOUND"))
     }
 
     @Test

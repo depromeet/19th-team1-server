@@ -56,6 +56,9 @@ data class SavedItem(
     /** 사용자가 카테고리를 직접 고를 수 있는지. 정리 완료 · 정리 실패만 된다(PRD PROCESS-02). */
     fun canChooseCategory(): Boolean = processStatus == ProcessStatus.DONE || processStatus == ProcessStatus.FAILED
 
+    /** 사용자가 메모를 쓸 수 있는지. 정리 완료 · 정리 실패만 된다(PRD INSIGHT-05). 정리 전 · 정리 중 상세는 원문만 연다. */
+    fun canEditMemo(): Boolean = processStatus == ProcessStatus.DONE || processStatus == ProcessStatus.FAILED
+
     companion object {
         const val MEMO_MAX = 200
         const val TITLE_MAX = 500

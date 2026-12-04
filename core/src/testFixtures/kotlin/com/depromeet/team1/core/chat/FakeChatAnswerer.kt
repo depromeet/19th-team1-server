@@ -1,13 +1,19 @@
 package com.depromeet.team1.core.chat
 
-/** 정해 둔 답변을 주거나 [failWith] 를 던진다. 받은 질문은 [questions] 에 남는다. */
-class FakeChatAnswerer(var answer: ChatAnswer = ChatAnswer("답변", emptyList())) : ChatAnswerer {
+/** 정해 둔 답변 초안을 주거나 [failWith] 를 던진다. 받은 요청은 [requests] 에 남는다. */
+class FakeChatAnswerer(var draft: (ChatAnswerRequest) -> ChatAnswerDraft = { ChatAnswerDraft("답변", emptyList()) }) :
+    ChatAnswerer {
     var failWith: Exception? = null
-    val questions = mutableListOf<Pair<Long, String>>()
+    val requests = mutableListOf<ChatAnswerRequest>()
 
-    override fun answer(memberId: Long, question: String): ChatAnswer {
-        questions += memberId to question
+    override fun answer(request: ChatAnswerRequest): ChatAnswerDraft {
+        requests += request
         failWith?.let { throw it }
-        return answer
+        return draft(request)
+    }
+
+    /** 후보 중 [ids] 를 답변에 썼다고 답한다. */
+    fun cites(vararg ids: Long, content: String = "답변") {
+        draft = { ChatAnswerDraft(content, ids.toList()) }
     }
 }

@@ -49,10 +49,13 @@ class ProcessingJobService(
         val failure = try {
             val handler = handlers[job.jobType]
                 ?: throw JobFailure(ERROR_HANDLER_MISSING, retryable = false, detail = "jobType=${job.jobType}")
+            handler.onStart(job)
             val result = handler.handle(job)
-            if (!completion.complete(job.id!!, attempt, result)) {
+            val outcome = completion.complete(job.id!!, attempt, result)
+            if (!outcome.completed) {
                 log.info("차례가 지난 실행이라 결과를 버린다: jobId={}, attempt={}", job.id, attempt)
             }
+            outcome.nextJobId?.let { publishNext(job.id, it) }
             null
         } catch (e: JobFailure) {
             e
@@ -88,8 +91,9 @@ class ProcessingJobService(
             log.warn("작업 실패, 다시 시도한다: jobId={}, attempt={}, code={}", job.id, attempt, failure.errorCode)
             return
         }
-        jobRepository.fail(job.id!!, attempt, failure.errorCode, detail, now)
+        val failed = jobRepository.fail(job.id!!, attempt, failure.errorCode, detail, now) == 1
         jobQueue.delete(message)
+        if (failed) notifyFailed(job, failure)
         // 예외 메시지에는 URL 같은 사용자 데이터가 들어 있을 수 있어 원인은 종류만 남긴다.
         log.warn(
             "작업 실패로 끝낸다: jobId={}, attempt={}, code={}, cause={}",
@@ -98,6 +102,24 @@ class ProcessingJobService(
             failure.errorCode,
             failure.cause?.javaClass?.simpleName,
         )
+    }
+
+    /** 이어지는 작업은 커밋된 뒤 발행한다. 발행이 실패해도 [republishStale] 이 다시 보낸다. */
+    private fun publishNext(jobId: Long, nextJobId: Long) {
+        try {
+            publish(nextJobId)
+        } catch (e: Exception) {
+            log.warn("이어지는 작업을 발행하지 못했다: jobId={}, nextJobId={}, cause={}", jobId, nextJobId, e.javaClass.simpleName)
+        }
+    }
+
+    private fun notifyFailed(job: ProcessingJob, failure: JobFailure) {
+        val handler = handlers[job.jobType] ?: return
+        try {
+            handler.onFailed(job, failure)
+        } catch (e: Exception) {
+            log.warn("작업 실패 후처리를 하지 못했다: jobId={}, cause={}", job.id, e.javaClass.simpleName)
+        }
     }
 
     companion object {

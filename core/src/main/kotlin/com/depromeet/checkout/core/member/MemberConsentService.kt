@@ -29,4 +29,11 @@ class MemberConsentService(private val memberRepository: MemberRepository) {
     /** 외부 AI 를 부르기 전(워커), 또는 정리 상태를 보여 주기 전에 확인한다. 회원이 없으면 거짓이다. */
     fun canSendToExternalAi(memberId: Long): Boolean =
         memberRepository.findById(memberId)?.canSendToExternalAi() ?: false
+
+    /**
+     * [canSendToExternalAi] 와 같은 기준이지만 회원 행을 잠그고(`for update`) 읽는다. 바깥 트랜잭션 안에서 부른다.
+     * 약관 동의 기록(회원 행 UPDATE)은 이 트랜잭션이 끝날 때까지 기다리므로, 동의와 엇갈려도 둘 중 하나가 상대의 결과를 본다.
+     */
+    fun canSendToExternalAiLocked(memberId: Long): Boolean =
+        memberRepository.lockById(memberId)?.canSendToExternalAi() ?: false
 }

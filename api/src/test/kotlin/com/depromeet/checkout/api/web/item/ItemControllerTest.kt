@@ -1,0 +1,504 @@
+package com.depromeet.checkout.api.web.item
+
+import com.depromeet.checkout.api.config.SecurityConfig
+import com.depromeet.checkout.api.web.common.AuthenticationErrorEntryPoint
+import com.depromeet.checkout.api.web.common.TestJwt
+import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.common.error.CommonError
+import com.depromeet.checkout.core.item.Category
+import com.depromeet.checkout.core.item.ItemCard
+import com.depromeet.checkout.core.item.ItemCardPage
+import com.depromeet.checkout.core.item.ItemCollectionSummary
+import com.depromeet.checkout.core.item.ItemCursor
+import com.depromeet.checkout.core.item.ItemDetail
+import com.depromeet.checkout.core.item.ItemError
+import com.depromeet.checkout.core.item.ItemFailReason
+import com.depromeet.checkout.core.item.ItemFilter
+import com.depromeet.checkout.core.item.ItemReclassifyState
+import com.depromeet.checkout.core.item.ItemRetryState
+import com.depromeet.checkout.core.item.ItemService
+import com.depromeet.checkout.core.item.Platform
+import com.depromeet.checkout.core.item.ProcessStatus
+import com.depromeet.checkout.core.member.AuthError
+import com.depromeet.checkout.core.metric.EntryPath
+import org.hamcrest.Matchers.nullValue
+import org.junit.jupiter.api.Test
+import org.mockito.BDDMockito.given
+import org.mockito.BDDMockito.then
+import org.mockito.BDDMockito.willThrow
+import org.mockito.Mockito.verify
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest
+import org.springframework.context.annotation.Import
+import org.springframework.http.HttpHeaders
+import org.springframework.http.HttpStatus
+import org.springframework.http.MediaType
+import org.springframework.test.context.bean.override.mockito.MockitoBean
+import org.springframework.test.web.servlet.MockMvc
+import org.springframework.test.web.servlet.ResultActions
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.content
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
+import java.time.Instant
+import kotlin.test.assertTrue
+
+/**
+ * 컬렉션 · 저장물 상세 API(spec `be/api-collection.md`). 서비스는 목으로 두고 요청 변환 · 응답 모양 · 에러를 본다.
+ * 경로 목록은 OpenApiDocsTest 가 본다. 동작이 아직 없는 API(501)는 요청 모양만 본다.
+ */
+@WebMvcTest(controllers = [ItemController::class])
+@Import(SecurityConfig::class, AuthenticationErrorEntryPoint::class, TestJwt.DecoderConfig::class)
+class ItemControllerTest {
+    @Autowired
+    private lateinit var mockMvc: MockMvc
+
+    @MockitoBean
+    private lateinit var itemService: ItemService
+
+    @Test
+    fun `S-1 현황은 미확인 전체 북마크 개수와 최근 저장한 정보를 준다`() {
+        given(itemService.summary(42)).willReturn(
+            ItemCollectionSummary(
+                totalCount = 30,
+                unconfirmedCount = 12,
+                bookmarkedCount = 4,
+                recent = listOf(card(55)),
+                latestUnconfirmed = listOf(card(55), card(54, thumbnailUrl = null)),
+            ),
+        )
+
+        mockMvc.perform(authorized(get("/api/v1/items/summary")))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.unconfirmed.count").value(12))
+            .andExpect(jsonPath("$.data.unconfirmed.lastSavedAt").value("2026-12-12T03:00:00Z"))
+            .andExpect(jsonPath("$.data.unconfirmed.thumbnailUrls[0]").value("https://img.example.com/55.png"))
+            .andExpect(jsonPath("$.data.unconfirmed.thumbnailUrls[1]").value(null as Any?))
+            .andExpect(jsonPath("$.data.total.count").value(30))
+            .andExpect(jsonPath("$.data.bookmarked.count").value(4))
+            .andExpect(jsonPath("$.data.recent[0].itemId").value(55))
+            .andExpect(jsonPath("$.data.recent[0].cardType").value("A"))
+            .andExpect(jsonPath("$.data.recent[0].title").value("브런치"))
+            .andExpect(jsonPath("$.data.recent[0].thumbnailUrl").value("https://img.example.com/55.png"))
+            .andExpect(jsonPath("$.data.recent[0].platform").value("NOTION"))
+            .andExpect(jsonPath("$.data.recent[0].platformName").value("노션"))
+            .andExpect(jsonPath("$.data.recent[0].savedAt").value("2026-12-12T03:00:00Z"))
+            .andExpect(jsonPath("$.data.recent[0].memo").value("주말"))
+            .andExpect(jsonPath("$.data.recent[0].confirmed").value(false))
+            .andExpect(jsonPath("$.data.recent[0].bookmarked").value(true))
+    }
+
+    @Test
+    fun `S-1 미확인이 없으면 lastSavedAt 은 null 이다`() {
+        given(itemService.summary(42)).willReturn(ItemCollectionSummary(0, 0, 0, emptyList(), emptyList()))
+
+        mockMvc.perform(authorized(get("/api/v1/items/summary")))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.unconfirmed.lastSavedAt").value(null as Any?))
+            .andExpect(jsonPath("$.data.unconfirmed.thumbnailUrls").isEmpty)
+            .andExpect(jsonPath("$.data.recent").isEmpty)
+    }
+
+    @Test
+    fun `S-2 목록은 필터 커서 크기를 넘기고 카드와 다음 커서를 준다`() {
+        val next = ItemCursor(SAVED_AT, 54)
+        given(itemService.list(42, ItemFilter.UNCONFIRMED, "abc", 2))
+            .willReturn(ItemCardPage(count = null, items = listOf(card(55, title = null)), nextCursor = next))
+
+        mockMvc.perform(
+            authorized(get("/api/v1/items"))
+                .param("filter", "UNCONFIRMED")
+                .param("cursor", "abc")
+                .param("size", "2"),
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.count").value(null as Any?))
+            .andExpect(jsonPath("$.data.items[0].itemId").value(55))
+            .andExpect(jsonPath("$.data.items[0].cardType").value("C"))
+            .andExpect(jsonPath("$.data.nextCursor").value(next.encode()))
+    }
+
+    @Test
+    fun `S-2 필터와 크기를 주지 않으면 전체 20개다`() {
+        given(itemService.list(42, ItemFilter.ALL, null, 20))
+            .willReturn(ItemCardPage(count = 0, items = emptyList(), nextCursor = null))
+
+        mockMvc.perform(authorized(get("/api/v1/items")))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.count").value(0))
+            .andExpect(jsonPath("$.data.nextCursor").value(null as Any?))
+    }
+
+    @Test
+    fun `S-2 서비스가 잘못된 입력으로 거절하면 400 INVALID_INPUT 이다`() {
+        given(itemService.list(42, ItemFilter.ALL, null, 51)).willThrow(AppException(CommonError.INVALID_INPUT))
+
+        mockMvc.perform(authorized(get("/api/v1/items").param("size", "51")))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+    }
+
+    @Test
+    fun `S-3 상세는 원문 주소와 화면 상태를 준다`() {
+        given(itemService.detail(42, 55)).willReturn(
+            ItemDetail(
+                itemId = 55,
+                title = "주말 브런치 맛집 정리",
+                thumbnailUrl = null,
+                platform = Platform.YOUTUBE,
+                platformName = "유튜브",
+                savedAt = SAVED_AT,
+                originalUrl = "https://www.youtube.com/watch?v=abc123&t=90",
+                confirmed = false,
+                bookmarked = true,
+                memo = "주말에 갈 곳",
+                category = Category.PLACE,
+                processStatus = ProcessStatus.FAILED,
+                failReason = ItemFailReason.TEMPORARY,
+                retry = ItemRetryState.AVAILABLE,
+                linkOnly = false,
+                reclassify = ItemReclassifyState.HIDDEN,
+            ),
+        )
+
+        mockMvc.perform(authorized(get("/api/v1/items/55")))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.itemId").value(55))
+            .andExpect(jsonPath("$.data.title").value("주말 브런치 맛집 정리"))
+            .andExpect(jsonPath("$.data.thumbnailUrl").value(null as Any?))
+            .andExpect(jsonPath("$.data.platform").value("YOUTUBE"))
+            .andExpect(jsonPath("$.data.platformName").value("유튜브"))
+            .andExpect(jsonPath("$.data.savedAt").value("2026-12-12T03:00:00Z"))
+            .andExpect(jsonPath("$.data.originalUrl").value("https://www.youtube.com/watch?v=abc123&t=90"))
+            .andExpect(jsonPath("$.data.confirmed").value(false))
+            .andExpect(jsonPath("$.data.bookmarked").value(true))
+            .andExpect(jsonPath("$.data.memo").value("주말에 갈 곳"))
+            .andExpect(jsonPath("$.data.category.code").value("PLACE"))
+            .andExpect(jsonPath("$.data.category.name").value("맛집·장소"))
+            .andExpect(jsonPath("$.data.processStatus").value("FAILED"))
+            .andExpect(jsonPath("$.data.failReason").value("TEMPORARY"))
+            .andExpect(jsonPath("$.data.retry").value("AVAILABLE"))
+            .andExpect(jsonPath("$.data.linkOnly").value(false))
+            .andExpect(jsonPath("$.data.reclassify").value("HIDDEN"))
+    }
+
+    @Test
+    fun `S-3 미분류 저장물의 category 는 null 이다`() {
+        given(itemService.detail(42, 55)).willReturn(detail(category = null))
+
+        mockMvc.perform(authorized(get("/api/v1/items/55")))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.category").value(null as Any?))
+    }
+
+    @Test
+    fun `S-3 내 저장물이 아니면 404 ITEM_NOT_FOUND 다`() {
+        given(itemService.detail(42, 55)).willThrow(AppException(ItemError.ITEM_NOT_FOUND))
+
+        mockMvc.perform(authorized(get("/api/v1/items/55")))
+            .andExpect(status().isNotFound)
+            .andExpect(jsonPath("$.code").value("ITEM_NOT_FOUND"))
+    }
+
+    @Test
+    fun `S-8 카테고리 목록은 코드와 이름을 받은 순서대로 준다`() {
+        given(itemService.categories()).willReturn(listOf(Category.PLACE, Category.ETC))
+
+        mockMvc.perform(authorized(get("/api/v1/categories")))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.categories[0].code").value("PLACE"))
+            .andExpect(jsonPath("$.data.categories[0].name").value("맛집·장소"))
+            .andExpect(jsonPath("$.data.categories[1].code").value("ETC"))
+            .andExpect(jsonPath("$.data.categories[1].name").value("기타"))
+    }
+
+    @Test
+    fun `S-2 목록의 filter 가 정해진 값이 아니면 400 INVALID_INPUT 이다`() {
+        mockMvc.perform(authorized(get("/api/v1/items").param("filter", "UNCLASSIFIED")))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+    }
+
+    @Test
+    fun `S-4 원문 열기는 모르는 entryPath 도 받아들인다`() {
+        mockMvc.perform(authorized(post("/api/v1/items/55/open")).json("""{"entryPath":"HOME"}"""))
+            .andExpectAccepted()
+    }
+
+    @Test
+    fun `S-4 원문 열기에 entryPath 가 없으면 400 INVALID_INPUT 이다`() {
+        mockMvc.perform(authorized(post("/api/v1/items/55/open")).json("{}"))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+    }
+
+    @Test
+    fun `S-11 조회 기록에 entryPath 가 없으면 400 INVALID_INPUT 이다`() {
+        mockMvc.perform(authorized(post("/api/v1/items/55/view")).json("""{"entryPath":null}"""))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+    }
+
+    @Test
+    fun `S-11 조회 기록은 모르는 entryPath 도 받아들인다`() {
+        mockMvc.perform(authorized(post("/api/v1/items/55/view")).json("""{"entryPath":"SEARCH"}"""))
+            .andExpectAccepted()
+    }
+
+    @Test
+    fun `S-6 memo 키가 없으면 400 INVALID_INPUT 이다`() {
+        mockMvc.perform(authorized(post("/api/v1/items/55/memo")).json("{}"))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+    }
+
+    @Test
+    fun `S-6 memo 가 null 이면 지우기 요청으로 넘기고 null 을 준다`() {
+        mockMvc.perform(authorized(post("/api/v1/items/55/memo")).json("""{"memo":null}"""))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.memo").value(nullValue()))
+
+        verify(itemService).writeMemo(42, 55, null)
+    }
+
+    @Test
+    fun `S-6 메모를 쓰면 저장된 메모를 준다`() {
+        given(itemService.writeMemo(42, 55, "  주말에 갈 곳 ")).willReturn("주말에 갈 곳")
+
+        mockMvc.perform(authorized(post("/api/v1/items/55/memo")).json("""{"memo":"  주말에 갈 곳 "}"""))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.memo").value("주말에 갈 곳"))
+    }
+
+    @Test
+    fun `S-6 200자를 넘으면 400 ITEM_MEMO_TOO_LONG 이다`() {
+        given(itemService.writeMemo(42, 55, "긴 메모")).willThrow(AppException(ItemError.ITEM_MEMO_TOO_LONG))
+
+        mockMvc.perform(authorized(post("/api/v1/items/55/memo")).json("""{"memo":"긴 메모"}"""))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("ITEM_MEMO_TOO_LONG"))
+    }
+
+    @Test
+    fun `S-6 정리 전 · 정리 중이면 409 ITEM_MEMO_NOT_EDITABLE 이다`() {
+        given(itemService.writeMemo(42, 55, "메모")).willThrow(AppException(ItemError.ITEM_MEMO_NOT_EDITABLE))
+
+        mockMvc.perform(authorized(post("/api/v1/items/55/memo")).json("""{"memo":"메모"}"""))
+            .andExpect(status().isConflict)
+            .andExpect(jsonPath("$.code").value("ITEM_MEMO_NOT_EDITABLE"))
+    }
+
+    @Test
+    fun `S-6 필수 약관 동의가 남았으면 403 AUTH_TERMS_AGREEMENT_REQUIRED 다`() {
+        given(itemService.writeMemo(42, 55, "메모"))
+            .willThrow(AppException(AuthError.AUTH_TERMS_AGREEMENT_REQUIRED))
+
+        mockMvc.perform(authorized(post("/api/v1/items/55/memo")).json("""{"memo":"메모"}"""))
+            .andExpect(status().isForbidden)
+            .andExpect(jsonPath("$.code").value("AUTH_TERMS_AGREEMENT_REQUIRED"))
+    }
+
+    @Test
+    fun `S-6 내 저장물이 아니면 404 ITEM_NOT_FOUND 다`() {
+        given(itemService.writeMemo(42, 55, "메모")).willThrow(AppException(ItemError.ITEM_NOT_FOUND))
+
+        mockMvc.perform(authorized(post("/api/v1/items/55/memo")).json("""{"memo":"메모"}"""))
+            .andExpect(status().isNotFound)
+            .andExpect(jsonPath("$.code").value("ITEM_NOT_FOUND"))
+    }
+
+    @Test
+    fun `S-7 없는 카테고리를 고르면 400 INVALID_INPUT 이다`() {
+        mockMvc.perform(authorized(post("/api/v1/items/55/category")).json("""{"category":"MUSIC"}"""))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+    }
+
+    @Test
+    fun `S-7 카테고리를 고르면 고른 카테고리의 코드와 이름을 준다`() {
+        given(itemService.chooseCategory(42, 55, Category.PLACE)).willReturn(Category.PLACE)
+
+        mockMvc.perform(authorized(post("/api/v1/items/55/category")).json("""{"category":"PLACE"}"""))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.category.code").value("PLACE"))
+            .andExpect(jsonPath("$.data.category.name").value(Category.PLACE.displayName))
+    }
+
+    @Test
+    fun `S-7 정리 전 · 정리 중이면 409 ITEM_CATEGORY_NOT_EDITABLE 이다`() {
+        given(itemService.chooseCategory(42, 55, Category.PLACE))
+            .willThrow(AppException(ItemError.ITEM_CATEGORY_NOT_EDITABLE))
+
+        mockMvc.perform(authorized(post("/api/v1/items/55/category")).json("""{"category":"PLACE"}"""))
+            .andExpect(status().isConflict)
+            .andExpect(jsonPath("$.code").value("ITEM_CATEGORY_NOT_EDITABLE"))
+    }
+
+    @Test
+    fun `S-7 필수 약관 동의가 남았으면 403 AUTH_TERMS_AGREEMENT_REQUIRED 다`() {
+        given(itemService.chooseCategory(42, 55, Category.PLACE))
+            .willThrow(AppException(AuthError.AUTH_TERMS_AGREEMENT_REQUIRED))
+
+        mockMvc.perform(authorized(post("/api/v1/items/55/category")).json("""{"category":"PLACE"}"""))
+            .andExpect(status().isForbidden)
+            .andExpect(jsonPath("$.code").value("AUTH_TERMS_AGREEMENT_REQUIRED"))
+    }
+
+    @Test
+    fun `S-7 내 저장물이 아니면 404 ITEM_NOT_FOUND 다`() {
+        given(itemService.chooseCategory(42, 55, Category.PLACE)).willThrow(AppException(ItemError.ITEM_NOT_FOUND))
+
+        mockMvc.perform(authorized(post("/api/v1/items/55/category")).json("""{"category":"PLACE"}"""))
+            .andExpect(status().isNotFound)
+            .andExpect(jsonPath("$.code").value("ITEM_NOT_FOUND"))
+    }
+
+    @Test
+    fun `S-10 저장물을 지우면 204 이고 본문이 없다`() {
+        mockMvc.perform(authorized(delete("/api/v1/items/55")))
+            .andExpect(status().isNoContent)
+            .andExpect(content().string(""))
+
+        then(itemService).should().delete(42, 55)
+    }
+
+    @Test
+    fun `S-10 내 저장물이 아니면 404 ITEM_NOT_FOUND 다`() {
+        willThrow(AppException(ItemError.ITEM_NOT_FOUND)).given(itemService).delete(42, 55)
+
+        mockMvc.perform(authorized(delete("/api/v1/items/55")))
+            .andExpect(status().isNotFound)
+            .andExpect(jsonPath("$.code").value("ITEM_NOT_FOUND"))
+    }
+
+    @Test
+    fun `저장물 ID 가 숫자가 아니면 400 INVALID_INPUT 이다`() {
+        mockMvc.perform(authorized(get("/api/v1/items/abc")))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+    }
+
+    @Test
+    fun `토큰이 없으면 401 이다`() {
+        mockMvc.perform(get("/api/v1/items/summary"))
+            .andExpect(status().isUnauthorized)
+    }
+
+    @Test
+    fun `S-4 원문 열기는 들어온 곳을 넘기고 204 다`() {
+        mockMvc.perform(authorized(post("/api/v1/items/55/open")).json("""{"entryPath":"CHAT"}"""))
+            .andExpect(status().isNoContent)
+
+        verify(itemService).open(42, 55, EntryPath.CHAT)
+    }
+
+    @Test
+    fun `S-4 모르는 entryPath 는 들어온 곳 없이 넘긴다`() {
+        mockMvc.perform(authorized(post("/api/v1/items/55/open")).json("""{"entryPath":"HOME"}"""))
+            .andExpect(status().isNoContent)
+
+        verify(itemService).open(42, 55, null)
+    }
+
+    @Test
+    fun `S-4 내 저장물이 아니면 404 ITEM_NOT_FOUND 다`() {
+        willThrow(AppException(ItemError.ITEM_NOT_FOUND)).given(itemService).open(42, 55, EntryPath.DETAIL)
+
+        mockMvc.perform(authorized(post("/api/v1/items/55/open")).json("""{"entryPath":"DETAIL"}"""))
+            .andExpect(status().isNotFound)
+            .andExpect(jsonPath("$.code").value("ITEM_NOT_FOUND"))
+    }
+
+    @Test
+    fun `S-5 북마크 켜기는 204 다`() {
+        mockMvc.perform(authorized(post("/api/v1/items/55/bookmark")))
+            .andExpect(status().isNoContent)
+
+        verify(itemService).bookmark(42, 55)
+    }
+
+    @Test
+    fun `S-5 북마크 끄기는 204 다`() {
+        mockMvc.perform(authorized(delete("/api/v1/items/55/bookmark")))
+            .andExpect(status().isNoContent)
+
+        verify(itemService).unbookmark(42, 55)
+    }
+
+    @Test
+    fun `S-5 내 저장물이 아니면 404 ITEM_NOT_FOUND 다`() {
+        willThrow(AppException(ItemError.ITEM_NOT_FOUND)).given(itemService).bookmark(42, 55)
+
+        mockMvc.perform(authorized(post("/api/v1/items/55/bookmark")))
+            .andExpect(status().isNotFound)
+            .andExpect(jsonPath("$.code").value("ITEM_NOT_FOUND"))
+    }
+
+    @Test
+    fun `S-11 조회 기록은 들어온 곳을 넘기고 204 다`() {
+        mockMvc.perform(authorized(post("/api/v1/items/55/view")).json("""{"entryPath":"COLLECTION"}"""))
+            .andExpect(status().isNoContent)
+
+        verify(itemService).view(42, 55, EntryPath.COLLECTION)
+    }
+
+    @Test
+    fun `S-11 내 저장물이 아니면 404 ITEM_NOT_FOUND 다`() {
+        willThrow(AppException(ItemError.ITEM_NOT_FOUND)).given(itemService).view(42, 55, EntryPath.COLLECTION)
+
+        mockMvc.perform(authorized(post("/api/v1/items/55/view")).json("""{"entryPath":"COLLECTION"}"""))
+            .andExpect(status().isNotFound)
+            .andExpect(jsonPath("$.code").value("ITEM_NOT_FOUND"))
+    }
+
+    private fun card(id: Long, title: String? = "브런치", thumbnailUrl: String? = "https://img.example.com/$id.png") =
+        ItemCard(
+            id,
+            title,
+            thumbnailUrl,
+            Platform.NOTION,
+            SAVED_AT,
+            "주말",
+            confirmed = false,
+            bookmarked = true,
+            originalUrl = "https://www.notion.so/$id",
+            platformName = "노션",
+        )
+
+    private fun detail(category: Category?) = ItemDetail(
+        itemId = 55,
+        title = "제목",
+        thumbnailUrl = null,
+        platform = Platform.BLOG,
+        platformName = "example",
+        savedAt = SAVED_AT,
+        originalUrl = "https://blog.example.com/1",
+        confirmed = false,
+        bookmarked = false,
+        memo = null,
+        category = category,
+        processStatus = ProcessStatus.DONE,
+        failReason = null,
+        retry = ItemRetryState.HIDDEN,
+        linkOnly = false,
+        reclassify = ItemReclassifyState.AVAILABLE,
+    )
+
+    private fun authorized(request: MockHttpServletRequestBuilder) =
+        request.header(HttpHeaders.AUTHORIZATION, "Bearer ${TestJwt.token(42)}")
+
+    private fun MockHttpServletRequestBuilder.json(body: String) = contentType(MediaType.APPLICATION_JSON).content(body)
+
+    /** 요청을 받아들인다: 동작이 생기기 전에는 501, 생긴 뒤에는 그 API 의 성공 응답(2xx)이다. 4xx · 500 이면 실패한다. */
+    private fun ResultActions.andExpectAccepted() = andExpect {
+        val status = HttpStatus.valueOf(it.response.status)
+        assertTrue(status.is2xxSuccessful || status == HttpStatus.NOT_IMPLEMENTED, "status=$status")
+    }
+
+    companion object {
+        private val SAVED_AT = Instant.parse("2026-12-12T03:00:00Z")
+    }
+}

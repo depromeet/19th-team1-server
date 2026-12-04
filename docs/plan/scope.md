@@ -1,6 +1,6 @@
 # 프리런칭 범위
 
-12/12 프리런칭에서 서버가 만드는 것이다. 기능의 원본은 spec 레포([depromeet/19th-team1-spec](https://github.com/depromeet/19th-team1-spec)) main의 `PRD.md`이고(세션 시작 때 `.spec/PRD.md`로 받는다. 다시 받으려면 `scripts/claude/fetch-prd.sh`), 이 문서는 그중 서버가 맡는 부분과 서버만의 범위를 적는다. 스토리와 순서는 [roadmap.md](roadmap.md)에 있다.
+12/12 프리런칭에서 서버가 만드는 것이다. 기능의 원본은 spec 레포([depromeet/checkout-spec](https://github.com/depromeet/checkout-spec)) main의 `PRD.md`이고(세션 시작 때 `.spec/PRD.md`로 받는다. 다시 받으려면 `scripts/claude/fetch-prd.sh`), 이 문서는 그중 서버가 맡는 부분과 서버만의 범위를 적는다. 스토리와 순서는 [roadmap.md](roadmap.md)에 있다.
 
 - **포함**: 프리런칭에서 서버가 만든다.
 - **서버 없음**: 화면에서만 처리한다.

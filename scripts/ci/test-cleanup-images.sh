@@ -95,7 +95,7 @@ deletes() { grep -- '--method DELETE' "$work/gh-calls.txt" | sed 's|.*/||' | sor
 # 7. DRY_RUN=false 면 지울 버전마다 DELETE 를 부른다. DRY_RUN 이 기본(true)이면 gh 를 부르지 않는다.
 : >"$work/gh-calls.txt"
 PATH="$work/bin:$PATH" CURRENT_JSON="$work/seven.json" VERSIONS_JSON="$work/seven.json" DRY_RUN=false "$script" >/dev/null
-grep -qx -- 'api --method DELETE orgs/depromeet/packages/container/19th-team1-server/versions/1' "$work/gh-calls.txt" \
+grep -qx -- 'api --method DELETE orgs/depromeet/packages/container/checkout-server/versions/1' "$work/gh-calls.txt" \
   || fail "DELETE 경로가 틀림: $(tr '\n' ';' <"$work/gh-calls.txt")"
 [[ "$(deletes)" == "1 2" ]] || fail "DELETE 대상이 '1 2' 여야 하는데 '$(deletes)'"
 : >"$work/gh-calls.txt"

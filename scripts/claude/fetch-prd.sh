@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# spec 레포(depromeet/19th-team1-spec) main 의 PRD.md 와 AGENTS.md(상태·표기 규칙)를 레포의 .spec/ 에 받아 온다.
+# spec 레포(depromeet/checkout-spec) main 의 PRD.md 와 AGENTS.md(상태·표기 규칙)를 레포의 .spec/ 에 받아 온다.
 # SessionStart 훅(session-start.sh)이 부르고, 다시 받으려면 직접 실행한다: scripts/claude/fetch-prd.sh
 #
 # - 받으면 한 줄을 출력한다: PRD 를 마지막으로 바꾼 커밋의 해시와 날짜
@@ -13,7 +13,7 @@
 
 here="$(cd "$(dirname "$0")" && pwd)"
 dir="${PRD_DIR:-$(cd "$here/../.." && pwd)/.spec}"
-spec_repo="depromeet/19th-team1-spec"
+spec_repo="depromeet/checkout-spec"
 deadline=$((SECONDS + ${PRD_TIMEOUT:-8}))
 tmp=""
 

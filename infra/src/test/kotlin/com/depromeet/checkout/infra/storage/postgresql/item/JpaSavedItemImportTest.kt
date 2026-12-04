@@ -1,0 +1,157 @@
+package com.depromeet.checkout.infra.storage.postgresql.item
+
+import com.depromeet.checkout.core.item.Category
+import com.depromeet.checkout.core.item.CategorySource
+import com.depromeet.checkout.core.item.CollectLevel
+import com.depromeet.checkout.core.item.ImportFilter
+import com.depromeet.checkout.core.item.ItemCursor
+import com.depromeet.checkout.core.item.Platform
+import com.depromeet.checkout.core.item.ProcessStatus
+import com.depromeet.checkout.core.item.SavedItem
+import com.depromeet.checkout.core.item.SavedItemRepository
+import com.depromeet.checkout.infra.storage.postgresql.StorageTest
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import java.sql.Timestamp
+import java.time.Instant
+import kotlin.test.assertEquals
+
+/** 가져오기 정리 상태 목록(I-2) · 상태 확인(I-5) 쿼리. 필터 기준, 지우지 않음 · 내 것, 순서 · 이어 받기를 본다. */
+class JpaSavedItemImportTest : StorageTest() {
+    @Autowired
+    private lateinit var savedItemRepository: SavedItemRepository
+
+    private var sequence = 0
+
+    @Test
+    fun `전체 목록에는 정리가 끝나 카테고리가 생긴 것을 뺀 내 저장물만 들어간다`() {
+        val pending = item(savedAt = NOW.plusSeconds(5), status = ProcessStatus.PENDING)
+        val processing = item(savedAt = NOW.plusSeconds(4), status = ProcessStatus.PROCESSING)
+        val failed = item(savedAt = NOW.plusSeconds(3), status = ProcessStatus.FAILED)
+        val unclassified = item(savedAt = NOW.plusSeconds(2), status = ProcessStatus.DONE)
+        val chosenOnFailed = item(
+            savedAt = NOW.plusSeconds(1),
+            status = ProcessStatus.FAILED,
+            category = Category.PLACE,
+            categorySource = CategorySource.USER,
+        )
+        item(status = ProcessStatus.DONE, category = Category.PLACE)
+        item(status = ProcessStatus.PENDING, deleted = true)
+        item(status = ProcessStatus.PENDING, memberId = OTHER_MEMBER)
+
+        val items = savedItemRepository.findImportItems(MEMBER, ImportFilter.ALL, after = null, limit = 50)
+
+        assertEquals(listOf(pending, processing, failed, unclassified, chosenOnFailed), items.ids())
+    }
+
+    @Test
+    fun `미분류 목록에는 정리가 끝났고 카테고리가 없는 내 저장물만 들어간다`() {
+        val unclassified = item(status = ProcessStatus.DONE)
+        item(status = ProcessStatus.PENDING)
+        item(status = ProcessStatus.PROCESSING)
+        item(status = ProcessStatus.FAILED)
+        item(status = ProcessStatus.DONE, category = Category.PLACE)
+        item(status = ProcessStatus.DONE, deleted = true)
+        item(status = ProcessStatus.DONE, memberId = OTHER_MEMBER)
+
+        val items = savedItemRepository.findImportItems(MEMBER, ImportFilter.UNCLASSIFIED, after = null, limit = 50)
+
+        assertEquals(listOf(unclassified), items.ids())
+    }
+
+    @Test
+    fun `목록은 저장한 시각이 최근인 것부터이고 같은 시각이면 ID 가 큰 것부터다`() {
+        val oldest = item(savedAt = NOW)
+        val first = item(savedAt = NOW.plusSeconds(10))
+        val second = item(savedAt = NOW.plusSeconds(10))
+
+        val items = savedItemRepository.findImportItems(MEMBER, ImportFilter.ALL, after = null, limit = 50)
+
+        assertEquals(listOf(second, first, oldest), items.ids())
+    }
+
+    @Test
+    fun `이어 받는 사이 저장과 정리 완료가 있어도 남은 카드를 겹치거나 건너뛰지 않고 준다`() {
+        val ids = (0L..4).map { item(savedAt = NOW.plusSeconds(it)) }.reversed()
+        val firstPage = savedItemRepository.findImportItems(MEMBER, ImportFilter.ALL, after = null, limit = 2)
+        item(savedAt = NOW.plusSeconds(100))
+        classify(ids[1])
+
+        val secondPage = savedItemRepository.findImportItems(
+            MEMBER,
+            ImportFilter.ALL,
+            firstPage.last().cursor(),
+            limit = 2,
+        )
+
+        assertEquals(ids.subList(0, 2), firstPage.ids())
+        assertEquals(ids.subList(2, 4), secondPage.ids())
+    }
+
+    @Test
+    fun `ID 로 찾으면 지우지 않은 내 저장물만 상태와 관계없이 준다`() {
+        val pending = item(status = ProcessStatus.PENDING)
+        val classified = item(status = ProcessStatus.DONE, category = Category.PLACE)
+        val deleted = item(deleted = true)
+        val others = item(memberId = OTHER_MEMBER)
+
+        val items = savedItemRepository.findMineByIds(MEMBER, listOf(pending, classified, deleted, others, 999_999L))
+
+        assertEquals(setOf(pending, classified), items.ids().toSet())
+    }
+
+    @Test
+    fun `ID 를 하나도 주지 않으면 빈 목록이다`() {
+        item()
+
+        assertEquals(emptyList(), savedItemRepository.findMineByIds(MEMBER, emptyList()))
+    }
+
+    private fun item(
+        memberId: Long = MEMBER,
+        savedAt: Instant = NOW,
+        status: ProcessStatus = ProcessStatus.PENDING,
+        category: Category? = null,
+        categorySource: CategorySource? = category?.let { CategorySource.AI },
+        deleted: Boolean = false,
+    ): Long {
+        val number = ++sequence
+        val id = savedItemRepository.insert(
+            SavedItem.create(
+                memberId = memberId,
+                originalUrl = "https://blog.example.com/import/$number",
+                normalizedUrl = "https://blog.example.com/import/$number",
+                normalizedUrlHash = number.toString(16).padStart(64, '0'),
+                platform = Platform.BLOG,
+                collectLevel = CollectLevel.AUTO,
+                memo = null,
+                now = savedAt,
+            ),
+        ).id
+        jdbcTemplate.update(
+            "update saved_item set process_status = ?, category = ?, category_source = ?, deleted_at = ? where id = ?",
+            status.name,
+            category?.name,
+            categorySource?.name,
+            if (deleted) Timestamp.from(NOW) else null,
+            id,
+        )
+        return id
+    }
+
+    private fun classify(id: Long) {
+        jdbcTemplate.update(
+            "update saved_item set process_status = 'DONE', category = 'PLACE', category_source = 'AI' where id = ?",
+            id,
+        )
+    }
+
+    private fun List<SavedItem>.ids() = map { it.id!! }
+
+    private fun SavedItem.cursor() = ItemCursor(createdAt, id!!)
+
+    companion object {
+        private const val MEMBER = 1L
+        private const val OTHER_MEMBER = 2L
+    }
+}

@@ -1,0 +1,71 @@
+package com.depromeet.checkout.api.web.member
+
+import com.depromeet.checkout.api.web.common.ApiResponse
+import com.depromeet.checkout.api.web.common.CurrentMemberId
+import com.depromeet.checkout.core.member.AuthService
+import com.depromeet.checkout.core.member.TermsType
+import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.Parameter
+import io.swagger.v3.oas.annotations.tags.Tag
+import jakarta.validation.Valid
+import org.springframework.http.HttpStatus
+import org.springframework.web.bind.annotation.DeleteMapping
+import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.PathVariable
+import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.RequestBody
+import org.springframework.web.bind.annotation.RequestMapping
+import org.springframework.web.bind.annotation.ResponseStatus
+import org.springframework.web.bind.annotation.RestController
+
+@Tag(name = "회원")
+@RestController
+@RequestMapping("/api/v1/members/me")
+class MemberController(private val authService: AuthService) {
+    @Operation(
+        summary = "A-5 내 정보",
+        description = "채팅 인사 문구의 닉네임, 계정 정보, 약관 동의가 남았는지(termsAgreementRequired), " +
+            "외부 AI 전송 동의를 철회했는지(aiTransferAgreed)를 준다. 다시 동의한 뒤 다시 부르면 바로 풀린 상태가 온다.",
+    )
+    @GetMapping
+    fun me(@Parameter(hidden = true) @CurrentMemberId memberId: Long): ApiResponse<MyInfoResponse> =
+        ApiResponse(MyInfoResponse.from(authService.myInfo(memberId)))
+
+    @Operation(
+        summary = "A-6 약관 동의 상태",
+        description = "'개인정보 및 데이터 관리' 화면이 쓴다. 약관 종류마다 필수 여부, 지금 버전, 동의 여부, 마지막 동의 시각을 준다. " +
+            "spec 초안 모양이다.",
+    )
+    @GetMapping("/terms-agreements")
+    fun termsAgreements(
+        @Parameter(hidden = true) @CurrentMemberId memberId: Long,
+    ): ApiResponse<TermsAgreementStatusesResponse> =
+        ApiResponse(TermsAgreementStatusesResponse.from(authService.termsAgreementStatuses(memberId)))
+
+    @Operation(
+        summary = "약관 동의",
+        description = "로그인 응답의 termsAgreementRequired 가 참일 때 부른다. 약관마다 현재 버전과 동의 시각을 기록한다. " +
+            "아직 동의하지 않은 필수 약관이 빠지면 400 AUTH_REQUIRED_TERMS_NOT_AGREED. 이미 동의한 약관은 다시 기록하지 않는다. " +
+            "외부 AI 전송 동의를 철회한 뒤 다시 동의할 때도 이 API 에 AI_TRANSFER 를 보낸다.",
+    )
+    @PostMapping("/terms-agreements")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun agreeToTerms(
+        @Parameter(hidden = true) @CurrentMemberId memberId: Long,
+        @Valid @RequestBody request: TermsAgreementRequest,
+    ) {
+        authService.agreeToTerms(memberId, request.termsTypes)
+    }
+
+    @Operation(
+        summary = "A-7 동의 철회",
+        description = "철회할 수 있는 것은 외부 AI 전송 동의(AI_TRANSFER)뿐이다. 다른 종류는 400 INVALID_INPUT. " +
+            "철회해도 로그인은 되고, 외부 AI 로 보내는 API 만 403 AUTH_TERMS_AGREEMENT_REQUIRED 가 된다. " +
+            "이미 철회한 상태여도 204 이고 다시 기록하지 않는다. 다시 동의는 약관 동의 API 로 한다.",
+    )
+    @DeleteMapping("/terms-agreements/{type}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun withdrawTerms(@Parameter(hidden = true) @CurrentMemberId memberId: Long, @PathVariable type: TermsType) {
+        authService.withdrawTerms(memberId, type)
+    }
+}

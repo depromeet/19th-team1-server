@@ -11,7 +11,7 @@ set -euo pipefail
 result="$1"
 BLOCKING=${BLOCKING:-false}
 SPEC_SHA=${SPEC_SHA:-}
-spec_repo="depromeet/19th-team1-spec"
+spec_repo="depromeet/checkout-spec"
 
 # 첫 줄은 PR 댓글을 찾아 고쳐 쓰는 표시다.
 echo "<!-- doc-review -->"

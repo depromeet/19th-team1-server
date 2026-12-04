@@ -105,20 +105,20 @@ flowchart TB
 
 ## 6. 패키지 구조
 
-기본 패키지는 `com.depromeet.team1`이다. `[제안]` 각 모듈 안에서는 기능 단위로 먼저 나눈다.
+기본 패키지는 `com.depromeet.checkout`이다. `[제안]` 각 모듈 안에서는 기능 단위로 먼저 나눈다.
 
 ```
-core        com.depromeet.team1.core
+core        com.depromeet.checkout.core
 ├── item/               저장물
 │   ├── SavedItem.kt, Category.kt …        도메인 모델 (프레임워크 어노테이션 없음)
 │   ├── SavedItemRepository.kt             경계 인터페이스
 │   ├── LinkContentFetcher.kt              경계 인터페이스 (링크 수집)
 │   ├── RegistrableDomains.kt              경계 인터페이스 (등록 도메인, 화면 이름에 씀)
-│   ├── ItemService.kt                     가져오기(저장 · 오늘 남은 한도) · 컬렉션 · 저장물 상세 서비스
+│   ├── ItemService.kt                     가져오기(저장 · 정리 상태 목록 · 확인 · 오늘 남은 한도) · 컬렉션 · 저장물 상세 서비스
 │   ├── ItemWriteService.kt                저장물과 첫 정리 작업을 함께 만드는 트랜잭션
 │   ├── ItemCollection.kt, ItemDetail.kt   조회 모델 (카드, 현황, 목록 페이지, 상세)
-│   ├── ImportCard.kt, ItemLimitSettings.kt 정리 상태 카드, 하루 한도
-│   ├── ItemScreenStates.kt, ItemCursor.kt 화면 상태 값과 정하는 규칙(카드 유형, 실패 원인, 버튼 상태), 목록 커서
+│   ├── ImportCard.kt, ItemLimitSettings.kt 정리 상태 카드 · 목록 페이지 · 확인 결과, 하루 한도
+│   ├── ItemScreenStates.kt, ItemCursor.kt 화면 상태 값과 정하는 규칙(목록 필터, 카드 유형, 실패 원인, 버튼 상태), 목록 커서
 │   ├── SaveInput.kt, SavedLink.kt         저장 입력값(링크 뽑기, 메모), 링크 정규화 · 저장 때 정하는 값
 │   ├── LinkSites.kt, LinkUrl.kt           도메인 표(플랫폼, 요청하지 않는 곳, 화면 이름)와 주소 읽기. 수집기도 쓴다
 │   ├── OriginalUrl.kt                     원문 주소 규칙 (유튜브 시작 시점)
@@ -132,7 +132,7 @@ core        com.depromeet.team1.core
 ├── metric/             지표용 행동 이벤트
 └── common/             공통 에러 타입(error/), 한국 시간 하루 경계(KoreanDay)
 
-infra       com.depromeet.team1.infra
+infra       com.depromeet.checkout.infra
 ├── storage/postgresql/
 │   ├── item/           SavedItemJpaEntity, Spring Data 저장소, JpaSavedItemRepository(구현), 변환 함수
 │   └── chat/ job/ llm/ member/ metric/   (core 의 기능 이름과 맞춘다)
@@ -149,14 +149,14 @@ infra       com.depromeet.team1.infra
 │   └── jwt/            액세스 토큰 발급 구현(AccessTokenIssuer), JWT 서명 키, 검증용 JwtDecoder 빈
 └── resources/db/migration/   Flyway 스크립트
 
-api         com.depromeet.team1.api    (실행 클래스 ApiApplication 만 com.depromeet.team1 에 둔다)
+api         com.depromeet.checkout.api    (실행 클래스 ApiApplication 만 com.depromeet.checkout 에 둔다)
 ├── web/member/         인증 · 내 정보 컨트롤러, 요청·응답 DTO
 ├── web/chat/           채팅 컨트롤러, 요청·응답 DTO
 ├── web/item/           가져오기 · 컬렉션 컨트롤러, 요청·응답 DTO. 동작을 채우지 않은 API 는 계약만 열고 501 을 준다(아래 9장 API 문서)
 ├── web/common/         응답 포맷, 예외 변환, 현재 사용자 해석
 └── config/             보안, Swagger, LLM 등 설정
 
-worker      com.depromeet.team1.worker
+worker      com.depromeet.checkout.worker
 ├── job/                작업 큐 수신, 작업 실행, 작업 수행 구현 빈 구성(JobHandlerConfig), 채팅 답변 실행기
 └── schedule/           정해진 시각에 도는 작업
 ```
@@ -165,7 +165,7 @@ worker      com.depromeet.team1.worker
 
 패키지 배치, 호출, 도메인 모델, 서비스와 조회, 트랜잭션 규칙은 [.claude/rules/architecture.md](../.claude/rules/architecture.md)에 둔다. 에이전트가 매 작업에서 읽는 원본이다. 정한 이유는 10장에 있다.
 
-모듈 간 의존은 컴파일러가 강제한다. 모듈 안의 규칙은 아키텍처 테스트(`api/src/test/kotlin/com/depromeet/team1/architecture/ArchitectureTest.kt`)가 `./gradlew build`에서 검사한다.
+모듈 간 의존은 컴파일러가 강제한다. 모듈 안의 규칙은 아키텍처 테스트(`api/src/test/kotlin/com/depromeet/checkout/architecture/ArchitectureTest.kt`)가 `./gradlew build`에서 검사한다.
 
 | 규칙 | 검사 |
 | --- | --- |
@@ -639,6 +639,9 @@ stateDiagram-v2
 - 현황(S-1)은 저장소 메서드 하나가 REPEATABLE READ 읽기 전용 트랜잭션에서 읽는다. 개수와 최근 저장물이 같은 스냅샷이라 서로 어긋나지 않는다.
 - 목록(S-2)은 (`created_at`, `id`) 내림차순 키셋으로 이어 받는다. 커서는 마지막 카드의 두 값을 서버가 문자열로 만든 것이다. 오프셋을 쓰지 않아, 스크롤하는 사이 저장 · 삭제 · 확인 · 북마크 해제가 있어도 카드가 겹치거나 빠지지 않는다. `idx_saved_item_member_created`를 탄다.
 - 카드 유형, '링크만', 버튼 상태(`retry` · `reclassify`)를 정하는 규칙은 `core/item`에 둔다(`ItemScreenStates.kt`).
+- 정리 상태 목록(I-2)에 들어가는 기준은 `SavedItem.isInImportList`다. 전체는 정리가 끝났고 카테고리가 있는 것을 뺀 나머지, 미분류는 정리가 끝났고 카테고리가 없는 것이다. 정리가 끝난 뒤 카테고리가 생기면(AI 분류, 미분류에서 직접 고르기) 두 목록에서 빠진다. 정리 실패 저장물은 카테고리를 골라도 전체 목록에 남고, 재분류 중(`PROCESSING`)인 저장물도 카테고리가 있어도 남는다. 순서와 커서는 S-2와 같고 같은 인덱스를 탄다.
+- 정리 상태 확인(I-5)은 요청한 ID 중 지우지 않은 내 저장물을 한 번에 읽어, 전체 목록 기준에 들면 카드로, 아니면 완료로 나눈다. 지운 · 다른 회원의 · 없는 ID는 응답에서 뺀다.
+- I-2 · I-5의 저장소 메서드는 조회 모델이 아니라 `SavedItem`을 돌려주고, 서비스가 링크 저장(I-1)과 같은 `ImportCard.of`로 카드를 만든다. 칩 · 실패 원인 · `retryable` · `memoNeeded`를 정하는 규칙이 이 변환에 있어서, 저장소 변환 함수로 옮기거나 두 곳에 두지 않으려는 것이다.
 
 ### 결정
 
@@ -810,8 +813,8 @@ sequenceDiagram
   - 서비스는 `AppException(에러 코드, 상세)`를 던진다.
   - 응답 메시지는 에러 코드에 정의된 문구만 쓴다. 상세 사유는 로그에만 남긴다.
   - 변환은 `api`의 `GlobalExceptionHandler` 한 곳에서 한다. 500대 응답은 ERROR, 나머지는 WARN으로 기록한다. 501은 계약만 열어 둔 API의 정해진 응답이라 WARN으로 기록한다. 모니터링을 붙이면 ERROR를 알림 기준으로 삼는다.
-- **API 문서**: API 규격의 원본은 spec 레포(`depromeet/19th-team1-spec`)의 `be/` 폴더다. springdoc이 `/swagger-ui.html`에 만드는 문서는 참고용이고, `prod` 프로필에서는 꺼 둔다.
-  - 계약 먼저 공개: 웹이 동작 전에 붙어야 하는 API는 컨트롤러와 요청·응답 DTO만 먼저 만들어 Swagger에 올린다. 이 API는 서비스를 거치지 않고 501 `NOT_IMPLEMENTED`를 던지며(`api`의 `web/item/NotImplemented.kt`), 설명 앞에 501임을 적는다. 스토리에서 동작을 채울 때 서비스 호출로 바꾼다. 모두 바뀌면 `NotImplemented.kt`, `CommonError`와 `ErrorCategory`의 `NOT_IMPLEMENTED`, `GlobalExceptionHandler`의 501 분기를 지운다. 지금 해당하는 API는 가져오기 I-2 · I-3 · I-5, 컬렉션 S-9이다
+- **API 문서**: API 규격의 원본은 spec 레포(`depromeet/checkout-spec`)의 `be/` 폴더다. springdoc이 `/swagger-ui.html`에 만드는 문서는 참고용이고, `prod` 프로필에서는 꺼 둔다.
+  - 계약 먼저 공개: 웹이 동작 전에 붙어야 하는 API는 컨트롤러와 요청·응답 DTO만 먼저 만들어 Swagger에 올린다. 이 API는 서비스를 거치지 않고 501 `NOT_IMPLEMENTED`를 던지며(`api`의 `web/item/NotImplemented.kt`), 설명 앞에 501임을 적는다. 스토리에서 동작을 채울 때 서비스 호출로 바꾼다. 모두 바뀌면 `NotImplemented.kt`, `CommonError`와 `ErrorCategory`의 `NOT_IMPLEMENTED`, `GlobalExceptionHandler`의 501 분기를 지운다. 지금 해당하는 API는 가져오기 I-3, 컬렉션 S-9이다
 - **상태 확인**: actuator의 `/actuator/health`만 연다. 배포 후 확인과 외부 상태 점검에 쓴다. 힙 덤프·환경변수 같은 엔드포인트는 비밀값이 드러날 수 있어 열지 않는다.
 - **로그**: LLM에 보낸 내용, 받은 응답 원문, 사용자가 저장한 내용은 로그에 남기지 않는다. 저장물·작업 번호와 외부 호출의 상태 코드·오류 종류·오류 코드는 남길 수 있다.
 - **테스트**: 계층별 방식과 규칙은 [docs/testing.md](testing.md)에 둔다.
@@ -840,7 +843,7 @@ sequenceDiagram
 | 도메인 모델과 JPA 엔티티 분리 | `core`가 DB 기술을 모르게 하려면 필요하다. 비용은 변환 코드 |
 | 스케줄러는 `worker`의 진입점, 배치 프레임워크 미사용 | 예약 작업은 필요하지만 규모상 `@Scheduled`와 쿼리로 충분하다 |
 | JDK 25 + Spring Boot 4.1 + Kotlin 2.3 + Gradle 9 | 시작 시점의 최신 LTS JDK와 최신 안정 버전이다. Kotlin은 2.3부터 JDK 25를 지원한다. 서버는 컨테이너로 실행하므로 JDK 버전이 클라우드 선택에 영향을 주지 않는다 |
-| 기본 패키지는 `com.depromeet.team1` | 패키지명은 바꾸는 비용이 크다. 서비스명과 무관한 이름으로 고정하고, 서비스명은 문서 제목과 애플리케이션 이름에만 쓴다 |
+| 기본 패키지는 `com.depromeet.checkout` | 서비스명이 CheckOut으로 정해지고 레포 이름도 checkout-server로 바뀌어, 열린 PR이 없는 프리런칭 전에 한 번 맞춘다. 이후 서비스명이 바뀌어도 패키지명은 다시 바꾸지 않는다 |
 | 실행 모듈 이름은 `api` | 배포 단위는 주된 역할로 이름 짓는다 |
 | 로컬 DB는 Docker Compose, 테스트 DB는 Testcontainers | 로컬과 테스트 모두 운영과 같은 PostgreSQL로 돌려, H2 같은 대체 DB와의 문법 차이를 없앤다 |
 | 작업 큐는 SQS | 프리런칭에는 DB 작업 테이블로도 충분하지만, 이미지 입력(프리런칭 이후)을 미리 고려했다. 이미지를 받으면 썸네일을 만드는 Lambda가 워커에 결과를 알릴 통로가 필요한데, Lambda가 서버의 PostgreSQL에 직접 쓰려면 DB 포트를 밖에 열어야 한다. 우리 규모의 요청 수는 SQS 무료 범위 안이다 |

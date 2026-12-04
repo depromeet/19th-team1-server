@@ -1,0 +1,270 @@
+package com.depromeet.checkout.infra.storage.postgresql.item
+
+import com.depromeet.checkout.core.item.Category
+import com.depromeet.checkout.core.item.CollectLevel
+import com.depromeet.checkout.core.item.ItemCard
+import com.depromeet.checkout.core.item.ItemCursor
+import com.depromeet.checkout.core.item.ItemFilter
+import com.depromeet.checkout.core.item.Platform
+import com.depromeet.checkout.core.item.ProcessStatus
+import com.depromeet.checkout.core.item.SavedItem
+import com.depromeet.checkout.core.item.SavedItemRepository
+import com.depromeet.checkout.infra.storage.postgresql.StorageTest
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import java.sql.Timestamp
+import java.time.Instant
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+
+/** 컬렉션 조회(S-1 · S-2) 쿼리. 정리 완료 · 지우지 않음 · 내 것 기준과 순서 · 이어 받기를 본다. */
+class JpaSavedItemCollectionTest : StorageTest() {
+    @Autowired
+    private lateinit var savedItemRepository: SavedItemRepository
+
+    private var sequence = 0
+
+    @Test
+    fun `컬렉션에는 정리가 끝났고 지우지 않은 내 저장물만 들어간다`() {
+        val done = item()
+        item(status = ProcessStatus.PENDING)
+        item(status = ProcessStatus.PROCESSING)
+        item(status = ProcessStatus.FAILED)
+        item(deleted = true)
+        item(memberId = OTHER_MEMBER)
+
+        val cards = savedItemRepository.findCards(MEMBER, ItemFilter.ALL, after = null, limit = 50)
+
+        assertEquals(listOf(done), cards.ids())
+    }
+
+    @Test
+    fun `목록은 저장한 시각이 최근인 것부터이고 같은 시각이면 ID 가 큰 것부터다`() {
+        val oldest = item(savedAt = NOW)
+        val first = item(savedAt = NOW.plusSeconds(10))
+        val second = item(savedAt = NOW.plusSeconds(10))
+
+        val cards = savedItemRepository.findCards(MEMBER, ItemFilter.ALL, after = null, limit = 50)
+
+        assertEquals(listOf(second, first, oldest), cards.ids())
+    }
+
+    @Test
+    fun `미확인 목록은 원문을 연 저장물을 뺀다`() {
+        val unconfirmed = item()
+        item(confirmed = true)
+
+        val cards = savedItemRepository.findCards(MEMBER, ItemFilter.UNCONFIRMED, after = null, limit = 50)
+
+        assertEquals(listOf(unconfirmed), cards.ids())
+    }
+
+    @Test
+    fun `북마크 목록은 북마크한 시각이 아니라 저장한 시각 순이다`() {
+        val older = item(savedAt = NOW, bookmarkedAt = NOW.plusSeconds(100))
+        val newer = item(savedAt = NOW.plusSeconds(10), bookmarkedAt = NOW.plusSeconds(20))
+        item(savedAt = NOW.plusSeconds(30))
+
+        val cards = savedItemRepository.findCards(MEMBER, ItemFilter.BOOKMARKED, after = null, limit = 50)
+
+        assertEquals(listOf(newer, older), cards.ids())
+    }
+
+    @Test
+    fun `커서를 주면 그 카드보다 오래된 것부터 준다`() {
+        val ids = (0L..4).map { item(savedAt = NOW.plusSeconds(it)) }.reversed()
+        val firstPage = savedItemRepository.findCards(MEMBER, ItemFilter.ALL, after = null, limit = 2)
+
+        val secondPage = savedItemRepository.findCards(MEMBER, ItemFilter.ALL, firstPage.last().cursor(), limit = 2)
+
+        assertEquals(ids.subList(2, 4), secondPage.ids())
+    }
+
+    @Test
+    fun `이어 받는 사이 저장 삭제 확인 북마크 해제가 있어도 남은 카드를 겹치거나 건너뛰지 않고 준다`() {
+        val ids = (0L..5).map { item(savedAt = NOW.plusSeconds(it), bookmarkedAt = NOW) }.reversed()
+        val firstPage = savedItemRepository.findCards(MEMBER, ItemFilter.BOOKMARKED, after = null, limit = 3)
+        item(savedAt = NOW.plusSeconds(100), bookmarkedAt = NOW)
+        markDeleted(ids[0])
+        markConfirmed(ids[1])
+        unbookmark(ids[2])
+
+        val secondPage = savedItemRepository.findCards(MEMBER, ItemFilter.BOOKMARKED, firstPage.last().cursor(), 3)
+
+        assertEquals(ids.subList(0, 3), firstPage.ids())
+        assertEquals(ids.subList(3, 6), secondPage.ids())
+    }
+
+    @Test
+    fun `필터마다 컬렉션 기준으로 개수를 센다`() {
+        item(confirmed = true, bookmarkedAt = NOW)
+        item()
+        item()
+        item(status = ProcessStatus.PENDING)
+        item(deleted = true, bookmarkedAt = NOW)
+
+        assertEquals(3, savedItemRepository.countCards(MEMBER, ItemFilter.ALL))
+        assertEquals(2, savedItemRepository.countCards(MEMBER, ItemFilter.UNCONFIRMED))
+        assertEquals(1, savedItemRepository.countCards(MEMBER, ItemFilter.BOOKMARKED))
+    }
+
+    @Test
+    fun `카드는 저장물의 제목 썸네일 플랫폼 메모 확인 북마크를 담는다`() {
+        val id = item(
+            title = "브런치",
+            ogImageUrl = "https://img.example.com/1.png",
+            platform = Platform.YOUTUBE,
+            memo = "주말",
+            confirmed = true,
+            bookmarkedAt = NOW,
+        )
+
+        val card = savedItemRepository.findCards(MEMBER, ItemFilter.ALL, after = null, limit = 1).single()
+
+        assertEquals(
+            ItemCard(
+                itemId = id,
+                title = "브런치",
+                thumbnailUrl = "https://img.example.com/1.png",
+                platform = Platform.YOUTUBE,
+                savedAt = NOW,
+                memo = "주말",
+                confirmed = true,
+                bookmarked = true,
+                originalUrl = "https://blog.example.com/1",
+                // 화면 이름은 저장소가 아니라 서비스가 채운다.
+                platformName = null,
+            ),
+            card,
+        )
+    }
+
+    @Test
+    fun `현황은 컬렉션 기준의 개수와 최근 저장물과 최근 미확인 저장물을 준다`() {
+        val confirmed = item(savedAt = NOW.plusSeconds(5), confirmed = true, bookmarkedAt = NOW)
+        val ids = (0L..3).map { item(savedAt = NOW.plusSeconds(it)) }.reversed()
+        item(savedAt = NOW.plusSeconds(10), status = ProcessStatus.PROCESSING)
+        item(savedAt = NOW.plusSeconds(10), deleted = true)
+
+        val summary = savedItemRepository.findCollectionSummary(MEMBER, recentLimit = 4, unconfirmedLimit = 2)
+
+        assertEquals(5, summary.totalCount)
+        assertEquals(4, summary.unconfirmedCount)
+        assertEquals(1, summary.bookmarkedCount)
+        assertEquals(listOf(confirmed) + ids.subList(0, 3), summary.recent.ids())
+        assertEquals(ids.subList(0, 2), summary.latestUnconfirmed.ids())
+    }
+
+    @Test
+    fun `컬렉션 저장물이 없으면 현황은 모두 0 이고 목록은 비어 있다`() {
+        item(status = ProcessStatus.PENDING)
+
+        val summary = savedItemRepository.findCollectionSummary(MEMBER, recentLimit = 4, unconfirmedLimit = 2)
+
+        assertEquals(0, summary.totalCount)
+        assertEquals(0, summary.unconfirmedCount)
+        assertEquals(0, summary.bookmarkedCount)
+        assertEquals(emptyList(), summary.recent)
+        assertNull(summary.unconfirmedLastSavedAt)
+    }
+
+    @Test
+    fun `삭제한 저장물은 현황과 목록과 개수에서 빠진다`() {
+        val kept = item(bookmarkedAt = NOW)
+        val removed = item(savedAt = NOW.plusSeconds(1), bookmarkedAt = NOW)
+
+        savedItemRepository.delete(removed, NOW.plusSeconds(2))
+
+        val summary = savedItemRepository.findCollectionSummary(MEMBER, recentLimit = 4, unconfirmedLimit = 2)
+        assertEquals(1, summary.totalCount)
+        assertEquals(1, summary.unconfirmedCount)
+        assertEquals(1, summary.bookmarkedCount)
+        assertEquals(listOf(kept), summary.recent.ids())
+        assertEquals(listOf(kept), summary.latestUnconfirmed.ids())
+        for (filter in ItemFilter.entries) {
+            assertEquals(listOf(kept), savedItemRepository.findCards(MEMBER, filter, after = null, limit = 50).ids())
+            assertEquals(1, savedItemRepository.countCards(MEMBER, filter))
+        }
+    }
+
+    @Test
+    fun `카테고리를 직접 고른 정리 실패 저장물은 현황과 목록과 개수에 들어가지 않는다`() {
+        val done = item()
+        val chosen = item(savedAt = NOW.plusSeconds(1), status = ProcessStatus.FAILED)
+        savedItemRepository.changeCategory(chosen, Category.PLACE, NOW.plusSeconds(2))
+
+        val summary = savedItemRepository.findCollectionSummary(MEMBER, recentLimit = 4, unconfirmedLimit = 2)
+
+        assertEquals(1, summary.totalCount)
+        assertEquals(1, summary.unconfirmedCount)
+        assertEquals(listOf(done), summary.recent.ids())
+        assertEquals(listOf(done), summary.latestUnconfirmed.ids())
+        assertEquals(
+            listOf(done),
+            savedItemRepository.findCards(MEMBER, ItemFilter.ALL, after = null, limit = 50).ids(),
+        )
+        assertEquals(1, savedItemRepository.countCards(MEMBER, ItemFilter.ALL))
+    }
+
+    private fun item(
+        memberId: Long = MEMBER,
+        savedAt: Instant = NOW,
+        status: ProcessStatus = ProcessStatus.DONE,
+        title: String? = "제목",
+        ogImageUrl: String? = null,
+        platform: Platform = Platform.BLOG,
+        memo: String? = null,
+        confirmed: Boolean = false,
+        bookmarkedAt: Instant? = null,
+        deleted: Boolean = false,
+    ): Long {
+        val number = ++sequence
+        val id = savedItemRepository.insert(
+            SavedItem.create(
+                memberId = memberId,
+                originalUrl = "https://blog.example.com/$number",
+                normalizedUrl = "https://blog.example.com/$number",
+                normalizedUrlHash = number.toString(16).padStart(64, '0'),
+                platform = platform,
+                collectLevel = CollectLevel.AUTO,
+                memo = memo,
+                now = savedAt,
+            ),
+        ).id
+        jdbcTemplate.update(
+            """
+            update saved_item set process_status = ?, title = ?, og_image_url = ?, confirmed_at = ?, bookmarked_at = ?
+            where id = ?
+            """,
+            status.name,
+            title,
+            ogImageUrl,
+            if (confirmed) Timestamp.from(savedAt) else null,
+            bookmarkedAt?.let { Timestamp.from(it) },
+            id,
+        )
+        if (deleted) markDeleted(id)
+        return id
+    }
+
+    private fun markDeleted(id: Long) {
+        jdbcTemplate.update("update saved_item set deleted_at = ? where id = ?", Timestamp.from(NOW), id)
+    }
+
+    private fun markConfirmed(id: Long) {
+        jdbcTemplate.update("update saved_item set confirmed_at = ? where id = ?", Timestamp.from(NOW), id)
+    }
+
+    private fun unbookmark(id: Long) {
+        jdbcTemplate.update("update saved_item set bookmarked_at = null where id = ?", id)
+    }
+
+    private fun List<ItemCard>.ids() = map { it.itemId }
+
+    private fun ItemCard.cursor() = ItemCursor(savedAt, itemId)
+
+    companion object {
+        private const val MEMBER = 1L
+        private const val OTHER_MEMBER = 2L
+    }
+}

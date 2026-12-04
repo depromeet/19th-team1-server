@@ -1,0 +1,146 @@
+package com.depromeet.checkout.infra.external.llm
+
+import com.depromeet.checkout.core.common.FixedClock
+import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.item.AnalysisRequest
+import com.depromeet.checkout.core.item.Category
+import com.depromeet.checkout.core.llm.FakeEmbeddingClient
+import com.depromeet.checkout.core.llm.FakeLlmClient
+import com.depromeet.checkout.core.llm.FakeLlmUsageRepository
+import com.depromeet.checkout.core.llm.LlmError
+import com.depromeet.checkout.core.llm.LlmPurpose
+import com.depromeet.checkout.core.llm.LlmResponse
+import com.depromeet.checkout.core.llm.LlmService
+import com.depromeet.checkout.core.llm.LlmUsageSettings
+import org.junit.jupiter.api.Test
+import java.time.Instant
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+
+class LlmItemAnalyzerTest {
+    private val llmClient = FakeLlmClient()
+    private val usages = FakeLlmUsageRepository()
+    private val llmService = LlmService(
+        llmClient,
+        FakeEmbeddingClient(),
+        usages,
+        LlmUsageSettings(memberDailyTokenLimit = 1_000_000, globalDailyTokenLimit = 10_000_000),
+        FixedClock(Instant.parse("2026-12-04T03:00:00Z")),
+    )
+    private val analyzer = LlmItemAnalyzer(llmService)
+    private val request = AnalysisRequest(
+        memberId = 7,
+        processingJobId = 11,
+        url = "https://blog.example.com/1",
+        title = "성수동 카페 후기",
+        author = null,
+        description = null,
+        body = "성수동에 새로 생긴 카페에 다녀왔다.",
+        memo = "주말에 가 볼 곳",
+    )
+
+    @Test
+    fun `응답 JSON 을 카테고리 · 요약 · 주제어 · 상세 정보로 바꾼다`() {
+        respond(
+            """
+            {"category": "맛집·장소", "alt_category": "", "summary": "성수동 카페 후기다.",
+             "keywords": ["성수동", "카페"],
+             "details": {"place_name": "카페 성수", "location": "", "place_type": "카페"}}
+            """,
+        )
+
+        val analysis = analyzer.analyze(request)
+
+        assertEquals(Category.PLACE, analysis.category)
+        assertEquals("성수동 카페 후기다.", analysis.summary)
+        assertEquals(listOf("성수동", "카페"), analysis.keywords)
+        assertEquals(mapOf("place_name" to "카페 성수", "place_type" to "카페"), analysis.categoryData)
+        assertEquals(LlmItemAnalyzer.PROMPT_VERSION, analysis.promptVersion)
+    }
+
+    @Test
+    fun `코드 블록으로 감싼 JSON 도 읽는다`() {
+        respond("```json\n{\"category\": \"기타\", \"summary\": \"\", \"keywords\": [], \"details\": {}}\n```")
+
+        val analysis = analyzer.analyze(request)
+
+        assertEquals(Category.ETC, analysis.category)
+        assertNull(analysis.summary)
+        assertNull(analysis.categoryData)
+    }
+
+    @Test
+    fun `고른 카테고리에 없는 상세 정보 키와 선택지에 없는 값은 버린다`() {
+        respond(
+            """
+            {"category": "맛집·장소", "summary": "요약", "keywords": [],
+             "details": {"place_type": "놀이공원", "brand": "브랜드"}}
+            """,
+        )
+
+        val analysis = analyzer.analyze(request)
+
+        assertNull(analysis.categoryData)
+    }
+
+    @Test
+    fun `모르는 카테고리는 형식 오류다`() {
+        respond("""{"category": "여행", "summary": "요약", "keywords": [], "details": {}}""")
+
+        val e = assertFailsWith<AppException> { analyzer.analyze(request) }
+
+        assertEquals(LlmError.LLM_UNAVAILABLE, e.errorCode)
+    }
+
+    @Test
+    fun `JSON 이 아니면 형식 오류다`() {
+        respond("분석할 수 없습니다")
+
+        val e = assertFailsWith<AppException> { analyzer.analyze(request) }
+
+        assertEquals(LlmError.LLM_UNAVAILABLE, e.errorCode)
+    }
+
+    @Test
+    fun `프롬프트에 수집한 내용과 메모를 넣고 지시문에 카테고리 기준을 넣는다`() {
+        respond("""{"category": "기타", "summary": "", "keywords": [], "details": {}}""")
+
+        analyzer.analyze(request)
+
+        val sent = llmClient.requests.single()
+        assertContains(sent.prompt, "본문: 성수동에 새로 생긴 카페에 다녀왔다.")
+        assertContains(sent.prompt, "사용자 메모: 주말에 가 볼 곳")
+        Category.entries.forEach { assertContains(sent.systemInstruction!!, it.displayName) }
+    }
+
+    @Test
+    fun `수집한 텍스트가 없으면 요약을 지어내지 말라고 알린다`() {
+        respond("""{"category": "기타", "summary": "", "keywords": [], "details": {}}""")
+
+        analyzer.analyze(request.copy(title = null, body = null))
+
+        val sent = llmClient.requests.single()
+        assertFalse(sent.prompt.contains("본문:"))
+        assertContains(sent.prompt, "원문 내용 없음")
+    }
+
+    @Test
+    fun `사용량을 분석 용도와 작업 번호로 기록한다`() {
+        respond("""{"category": "기타", "summary": "", "keywords": [], "details": {}}""")
+
+        analyzer.analyze(request)
+
+        val usage = usages.all().single()
+        assertEquals(LlmPurpose.ANALYZE, usage.purpose)
+        assertEquals(7, usage.memberId)
+        assertEquals(11, usage.processingJobId)
+    }
+
+    private fun respond(text: String) {
+        llmClient.response =
+            LlmResponse(text = text.trimIndent(), model = "fake-model", inputTokens = 10, outputTokens = 5)
+    }
+}

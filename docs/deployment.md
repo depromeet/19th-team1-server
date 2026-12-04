@@ -26,11 +26,11 @@ CI가 `develop`·`main` 푸시에서 이미지를 만들어 GHCR에 올린다. �
 
 | 이미지 | 용도 |
 | --- | --- |
-| `ghcr.io/depromeet/19th-team1-server:develop` | 개발 서버용 (`develop`의 최신) |
-| `ghcr.io/depromeet/19th-team1-server:main` | 운영 서버용 (`main`의 최신) |
+| `ghcr.io/depromeet/checkout-server:develop` | 개발 서버용 (`develop`의 최신) |
+| `ghcr.io/depromeet/checkout-server:main` | 운영 서버용 (`main`의 최신) |
 
 - 개발 서버용과 운영 서버용 이미지는 같은 패키지에 태그로 나뉜다. 컨테이너 안에서 `java org.springframework.boot.loader.launch.JarLauncher`로 실행하고, `app` 사용자(root 아님)로 돈다. 포트는 8080이다.
-- 직접 만들 때: `./gradlew :api:bootJar && docker build -t team1-server .`
+- 직접 만들 때: `./gradlew :api:bootJar && docker build -t checkout-server .`
 - GHCR 패키지는 공개다. 서버에서 로그인 없이 받는다.
 - 개발 서버 Compose 파일은 레포의 [deploy/compose.yaml](../deploy/compose.yaml)이다(7절). 이 이미지를 쓰는 서비스 이름은 `app`이고, 태그는 서버 `.env`의 `APP_IMAGE_TAG`로 준다(개발 서버는 `develop`). 아래 명령으로 새 이미지를 받아 그 서비스만 다시 띄운다.
 
@@ -38,14 +38,14 @@ CI가 `develop`·`main` 푸시에서 이미지를 만들어 GHCR에 올린다. �
   docker compose pull app && docker compose up -d --no-deps app
   ```
 
-  서비스의 이미지를 개발 서버는 `ghcr.io/depromeet/19th-team1-server:${APP_IMAGE_TAG:-develop}`, 운영 서버는 `…:${APP_IMAGE_TAG:-main}`처럼 두면, `APP_IMAGE_TAG`에 브랜치 이력 태그(`<브랜치>-<UTC 시각>-<커밋 7자리>`, 예: `main-20261120-153000-abc1234`)를 넣고 같은 명령을 실행해 이전 버전으로 되돌릴 수 있다. 브랜치별 최근 5개 이미지는 정리에서 지우지 않으므로 그 안에서는 언제든 되돌릴 수 있다([ci.md](ci.md) 4장 "보관"). 태그 목록은 GHCR 패키지 화면에서 본다.
+  서비스의 이미지를 개발 서버는 `ghcr.io/depromeet/checkout-server:${APP_IMAGE_TAG:-develop}`, 운영 서버는 `…:${APP_IMAGE_TAG:-main}`처럼 두면, `APP_IMAGE_TAG`에 브랜치 이력 태그(`<브랜치>-<UTC 시각>-<커밋 7자리>`, 예: `main-20261120-153000-abc1234`)를 넣고 같은 명령을 실행해 이전 버전으로 되돌릴 수 있다. 브랜치별 최근 5개 이미지는 정리에서 지우지 않으므로 그 안에서는 언제든 되돌릴 수 있다([ci.md](ci.md) 4장 "보관"). 태그 목록은 GHCR 패키지 화면에서 본다.
 
 ## 4. 프로필
 
 | 프로필 | 쓰는 곳 | 설정을 읽는 곳 |
 | --- | --- | --- |
 | `local` | 각자 PC | 레포 루트의 `.env` |
-| `dev` | 개발 서버 | 서버의 `/srv/team1/.env` (7절) |
+| `dev` | 개발 서버 | 서버의 `/srv/checkout/.env` (7절) |
 | `prod` | 운영 환경 | 미정 (운영 환경 구성을 정할 때 정한다) |
 
 - `SPRING_PROFILES_ACTIVE`를 주지 않으면 `local`로 뜬다. 서버에서는 반드시 지정한다.
@@ -53,7 +53,7 @@ CI가 `develop`·`main` 푸시에서 이미지를 만들어 GHCR에 올린다. �
 
 ## 5. 환경변수
 
-값은 코드·설정 파일·문서에 넣지 않는다. 로컬은 레포 루트의 `.env`(커밋 금지), 서버는 `/srv/team1/.env`(7절)에 둔다. 서버 값은 서버에서 직접 적고 서버 밖에 남기지 않는다. 이름은 `.env.example`에도 같은 목록을 둔다.
+값은 코드·설정 파일·문서에 넣지 않는다. 로컬은 레포 루트의 `.env`(커밋 금지), 서버는 `/srv/checkout/.env`(7절)에 둔다. 서버 값은 서버에서 직접 적고 서버 밖에 남기지 않는다. 이름은 `.env.example`에도 같은 목록을 둔다.
 
 "필요한 곳"은 그 값을 읽는 쪽이다. `앱`은 애플리케이션, `Compose`는 Compose 파일(로컬 `compose.yaml`, 서버 `deploy/compose.yaml`)이다. `서버`는 개발 서버 `.env`에 반드시 넣고, `로컬`은 로컬에서만 쓴다. `(선택)`은 기본값이 있어 비워도 된다.
 
@@ -140,8 +140,8 @@ CI가 `develop`·`main` 푸시에서 이미지를 만들어 GHCR에 올린다. �
 | 프로필 (`SPRING_PROFILES_ACTIVE`) | `dev` |
 | 작업 큐·자격 증명 | 6절 |
 | 예산 알림 | `team1-dev-monthly` 월 $13 (계정 전체, 크레딧 차감 전 금액) |
-| 서버 설정 | Docker CE + Compose 플러그인, swap 2GB(`/swapfile`), 사용자 `deploy`(docker 그룹), `/srv/team1`(`deploy` 소유), 비밀번호 로그인 꺼짐 |
-| 배포 접속 | `deploy` 사용자로 SSH 키 접속. sudo 없이 `/srv/team1`에 쓰고 `docker compose`를 실행한다. CD(E1-3)도 이 사용자로 접속하고, 공개키 등록은 사람이 한다 |
+| 서버 설정 | Docker CE + Compose 플러그인, swap 2GB(`/swapfile`), 사용자 `deploy`(docker 그룹), `/srv/checkout`(`deploy` 소유), 비밀번호 로그인 꺼짐 |
+| 배포 접속 | `deploy` 사용자로 SSH 키 접속. sudo 없이 `/srv/checkout`에 쓰고 `docker compose`를 실행한다. CD(E1-3)도 이 사용자로 접속하고, 공개키 등록은 사람이 한다 |
 
 ### AWS 계정 접근
 
@@ -153,7 +153,7 @@ CI가 `develop`·`main` 푸시에서 이미지를 만들어 GHCR에 올린다. �
 ### 서버 폴더
 
 ```text
-/srv/team1/
+/srv/checkout/
 ├── compose.yaml     레포의 deploy/compose.yaml
 ├── Caddyfile        레포의 deploy/Caddyfile
 ├── .env             서버에서 직접 적는다. 이름은 5절 "서버"·"서버 Compose" 항목
@@ -163,13 +163,14 @@ CI가 `develop`·`main` 푸시에서 이미지를 만들어 GHCR에 올린다. �
 - 서버마다 다른 값은 `.env`로만 준다.
 - `.env`에는 `DB_URL`을 두지 않는다. Compose가 `DB_NAME`으로 `jdbc:postgresql://postgres:5432/<DB_NAME>`을 만들어 앱에 넘긴다.
 - Caddy가 받은 인증서는 이름 있는 볼륨(`caddy-data`)에 남는다.
+- Compose 프로젝트 이름은 폴더 이름(`checkout`)을 따라, 컨테이너 이름과 볼륨 이름(`checkout_caddy-data`) 앞에 붙는다. 폴더 이름이 바뀌면 `caddy-data` 볼륨이 새로 생겨 인증서를 다시 받고, `postgres-data/`는 폴더 안의 바인드 마운트라 폴더와 함께 옮겨진다.
 - 앱은 Caddy가 붙인 `X-Forwarded-Proto` · `X-Forwarded-Host`로 원래 요청 주소(https)를 안다(`server.forward-headers-strategy: native`). 읽지 않으면 Swagger 문서의 API 주소가 `http`가 되어 https로 연 Swagger 화면에서 API를 부를 수 없다. `native`는 Tomcat이 사설망 · 루프백에서 온 요청의 헤더만 믿는다. Caddy는 같은 Docker 네트워크에서 넘기고, `X-Forwarded-For` · `X-Forwarded-Proto` · `X-Forwarded-Host`는 클라이언트가 보낸 값을 버리고 다시 붙인다. 출처와 관계없이 헤더를 믿는 `framework`는 쓰지 않는다.
 
 ### 컨테이너와 메모리
 
 | 서비스 | 이미지 | 메모리 상한 | 바깥 포트 | 비고 |
 | --- | --- | --- | --- | --- |
-| `app` | `ghcr.io/depromeet/19th-team1-server:${APP_IMAGE_TAG}` | 768MB | 없음 | 힙 상한은 컨테이너 메모리의 55%(약 420MB, `JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=55`). `postgres`가 healthy가 된 뒤 뜬다 |
+| `app` | `ghcr.io/depromeet/checkout-server:${APP_IMAGE_TAG}` | 768MB | 없음 | 힙 상한은 컨테이너 메모리의 55%(약 420MB, `JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=55`). `postgres`가 healthy가 된 뒤 뜬다 |
 | `postgres` | `postgres:16` | 640MB | 없음 | `max_connections=30` (앱 풀 10 + 백업·수동 접속 여유) |
 | `caddy` | `caddy:2` | 없음 | 80, 443 | `SITE_ADDRESS`의 HTTPS 인증서를 자동으로 받고 `app:8080`으로 넘긴다 |
 
@@ -180,16 +181,16 @@ CI가 `develop`·`main` 푸시에서 이미지를 만들어 GHCR에 올린다. �
 
 ### 처음 띄우기
 
-`deploy` 사용자로 `/srv/team1`에 `compose.yaml`, `Caddyfile`, `.env`를 둔 뒤 실행한다.
+`deploy` 사용자로 `/srv/checkout`에 `compose.yaml`, `Caddyfile`, `.env`를 둔 뒤 실행한다.
 
 ```bash
-cd /srv/team1
+cd /srv/checkout
 docker compose up -d
 curl -fsS https://<호스트>/actuator/health        # SITE_ADDRESS의 호스트 하나. 200, {"status":"UP"}. 인증서는 Caddy가 처음 뜰 때 받는다
 docker stats --no-stream                            # 메모리 확인
 ```
 
-- 새 이미지 배포는 3절 명령(`docker compose pull app && docker compose up -d --no-deps app`)을 `/srv/team1`에서 실행한다. `develop` 푸시에서는 CI가 실행한다(아래 "자동 배포").
+- 새 이미지 배포는 3절 명령(`docker compose pull app && docker compose up -d --no-deps app`)을 `/srv/checkout`에서 실행한다. `develop` 푸시에서는 CI가 실행한다(아래 "자동 배포").
 - 되돌리기는 `.env`의 `APP_IMAGE_TAG`를 이력 태그(3절)로 바꾸고 같은 명령을 실행한다. 되돌린 뒤에는 원래 태그(`develop`·`main`)로 돌려놓아야 다음 배포가 최신 이미지를 받는다.
 - `.env`를 고친 뒤에는 그 값을 쓰는 컨테이너를 다시 만든다. 앱 설정은 `docker compose up -d --force-recreate app`, `SITE_ADDRESS`는 `docker compose up -d --force-recreate caddy`다. 인증서는 볼륨에 남아 Caddy를 다시 만들어도 이미 받은 호스트는 다시 받지 않는다. `docker compose restart`는 `.env`를 다시 읽지 않는다.
 - `docker compose down`은 쓰지 않는다. 모든 컨테이너를 멈추고 지워 DB와 HTTPS까지 끊기고, `-v`를 붙이면 인증서 볼륨이 지워져 인증서를 다시 받아야 한다.
@@ -198,7 +199,7 @@ docker stats --no-stream                            # 메모리 확인
 
 `develop` 푸시에서 CI가 `develop` 이미지를 올린 뒤 `deploy-dev` 잡이 서버에 반영한다([ci.md](ci.md)).
 
-1. `deploy` 사용자로 SSH 접속해 `/srv/team1`에서 3절 명령을 실행한다.
+1. `deploy` 사용자로 SSH 접속해 `/srv/checkout`에서 3절 명령을 실행한다.
 2. 상태 확인 주소가 2분 안에 `{"status":"UP"}`을 돌려주는지 본다. 안 되면 잡이 실패한다. 자동으로 되돌리지 않는다.
 
 - 서버가 받는 태그는 서버 `.env`의 `APP_IMAGE_TAG`다. CI는 `.env`와 `compose.yaml`을 고치지 않는다. 레포의 `deploy/` 파일을 바꾸면 서버에 사람이 복사한다.

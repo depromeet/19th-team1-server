@@ -1,0 +1,94 @@
+package com.depromeet.checkout.core.item
+
+import java.time.Instant
+
+// 가져오기 화면(spec `be/api-import.md` 2절)이 그리는 값. 정리 상태 목록(E3-7)도 같은 변환을 쓴다.
+
+/** 정리 상태 칩. 정리가 끝났으면 칩이 없다(null). */
+enum class ImportChip {
+    PENDING,
+    PROCESSING,
+    FAILED,
+    ;
+
+    companion object {
+        /** 재분류 중(`PROCESSING`)은 재분류(E4-7)를 만들 때 더한다. */
+        fun of(status: ProcessStatus): ImportChip? = when (status) {
+            ProcessStatus.PENDING -> PENDING
+            ProcessStatus.PROCESSING -> PROCESSING
+            ProcessStatus.FAILED -> FAILED
+            ProcessStatus.DONE -> null
+        }
+    }
+}
+
+/** 정리 상태 카드 (`ImportCard`). */
+data class ImportCard(
+    val itemId: Long,
+    val originalUrl: String,
+    val title: String?,
+    val platform: Platform,
+    val platformName: String?,
+    val chip: ImportChip?,
+    /** [chip] 이 FAILED 일 때만. */
+    val failReason: ItemFailReason?,
+    val retryable: Boolean,
+    val memoNeeded: Boolean,
+    val reclassifying: Boolean,
+    /** 정리 시작 시점의 기준. 다시 정리(E3-7) · 재분류(E4-7) 전까지는 저장한 시각이다. */
+    val requestedAt: Instant,
+    val savedAt: Instant,
+) {
+    companion object {
+        fun of(item: SavedItem, domains: RegistrableDomains): ImportCard {
+            val chip = ImportChip.of(item.processStatus)
+            val failReason = item.failCode.takeIf { chip == ImportChip.FAILED }
+            return ImportCard(
+                itemId = requireNotNull(item.id) { "저장한 저장물만 카드로 만든다" },
+                originalUrl = item.originalUrl,
+                title = item.title,
+                platform = item.platform,
+                platformName = LinkSites.platformName(item.originalUrl, domains),
+                chip = chip,
+                failReason = failReason,
+                retryable = chip == ImportChip.FAILED && ItemRetryState.of(failReason) == ItemRetryState.AVAILABLE,
+                memoNeeded = isLinkOnly(item.processStatus, item.collectLevel) && item.memo == null,
+                reclassifying = false,
+                requestedAt = item.createdAt,
+                savedAt = item.createdAt,
+            )
+        }
+    }
+}
+
+/** 하루 한도 (`DailyLimit`). */
+data class ItemDailyLimit(val used: Int, val limit: Int, val resetAt: Instant)
+
+/** 오늘 남은 한도(I-4). */
+data class ImportLimits(val save: ItemDailyLimit, val retry: ItemDailyLimit, val reclassify: ItemDailyLimit)
+
+/** 링크 저장(I-1) 결과. */
+data class ItemSaveResult(val alreadySaved: Boolean, val card: ImportCard, val saveLimit: ItemDailyLimit)
+
+/** [ItemWriteService.save] 의 결과. 새로 저장했을 때만 발행할 작업이 있다. */
+sealed interface ItemSaveOutcome {
+    val item: SavedItem
+
+    /** 오늘 저장 개수. */
+    val used: Int
+
+    data class Saved(override val item: SavedItem, val jobId: Long, override val used: Int) : ItemSaveOutcome
+
+    data class AlreadySaved(override val item: SavedItem, override val used: Int) : ItemSaveOutcome
+}
+
+/** 정리 상태 목록(I-2) 한 페이지. [nextCursor] 가 null 이면 끝이다. */
+data class ImportCardPage(val items: List<ImportCard>, val nextCursor: ItemCursor?)
+
+/** 정리 상태 확인(I-5) 결과. */
+data class ImportStatus(
+    /** 아직 정리 상태 목록에 있는 저장물의 카드. 요청한 ID 순서다. */
+    val items: List<ImportCard>,
+    /** 정리 · 분류가 끝나 목록에서 빠진 저장물. 요청한 ID 순서다. */
+    val completedItemIds: List<Long>,
+)

@@ -1,0 +1,66 @@
+package com.depromeet.checkout.core.item
+
+import com.depromeet.checkout.core.common.FixedClock
+import com.depromeet.checkout.core.job.FakeJobQueue
+import com.depromeet.checkout.core.job.FakeProcessingJobRepository
+import com.depromeet.checkout.core.job.JobCompletionService
+import com.depromeet.checkout.core.job.ProcessingJobService
+import com.depromeet.checkout.core.job.ProcessingJobSettings
+import com.depromeet.checkout.core.llm.FakeEmbeddingClient
+import com.depromeet.checkout.core.llm.FakeLlmClient
+import com.depromeet.checkout.core.llm.FakeLlmUsageRepository
+import com.depromeet.checkout.core.llm.LlmService
+import com.depromeet.checkout.core.llm.LlmUsageSettings
+import com.depromeet.checkout.core.member.FakeMemberRepository
+import com.depromeet.checkout.core.metric.BehaviorEventService
+import com.depromeet.checkout.core.metric.FakeBehaviorEventRepository
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+
+/** 가짜 구현으로 조립한 [ItemService]. 작업 수행 구현은 없어서 발행까지만 한다. */
+fun itemService(
+    items: FakeSavedItemRepository = FakeSavedItemRepository(),
+    members: FakeMemberRepository = FakeMemberRepository(),
+    jobs: FakeProcessingJobRepository = FakeProcessingJobRepository(),
+    queue: FakeJobQueue = FakeJobQueue(),
+    settings: ItemLimitSettings = ItemLimitSettings(saveDaily = 20, retryDaily = 5, reclassifyDaily = 5),
+    domains: RegistrableDomains = FakeRegistrableDomains(),
+    behaviorEvents: FakeBehaviorEventRepository = FakeBehaviorEventRepository(),
+    embeddingClient: FakeEmbeddingClient = FakeEmbeddingClient(),
+    usages: FakeLlmUsageRepository = FakeLlmUsageRepository(),
+    searchSettings: ItemSearchSettings = ItemSearchSettings(minSimilarity = 0.62),
+    clock: Clock = FixedClock(Instant.parse("2026-12-12T03:00:00Z")),
+): ItemService {
+    val jobService = ProcessingJobService(
+        jobs,
+        queue,
+        emptyList(),
+        JobCompletionService(jobs, clock),
+        ProcessingJobSettings(
+            maxAttempts = 3,
+            runningTimeout = Duration.ofMinutes(5),
+            republishAfter = Duration.ofMinutes(10),
+            republishBatchSize = 100,
+        ),
+        clock,
+    )
+    return ItemService(
+        items,
+        ItemWriteService(members, items, jobs, settings),
+        jobService,
+        settings,
+        domains,
+        members,
+        BehaviorEventService(behaviorEvents, clock),
+        LlmService(
+            FakeLlmClient(),
+            embeddingClient,
+            usages,
+            LlmUsageSettings(memberDailyTokenLimit = 1_000_000, globalDailyTokenLimit = 10_000_000),
+            clock,
+        ),
+        searchSettings,
+        clock,
+    )
+}

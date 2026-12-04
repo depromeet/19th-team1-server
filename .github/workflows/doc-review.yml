@@ -50,7 +50,7 @@ jobs:
         continue-on-error: true
         uses: actions/checkout@v6
         with:
-          repository: depromeet/19th-team1-spec
+          repository: depromeet/checkout-spec
           ref: main
           path: .spec
           persist-credentials: false

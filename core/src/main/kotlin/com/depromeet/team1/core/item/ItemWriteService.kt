@@ -62,12 +62,12 @@ class ItemWriteService(
         return ItemSaveOutcome.Saved(checkNotNull(savedItemRepository.findById(itemId)), job.id!!, used + 1)
     }
 
-    /** 필수 약관 동의가 남은 회원은 외부 AI 로 보내는 저장을 할 수 없다. 동의 철회 검사는 E2-5 가 여기에 더한다. */
+    /** 필수 약관 동의가 남았거나 외부 AI 전송 동의를 철회한 회원은 외부 AI 로 보내는 저장을 할 수 없다(`Member.canSendToExternalAi`). */
     private fun requireTermsAgreed(memberId: Long) {
         val member = memberRepository.lockById(memberId)
             ?: throw AppException(AuthError.AUTH_UNAUTHORIZED, "memberId=$memberId")
         val missing = member.missingRequiredTerms()
-        if (missing.isNotEmpty()) {
+        if (!member.canSendToExternalAi()) {
             throw AppException(AuthError.AUTH_TERMS_AGREEMENT_REQUIRED, "memberId=$memberId missing=$missing")
         }
     }

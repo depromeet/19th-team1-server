@@ -360,6 +360,46 @@ class ChatServiceTest {
         return answerId
     }
 
+    @Test
+    fun `외부 AI 전송 동의를 철회한 회원은 질문을 보낼 수 없다`() {
+        withdrawAiTransfer()
+
+        val e = assertFailsWith<AppException> { service.ask(memberId, "질문") }
+
+        assertEquals(AuthError.AUTH_TERMS_AGREEMENT_REQUIRED, e.errorCode)
+        assertEquals(emptyList(), runner.started)
+    }
+
+    @Test
+    fun `외부 AI 전송 동의를 철회한 회원은 다시 물을 수 없다`() {
+        val answerId = askAndFail("질문")
+        withdrawAiTransfer()
+
+        val e = assertFailsWith<AppException> { service.retry(memberId, answerId) }
+
+        assertEquals(AuthError.AUTH_TERMS_AGREEMENT_REQUIRED, e.errorCode)
+    }
+
+    @Test
+    fun `외부 AI 전송 동의를 철회해도 대화를 불러오고 메시지를 읽고 새 대화를 시작할 수 있다`() {
+        val answerId = askAndFail("질문")
+        withdrawAiTransfer()
+
+        val screen = service.current(memberId, null, 50)
+        service.findMessage(memberId, answerId)
+        service.startNew(memberId)
+
+        assertEquals(2, screen.messages.size)
+    }
+
+    private fun withdrawAiTransfer() {
+        memberRepository.appendTermsAgreements(
+            memberId,
+            listOf(TermsAgreement(TermsType.AI_TRANSFER, "1", TermsAction.WITHDRAWN, NOW)),
+            NOW,
+        )
+    }
+
     private fun agreedMember() = Member.create("나현", null, NOW).copy(
         termsAgreements = TermsType.entries.map { TermsAgreement(it, it.currentVersion, TermsAction.AGREED, NOW) },
     )

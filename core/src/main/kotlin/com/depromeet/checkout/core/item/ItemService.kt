@@ -4,6 +4,7 @@ import com.depromeet.checkout.core.common.KoreanDay
 import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.common.error.CommonError
 import com.depromeet.checkout.core.job.JobReason
+import com.depromeet.checkout.core.job.ProcessingJobRepository
 import com.depromeet.checkout.core.job.ProcessingJobService
 import com.depromeet.checkout.core.llm.EmbeddingRequest
 import com.depromeet.checkout.core.llm.EmbeddingTask
@@ -16,6 +17,7 @@ import com.depromeet.checkout.core.metric.EntryPath
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import java.time.Clock
+import java.time.Instant
 
 /**
  * 가져오기 API(spec `be/api-import.md`)와 컬렉션 · 저장물 상세 API(spec `be/api-collection.md`).
@@ -27,6 +29,7 @@ class ItemService(
     private val savedItemRepository: SavedItemRepository,
     private val writeService: ItemWriteService,
     private val jobService: ProcessingJobService,
+    private val jobRepository: ProcessingJobRepository,
     private val limitSettings: ItemLimitSettings,
     private val domains: RegistrableDomains,
     private val memberRepository: MemberRepository,
@@ -45,12 +48,13 @@ class ItemService(
         if (outcome is ItemSaveOutcome.Saved) publish(outcome.jobId)
         return ItemSaveResult(
             alreadySaved = outcome is ItemSaveOutcome.AlreadySaved,
-            card = ImportCard.of(outcome.item, domains),
+            // 이미 저장한 링크면 기존 저장물이 재분류 중이거나 다시 정리됐을 수 있어 목록과 같은 기준으로 만든다.
+            card = importCards(listOf(outcome.item)).single(),
             saveLimit = ItemDailyLimit(outcome.used, limitSettings.saveDaily, KoreanDay.nextStart(now)),
         )
     }
 
-    /** I-4 오늘 남은 한도. 다시 정리(E3-7) · 재분류(E4-7)가 생기기 전에는 그 둘의 `used` 가 0 이다. */
+    /** I-4 오늘 남은 한도. 다시 정리(E3-7)가 생기기 전에는 그 `used` 가 0 이다. */
     fun limits(memberId: Long): ImportLimits {
         val now = clock.instant()
         val resetAt = KoreanDay.nextStart(now)
@@ -58,7 +62,7 @@ class ItemService(
         return ImportLimits(
             save = ItemDailyLimit(saved, limitSettings.saveDaily, resetAt),
             retry = ItemDailyLimit(0, limitSettings.retryDaily, resetAt),
-            reclassify = ItemDailyLimit(0, limitSettings.reclassifyDaily, resetAt),
+            reclassify = ItemDailyLimit(reclassifiedToday(memberId, now), limitSettings.reclassifyDaily, resetAt),
         )
     }
 
@@ -79,6 +83,9 @@ class ItemService(
      */
     fun resumePendingItems(memberId: Long): Int =
         savedItemRepository.findPendingIds(memberId).count { enqueueAnalyze(it, JobReason.INITIAL) != null }
+
+    private fun reclassifiedToday(memberId: Long, now: Instant): Int =
+        jobRepository.countReclassifySince(memberId, KoreanDay.start(now)).toInt()
 
     private fun publish(jobId: Long) {
         try {
@@ -115,7 +122,21 @@ class ItemService(
         val item = savedItemRepository.findById(itemId)
             ?.takeIf { it.memberId == memberId && it.deletedAt == null }
             ?: throw AppException(ItemError.ITEM_NOT_FOUND, "memberId=$memberId itemId=$itemId")
-        return ItemDetail.of(item, domains)
+        // 재분류 버튼은 정리가 끝난 미분류 저장물에서만 작업 · 횟수에 따라 갈린다. 그 밖은 조회하지 않는다.
+        if (!item.canReclassify()) {
+            return ItemDetail.of(
+                item,
+                domains,
+                reclassifying = false,
+                reclassifyLimitReached = false,
+            )
+        }
+        return ItemDetail.of(
+            item,
+            domains,
+            reclassifying = jobRepository.findActiveReclassify(listOf(itemId)).isNotEmpty(),
+            reclassifyLimitReached = reclassifiedToday(memberId, clock.instant()) >= limitSettings.reclassifyDaily,
+        )
     }
 
     /** S-8 고를 수 있는 카테고리. 고정 목록을 정해진 순서로 준다. */
@@ -123,7 +144,7 @@ class ItemService(
 
     /**
      * S-7 카테고리 직접 고르기. 처리 작업을 만들지 않고, 재분류 중에도 받는다(PRD PROCESS-02).
-     * 지금 카테고리와 같으면 아무것도 바꾸지 않는다. 고른 값을 나중에 끝난 분석 · 재분류가 덮지 않게 하는 일은 E4-6 · E4-7 이 한다.
+     * 지금 카테고리와 같으면 아무것도 바꾸지 않는다. 나중에 끝난 분석 · 재분류는 고른 값을 덮지 않는다([AnalyzeJobHandler]).
      */
     fun chooseCategory(memberId: Long, itemId: Long, category: Category): Category {
         requireTermsAgreed(memberId)
@@ -144,6 +165,20 @@ class ItemService(
             )
         }
         return category
+    }
+
+    /**
+     * S-9 재분류 요청. 재분류 작업을 커밋한 뒤 발행한다. 발행이 실패해도 요청은 받아들인 것이고 재발행에 맡긴다.
+     * 처리 상태는 정리 완료 그대로다. 재분류 작업은 화면 상태를 바꾸지 않는다([AnalyzeJobHandler]).
+     */
+    fun reclassify(memberId: Long, itemId: Long): ItemReclassifyResult {
+        val now = clock.instant()
+        val outcome = writeService.reclassify(memberId, itemId, now)
+        publish(outcome.jobId)
+        return ItemReclassifyResult(
+            reclassify = ItemReclassifyState.IN_PROGRESS,
+            limit = ItemDailyLimit(outcome.used, limitSettings.reclassifyDaily, KoreanDay.nextStart(now)),
+        )
     }
 
     /**
@@ -267,7 +302,7 @@ class ItemService(
         val items = savedItemRepository.findImportItems(memberId, filter, after, size + 1)
         val page = items.take(size)
         return ImportCardPage(
-            items = page.map { ImportCard.of(it, domains) },
+            items = importCards(page),
             nextCursor = if (items.size > size) page.last().let { ItemCursor(it.createdAt, it.id!!) } else null,
         )
     }
@@ -283,9 +318,19 @@ class ItemService(
         val mine = requested.mapNotNull { found[it] }
         val (listed, completed) = mine.partition { it.isInImportList(ImportFilter.ALL) }
         return ImportStatus(
-            items = listed.map { ImportCard.of(it, domains) },
+            items = importCards(listed),
             completedItemIds = completed.map { it.id!! },
         )
+    }
+
+    /**
+     * 정리 상태 카드. 재분류 중인지와 정리를 마지막으로 요청한 시각은 카드들의 처리 작업을 한 번에 읽어 정한다.
+     */
+    private fun importCards(items: List<SavedItem>): List<ImportCard> {
+        val ids = items.mapNotNull { it.id }
+        val reclassifying = jobRepository.findActiveReclassify(ids).map { it.savedItemId }.toSet()
+        val lastRequestedAt = jobRepository.findLatestAnalyzeCreatedAt(ids)
+        return items.map { ImportCard.of(it, domains, it.id in reclassifying, lastRequestedAt[it.id]) }
     }
 
     companion object {

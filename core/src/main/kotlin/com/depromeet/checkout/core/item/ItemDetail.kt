@@ -24,7 +24,13 @@ data class ItemDetail(
     val reclassify: ItemReclassifyState,
 ) {
     companion object {
-        fun of(item: SavedItem, domains: RegistrableDomains): ItemDetail {
+        /** [reclassifying] 은 진행 중인 재분류 작업이 있는지, [reclassifyLimitReached] 는 오늘 재분류를 다 썼는지다. */
+        fun of(
+            item: SavedItem,
+            domains: RegistrableDomains,
+            reclassifying: Boolean,
+            reclassifyLimitReached: Boolean,
+        ): ItemDetail {
             val failReason = when (item.processStatus) {
                 // 원인이 기록되지 않은 정리 실패는 일시적 오류로 본다.
                 ProcessStatus.FAILED -> item.failCode ?: ItemFailReason.TEMPORARY
@@ -46,7 +52,12 @@ data class ItemDetail(
                 failReason = failReason,
                 retry = ItemRetryState.of(failReason),
                 linkOnly = isLinkOnly(item.processStatus, item.collectLevel),
-                reclassify = ItemReclassifyState.of(item.processStatus, item.category),
+                reclassify = ItemReclassifyState.of(
+                    item.processStatus,
+                    item.category,
+                    reclassifying,
+                    reclassifyLimitReached,
+                ),
             )
         }
     }

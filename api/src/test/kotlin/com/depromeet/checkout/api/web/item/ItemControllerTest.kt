@@ -10,10 +10,12 @@ import com.depromeet.checkout.core.item.ItemCard
 import com.depromeet.checkout.core.item.ItemCardPage
 import com.depromeet.checkout.core.item.ItemCollectionSummary
 import com.depromeet.checkout.core.item.ItemCursor
+import com.depromeet.checkout.core.item.ItemDailyLimit
 import com.depromeet.checkout.core.item.ItemDetail
 import com.depromeet.checkout.core.item.ItemError
 import com.depromeet.checkout.core.item.ItemFailReason
 import com.depromeet.checkout.core.item.ItemFilter
+import com.depromeet.checkout.core.item.ItemReclassifyResult
 import com.depromeet.checkout.core.item.ItemReclassifyState
 import com.depromeet.checkout.core.item.ItemRetryState
 import com.depromeet.checkout.core.item.ItemService
@@ -357,6 +359,56 @@ class ItemControllerTest {
     }
 
     @Test
+    fun `S-9 재분류를 받아들이면 202 와 재분류 중 · 오늘 재분류 한도를 준다`() {
+        given(itemService.reclassify(42, 55)).willReturn(
+            ItemReclassifyResult(ItemReclassifyState.IN_PROGRESS, ItemDailyLimit(2, 5, RESET_AT)),
+        )
+
+        mockMvc.perform(authorized(post("/api/v1/items/55/reclassify")))
+            .andExpect(status().isAccepted)
+            .andExpect(jsonPath("$.data.reclassify").value("IN_PROGRESS"))
+            .andExpect(jsonPath("$.data.reclassifyLimit.used").value(2))
+            .andExpect(jsonPath("$.data.reclassifyLimit.limit").value(5))
+            .andExpect(jsonPath("$.data.reclassifyLimit.resetAt").value("2026-12-12T15:00:00Z"))
+    }
+
+    @Test
+    fun `S-9 재분류할 수 없는 저장물이면 409 ITEM_RECLASSIFY_NOT_ALLOWED 다`() {
+        given(itemService.reclassify(42, 55)).willThrow(AppException(ItemError.ITEM_RECLASSIFY_NOT_ALLOWED))
+
+        mockMvc.perform(authorized(post("/api/v1/items/55/reclassify")))
+            .andExpect(status().isConflict)
+            .andExpect(jsonPath("$.code").value("ITEM_RECLASSIFY_NOT_ALLOWED"))
+    }
+
+    @Test
+    fun `S-9 오늘 재분류를 다 썼으면 429 ITEM_RECLASSIFY_LIMIT_EXCEEDED 다`() {
+        given(itemService.reclassify(42, 55)).willThrow(AppException(ItemError.ITEM_RECLASSIFY_LIMIT_EXCEEDED))
+
+        mockMvc.perform(authorized(post("/api/v1/items/55/reclassify")))
+            .andExpect(status().isTooManyRequests)
+            .andExpect(jsonPath("$.code").value("ITEM_RECLASSIFY_LIMIT_EXCEEDED"))
+    }
+
+    @Test
+    fun `S-9 외부 AI 전송 동의를 철회했으면 403 AUTH_TERMS_AGREEMENT_REQUIRED 다`() {
+        given(itemService.reclassify(42, 55)).willThrow(AppException(AuthError.AUTH_TERMS_AGREEMENT_REQUIRED))
+
+        mockMvc.perform(authorized(post("/api/v1/items/55/reclassify")))
+            .andExpect(status().isForbidden)
+            .andExpect(jsonPath("$.code").value("AUTH_TERMS_AGREEMENT_REQUIRED"))
+    }
+
+    @Test
+    fun `S-9 내 저장물이 아니면 404 ITEM_NOT_FOUND 다`() {
+        given(itemService.reclassify(42, 55)).willThrow(AppException(ItemError.ITEM_NOT_FOUND))
+
+        mockMvc.perform(authorized(post("/api/v1/items/55/reclassify")))
+            .andExpect(status().isNotFound)
+            .andExpect(jsonPath("$.code").value("ITEM_NOT_FOUND"))
+    }
+
+    @Test
     fun `S-10 저장물을 지우면 204 이고 본문이 없다`() {
         mockMvc.perform(authorized(delete("/api/v1/items/55")))
             .andExpect(status().isNoContent)
@@ -500,5 +552,6 @@ class ItemControllerTest {
 
     companion object {
         private val SAVED_AT = Instant.parse("2026-12-12T03:00:00Z")
+        private val RESET_AT = Instant.parse("2026-12-12T15:00:00Z")
     }
 }

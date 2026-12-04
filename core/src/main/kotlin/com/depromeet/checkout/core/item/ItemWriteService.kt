@@ -62,6 +62,36 @@ class ItemWriteService(
         return ItemSaveOutcome.Saved(checkNotNull(savedItemRepository.findById(itemId)), job.id!!, used + 1)
     }
 
+    /**
+     * S-9 재분류 작업을 만든다. 판정 순서: 약관 동의(403) → 내 저장물(404) → 정리 완료 · 미분류(409) → 이미 재분류 중(409)
+     * → 하루 한도(429). 회원 행을 잠가 같은 회원의 재분류 요청을 차례대로 처리해, 동시에 와도 하루 한도를 넘지 않는다.
+     * 받아들인 요청을 센다. 카테고리를 찾았는지와 관계없다(spec `be/api-import.md` I-4).
+     */
+    @Transactional
+    fun reclassify(memberId: Long, itemId: Long, now: Instant): ItemReclassifyOutcome {
+        requireTermsAgreed(memberId)
+        val item = savedItemRepository.findById(itemId)
+            ?.takeIf { it.memberId == memberId && it.deletedAt == null }
+            ?: throw AppException(ItemError.ITEM_NOT_FOUND, "memberId=$memberId itemId=$itemId")
+        if (!item.canReclassify()) {
+            throw AppException(
+                ItemError.ITEM_RECLASSIFY_NOT_ALLOWED,
+                "itemId=$itemId processStatus=${item.processStatus} category=${item.category}",
+            )
+        }
+        if (jobRepository.findActiveReclassify(listOf(itemId)).isNotEmpty()) {
+            throw AppException(ItemError.ITEM_RECLASSIFY_NOT_ALLOWED, "itemId=$itemId reclassifying")
+        }
+        val used = jobRepository.countReclassifySince(memberId, KoreanDay.start(now)).toInt()
+        if (used >= settings.reclassifyDaily) {
+            throw AppException(ItemError.ITEM_RECLASSIFY_LIMIT_EXCEEDED, "memberId=$memberId used=$used")
+        }
+        // 정리 완료 저장물에 다른 진행 중인 ANALYZE 작업이 있으면(유일 인덱스) 만들지 않는다.
+        val jobId = createAnalyzeJob(itemId, JobReason.CATEGORY_CHANGED, now)
+            ?: throw AppException(ItemError.ITEM_RECLASSIFY_NOT_ALLOWED, "itemId=$itemId analyzing")
+        return ItemReclassifyOutcome(jobId, used + 1)
+    }
+
     /** 필수 약관 동의가 남았거나 외부 AI 전송 동의를 철회한 회원은 외부 AI 로 보내는 저장을 할 수 없다(`Member.canSendToExternalAi`). */
     private fun requireTermsAgreed(memberId: Long) {
         val member = memberRepository.lockById(memberId)
@@ -78,7 +108,7 @@ class ItemWriteService(
 
     /**
      * S-6 메모를 바꾸고 임베딩 작업을 한 트랜잭션으로 등록한다. 만든 작업 ID 를 돌려주고, 대기 중인 임베딩 작업이 이미 있으면 null 이다.
-     * 그 작업이 실행될 때 최신 메모를 읽는다. 정리 실패 저장물도 임베딩 작업만 등록한다(분류는 E4-7 에서 정한다).
+     * 그 작업이 실행될 때 최신 메모를 읽는다. 정리 실패 저장물도 임베딩 작업만 등록하고 분류하지 않는다(PRD OQ-51 이 닫히면 정한다).
      * 검사는 [ItemService.writeMemo] 가 먼저 한다. 그 사이 바뀌어 메모를 바꾸지 못하면 다시 읽어 판단한다.
      * 지워졌으면 404, 정리 상태가 바뀌었으면 409, 그 밖은 같은 메모를 먼저 저장한 요청이 있는 것이라 작업 없이 null 이다.
      */

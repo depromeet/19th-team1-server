@@ -47,4 +47,18 @@ interface ProcessingJobRepository {
      * 상태는 바꾸지 않는다. 오래된 순서로 [limit] 개까지.
      */
     fun findStale(queuedBefore: Instant, runningBefore: Instant, limit: Int): List<ProcessingJob>
+
+    /**
+     * [savedItemIds] 마다 가장 최근에 만든 정리(ANALYZE) 작업의 생성 시각. 끝난 작업도 본다. 정리 작업이 없는 저장물은 빠진다.
+     * 저장 · 다시 정리 · 재분류 · 다시 동의 이어 가기가 모두 정리 작업을 만들므로, 정리를 마지막으로 요청한 시각이다.
+     */
+    fun findLatestAnalyzeCreatedAt(savedItemIds: Collection<Long>): Map<Long, Instant>
+
+    // 재분류(S-9) 작업은 ANALYZE · CATEGORY_CHANGED 다. 이 사유의 작업은 재분류 요청만 만든다.
+
+    /** [savedItemIds] 중 진행 중(PENDING·QUEUED·RUNNING)인 재분류 작업. 저장물마다 많아야 하나다(진행 중인 ANALYZE 는 하나). */
+    fun findActiveReclassify(savedItemIds: Collection<Long>): List<ProcessingJob>
+
+    /** 회원의 저장물에 [since] 이후 만든 재분류 작업 수. 끝난 작업과 지운 저장물의 작업도 센다(하루 재분류 한도). */
+    fun countReclassifySince(memberId: Long, since: Instant): Long
 }

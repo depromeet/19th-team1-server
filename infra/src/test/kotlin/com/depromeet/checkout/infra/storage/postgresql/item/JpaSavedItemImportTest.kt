@@ -1,5 +1,6 @@
 package com.depromeet.checkout.infra.storage.postgresql.item
 
+import com.depromeet.checkout.core.item.AnalysisResult
 import com.depromeet.checkout.core.item.Category
 import com.depromeet.checkout.core.item.CategorySource
 import com.depromeet.checkout.core.item.CollectLevel
@@ -15,6 +16,7 @@ import org.springframework.beans.factory.annotation.Autowired
 import java.sql.Timestamp
 import java.time.Instant
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 /** 가져오기 정리 상태 목록(I-2) · 상태 확인(I-5) 쿼리. 필터 기준, 지우지 않음 · 내 것, 순서 · 이어 받기를 본다. */
 class JpaSavedItemImportTest : StorageTest() {
@@ -57,6 +59,17 @@ class JpaSavedItemImportTest : StorageTest() {
         val items = savedItemRepository.findImportItems(MEMBER, ImportFilter.UNCLASSIFIED, after = null, limit = 50)
 
         assertEquals(listOf(unclassified), items.ids())
+    }
+
+    @Test
+    fun `카테고리를 정하지 못하고 정리가 끝난 저장물은 미분류 목록에 들어간다`() {
+        val id = item(status = ProcessStatus.PENDING)
+
+        finishWithoutCategory(id)
+
+        val items = savedItemRepository.findImportItems(MEMBER, ImportFilter.UNCLASSIFIED, after = null, limit = 50)
+        assertEquals(listOf(id), items.ids())
+        assertNull(items.single().category)
     }
 
     @Test
@@ -152,6 +165,27 @@ class JpaSavedItemImportTest : StorageTest() {
             id,
         )
         return id
+    }
+
+    /** 분석 작업이 LLM 을 부르지 않았을 때처럼 카테고리 없이 결과를 저장하고 정리 완료로 둔다. */
+    private fun finishWithoutCategory(id: Long) {
+        savedItemRepository.saveAnalysisResult(
+            id = id,
+            expectedVersion = 0,
+            result = AnalysisResult(
+                title = null,
+                ogImageUrl = null,
+                platform = Platform.OTHER,
+                collectLevel = CollectLevel.LINK_MEMO,
+                category = null,
+                categorySource = null,
+                summary = null,
+                categoryData = null,
+                promptVersion = "none",
+            ),
+            now = NOW,
+        )
+        savedItemRepository.updateProcessStatus(id, ProcessStatus.DONE, null, NOW)
     }
 
     private fun classify(id: Long) {

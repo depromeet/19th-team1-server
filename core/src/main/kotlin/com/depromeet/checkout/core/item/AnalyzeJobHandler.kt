@@ -50,18 +50,21 @@ class AnalyzeJobHandler(
 
         val fetched = fetch(item)
         val analysis = analyze(job, item, fetched)
+        // 사용자가 고른 카테고리는 덮지 않는다. 분석기를 부르지 않았으면(카테고리를 못 찾음) 지금 카테고리를 그대로 둔다.
+        val found = analysis?.takeIf { item.categorySource != CategorySource.USER }
         val result = AnalysisResult(
             title = (fetched.title ?: item.title)?.take(SavedItem.TITLE_MAX),
             ogImageUrl = fetched.ogImageUrl?.takeIf { it.length <= SavedItem.OG_IMAGE_URL_MAX } ?: item.ogImageUrl,
             platform = fetched.platform,
             collectLevel = fetched.collectLevel,
-            category = if (item.categorySource == CategorySource.USER) item.category else analysis.category,
-            categorySource = if (item.categorySource == CategorySource.USER) CategorySource.USER else CategorySource.AI,
-            summary = analysis.summary,
-            categoryData = if (item.categorySource == CategorySource.USER) null else analysis.categoryData,
-            promptVersion = analysis.promptVersion,
+            category = found?.category ?: item.category,
+            categorySource = if (found != null) CategorySource.AI else item.categorySource,
+            summary = analysis?.summary,
+            categoryData = if (found != null) found.categoryData else item.categoryData,
+            promptVersion = analysis?.promptVersion ?: NO_LLM_VERSION,
         )
-        val keywords = analysis.keywords.map { it.take(SavedItemKeyword.KEYWORD_MAX) }.filter { it.isNotBlank() }
+        val keywords =
+            analysis?.keywords.orEmpty().map { it.take(SavedItemKeyword.KEYWORD_MAX) }.filter { it.isNotBlank() }
 
         return JobResult {
             val now = clock.instant()
@@ -98,19 +101,14 @@ class AnalyzeJobHandler(
         return fetched
     }
 
-    /** 수집한 텍스트가 없으면 메모로만 분석하고 요약은 비운다. 메모도 없으면 LLM 을 부르지 않고 기타로 둔다. */
-    private fun analyze(job: ProcessingJob, item: SavedItem, fetched: FetchedLink): ItemAnalysis {
+    /**
+     * 수집한 텍스트가 없으면 메모로만 분석하고 요약은 비운다. 메모도 없으면 LLM 을 부르지 않고 null 이다.
+     * 그러면 카테고리를 정할 재료가 없어 미분류로 둔다(spec `be/api-collection.md` S-3 `reclassify`, '링크만'은 미분류).
+     */
+    private fun analyze(job: ProcessingJob, item: SavedItem, fetched: FetchedLink): ItemAnalysis? {
         val hasText =
             fetched.miss == null && listOf(fetched.title, fetched.description, fetched.body).any { !it.isNullOrBlank() }
-        if (!hasText && item.memo.isNullOrBlank()) {
-            return ItemAnalysis(
-                Category.ETC,
-                summary = null,
-                keywords = emptyList(),
-                categoryData = null,
-                NO_LLM_VERSION,
-            )
-        }
+        if (!hasText && item.memo.isNullOrBlank()) return null
         val request = AnalysisRequest(
             memberId = item.memberId,
             processingJobId = job.id!!,

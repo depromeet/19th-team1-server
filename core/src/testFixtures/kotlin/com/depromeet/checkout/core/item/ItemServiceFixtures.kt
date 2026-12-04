@@ -22,7 +22,7 @@ import java.time.Instant
 fun itemService(
     items: FakeSavedItemRepository = FakeSavedItemRepository(),
     members: FakeMemberRepository = FakeMemberRepository(),
-    jobs: FakeProcessingJobRepository = FakeProcessingJobRepository(),
+    jobs: FakeProcessingJobRepository = FakeProcessingJobRepository { items.findById(it)?.memberId },
     queue: FakeJobQueue = FakeJobQueue(),
     settings: ItemLimitSettings = ItemLimitSettings(saveDaily = 20, retryDaily = 5, reclassifyDaily = 5),
     domains: RegistrableDomains = FakeRegistrableDomains(),
@@ -49,6 +49,7 @@ fun itemService(
         items,
         ItemWriteService(members, items, jobs, settings),
         jobService,
+        jobs,
         settings,
         domains,
         members,

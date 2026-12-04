@@ -369,22 +369,30 @@ class ItemServiceTest {
     }
 
     @Test
-    fun `정리가 끝나지 않았거나 실패한 저장물도 원문을 열고 북마크하고 조회 기록을 남긴다`() {
-        val ids = listOf(ProcessStatus.PENDING, ProcessStatus.PROCESSING, ProcessStatus.FAILED)
-            .mapIndexed { index, status -> put(savedAt = BASE.plusSeconds(index.toLong()), status = status) }
+    fun `정리가 끝나지 않았거나 실패한 저장물도 원문을 열면 확인으로 바뀐다`() {
+        val ids = unfinishedItems()
 
-        ids.forEach {
-            service.open(MEMBER, it, EntryPath.DETAIL)
-            service.bookmark(MEMBER, it)
-            service.view(MEMBER, it, EntryPath.COLLECTION)
-        }
+        ids.forEach { service.open(MEMBER, it, EntryPath.DETAIL) }
 
-        ids.forEach {
-            val item = assertNotNull(repository.findById(it))
-            assertEquals(NOW, item.confirmedAt)
-            assertEquals(NOW, item.bookmarkedAt)
-        }
-        assertEquals(6, events.all().size)
+        assertEquals(ids.map { NOW }, ids.map { repository.findById(it)?.confirmedAt })
+    }
+
+    @Test
+    fun `정리가 끝나지 않았거나 실패한 저장물도 북마크를 켠다`() {
+        val ids = unfinishedItems()
+
+        ids.forEach { service.bookmark(MEMBER, it) }
+
+        assertEquals(ids.map { NOW }, ids.map { repository.findById(it)?.bookmarkedAt })
+    }
+
+    @Test
+    fun `정리가 끝나지 않았거나 실패한 저장물도 조회 기록을 남긴다`() {
+        val ids = unfinishedItems()
+
+        ids.forEach { service.view(MEMBER, it, EntryPath.COLLECTION) }
+
+        assertEquals(ids.map { viewed(EntryPath.COLLECTION) }, events.all())
     }
 
     @Test
@@ -461,6 +469,10 @@ class ItemServiceTest {
 
     private fun viewed(entryPath: EntryPath) =
         BehaviorEvent(BehaviorEventName.ITEM_VIEWED, MEMBER, mapOf("entryPath" to entryPath.name), NOW)
+
+    private fun unfinishedItems(): List<Long> =
+        listOf(ProcessStatus.PENDING, ProcessStatus.PROCESSING, ProcessStatus.FAILED)
+            .mapIndexed { index, status -> put(savedAt = BASE.plusSeconds(index.toLong()), status = status) }
 
     private fun put(
         memberId: Long = MEMBER,

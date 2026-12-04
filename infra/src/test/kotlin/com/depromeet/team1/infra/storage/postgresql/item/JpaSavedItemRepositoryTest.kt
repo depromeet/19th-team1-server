@@ -248,6 +248,93 @@ class JpaSavedItemRepositoryTest : StorageTest() {
     }
 
     @Test
+    fun `확인하면 확인 시각만 채우고 version 과 수정 시각은 그대로다`() {
+        val id = savedItemRepository.insert(newItem()).id
+
+        val updated = savedItemRepository.confirm(id, NOW.plusSeconds(10))
+
+        val found = assertNotNull(savedItemRepository.findById(id))
+        assertEquals(1, updated)
+        assertEquals(NOW.plusSeconds(10), found.confirmedAt)
+        assertEquals(0, found.version)
+        assertEquals(NOW, found.updatedAt)
+    }
+
+    @Test
+    fun `이미 확인한 저장물은 처음 확인 시각을 그대로 둔다`() {
+        val id = savedItemRepository.insert(newItem()).id
+        savedItemRepository.confirm(id, NOW.plusSeconds(10))
+
+        val updated = savedItemRepository.confirm(id, NOW.plusSeconds(20))
+
+        assertEquals(0, updated)
+        assertEquals(NOW.plusSeconds(10), savedItemRepository.findById(id)?.confirmedAt)
+    }
+
+    @Test
+    fun `북마크를 켜면 북마크 시각만 채우고 version 과 수정 시각은 그대로다`() {
+        val id = savedItemRepository.insert(newItem()).id
+
+        val updated = savedItemRepository.bookmark(id, NOW.plusSeconds(10))
+
+        val found = assertNotNull(savedItemRepository.findById(id))
+        assertEquals(1, updated)
+        assertEquals(NOW.plusSeconds(10), found.bookmarkedAt)
+        assertEquals(0, found.version)
+        assertEquals(NOW, found.updatedAt)
+    }
+
+    @Test
+    fun `이미 켠 북마크를 다시 켜면 처음 북마크 시각을 그대로 둔다`() {
+        val id = savedItemRepository.insert(newItem()).id
+        savedItemRepository.bookmark(id, NOW.plusSeconds(10))
+
+        val updated = savedItemRepository.bookmark(id, NOW.plusSeconds(20))
+
+        assertEquals(0, updated)
+        assertEquals(NOW.plusSeconds(10), savedItemRepository.findById(id)?.bookmarkedAt)
+    }
+
+    @Test
+    fun `북마크를 끄면 북마크 시각만 비우고 version 과 수정 시각은 그대로다`() {
+        val id = savedItemRepository.insert(newItem()).id
+        savedItemRepository.bookmark(id, NOW.plusSeconds(10))
+
+        val updated = savedItemRepository.unbookmark(id)
+
+        val found = assertNotNull(savedItemRepository.findById(id))
+        assertEquals(1, updated)
+        assertNull(found.bookmarkedAt)
+        assertEquals(0, found.version)
+        assertEquals(NOW, found.updatedAt)
+    }
+
+    @Test
+    fun `꺼진 북마크를 다시 끄면 바꾸지 않는다`() {
+        val id = savedItemRepository.insert(newItem()).id
+
+        val updated = savedItemRepository.unbookmark(id)
+
+        assertEquals(0, updated)
+        assertNull(savedItemRepository.findById(id)?.bookmarkedAt)
+    }
+
+    @Test
+    fun `지운 저장물은 확인하거나 북마크를 바꾸지 않는다`() {
+        val id = savedItemRepository.insert(newItem()).id
+        jdbcTemplate.update("update saved_item set deleted_at = ? where id = ?", Timestamp.from(NOW), id)
+
+        val confirmed = savedItemRepository.confirm(id, NOW.plusSeconds(10))
+        val bookmarked = savedItemRepository.bookmark(id, NOW.plusSeconds(10))
+
+        val found = assertNotNull(savedItemRepository.findById(id))
+        assertEquals(0, confirmed)
+        assertEquals(0, bookmarked)
+        assertNull(found.confirmedAt)
+        assertNull(found.bookmarkedAt)
+    }
+
+    @Test
     fun `같은 링크를 찾을 때 지운 저장물과 다른 회원의 저장물은 보지 않는다`() {
         val deleted = savedItemRepository.insert(newItem()).id
         jdbcTemplate.update("update saved_item set deleted_at = now() where id = ?", deleted)

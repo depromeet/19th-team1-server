@@ -7,6 +7,8 @@ import com.depromeet.team1.core.job.JobCompletionService
 import com.depromeet.team1.core.job.ProcessingJobService
 import com.depromeet.team1.core.job.ProcessingJobSettings
 import com.depromeet.team1.core.member.FakeMemberRepository
+import com.depromeet.team1.core.metric.BehaviorEventService
+import com.depromeet.team1.core.metric.FakeBehaviorEventRepository
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -19,6 +21,7 @@ fun itemService(
     queue: FakeJobQueue = FakeJobQueue(),
     settings: ItemLimitSettings = ItemLimitSettings(saveDaily = 20, retryDaily = 5, reclassifyDaily = 5),
     domains: RegistrableDomains = FakeRegistrableDomains(),
+    behaviorEvents: FakeBehaviorEventRepository = FakeBehaviorEventRepository(),
     clock: Clock = FixedClock(Instant.parse("2026-12-12T03:00:00Z")),
 ): ItemService {
     val jobService = ProcessingJobService(
@@ -41,6 +44,7 @@ fun itemService(
         settings,
         domains,
         members,
+        BehaviorEventService(behaviorEvents, clock),
         clock,
     )
 }

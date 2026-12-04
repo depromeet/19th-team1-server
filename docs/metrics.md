@@ -18,18 +18,18 @@
 | --- | --- | --- |
 | 1. 방문 (핵심) | 일·주간 방문자 수. 주간 재방문율: 이번 주 방문자 중 지난주에도 방문한 비율 | `user_active` |
 | 2. 저장물을 어디서 꺼내 보는지 | 경로별(대시보드, 컬렉션 목록, 채팅, 가져오기 상세) 저장물 열람 수와 비율, 원본 링크로 이동한 비율 | `item_viewed`, `item_original_opened` |
-| 3. 채팅으로 활용하는지 | 방문자당 질문 수, 결과 없음 비율(`resultCount` = 0), 결과에서 저장물을 연 비율: `entryPath`가 `CHAT`인 `item_viewed` 수 ÷ `resultCount`가 1 이상인 `chat_question_sent` 수 | `chat_question_sent`, `item_viewed` |
+| 3. 채팅으로 활용하는지 | 방문자당 질문 수, 결과 없음 비율(`resultCount` = 0), 결과에서 저장물을 연 비율: `entryPath`가 `CHAT`인 `item_original_opened` 수 ÷ `resultCount`가 1 이상인 `chat_question_sent` 수. 채팅에서 저장물을 누르면 상세를 거치지 않고 원문이 열린다 | `chat_question_sent`, `item_original_opened` |
 
 ## 3. 이벤트
 
 - **서버**: 서버가 API를 처리하면서 알 수 있는 이벤트다. 서버가 기록한다.
-- **화면**: 웹만 알 수 있는 이벤트다. 받는 방법은 5절에 있다.
+- **화면**: 웹만 알 수 있는 이벤트다. 지금은 없고, 생기면 5절의 방법으로 받는다.
 
 | 이벤트 | 언제 기록 | 속성 (공통 속성 외) | 기록 위치 |
 | --- | --- | --- | --- |
 | `user_active` | 사용자의 KST 날짜별 첫 인증 요청 | 없음 | 서버 |
-| `item_viewed` | 저장물 상세를 조회했을 때 | `entryPath` | 서버 (`entryPath`는 웹이 상세 조회 요청에 담아 보낸다) |
-| `item_original_opened` | 원본 링크로 이동했을 때 | `entryPath` | 화면 |
+| `item_viewed` | 저장물 상세에 들어왔을 때. 웹이 조회 기록 API(S-11)를 부른다 | `entryPath` | 서버 |
+| `item_original_opened` | 원본 링크로 이동했을 때. 웹이 원문 열기 API(S-4)를 부른다 | `entryPath` | 서버 |
 | `chat_question_sent` | 채팅 답변이 완료(`DONE`)로 저장됐을 때. 관련 저장물 없음 답변도 남기고, 실패한 답변은 남기지 않는다 | `resultCount` | 서버 |
 
 ### 공통 속성
@@ -44,7 +44,7 @@
 
 | 속성 | 값 |
 | --- | --- |
-| `entryPath` | `DASHBOARD`(대시보드), `COLLECTION`(컬렉션 목록), `CHAT`(채팅 결과), `IMPORT_DETAIL`(가져오기 상세), `DETAIL`(상세 화면, `item_original_opened`에만) |
+| `entryPath` | `item_viewed`: `DASHBOARD`(대시보드), `COLLECTION`(컬렉션 목록), `IMPORT_DETAIL`(가져오기 상세). `item_original_opened`: `DETAIL`(상세 화면), `CHAT`(채팅 결과). 이벤트에 맞지 않거나 모르는 값이면 기록하지 않는다. 값 목록은 PRD OQ-07이 닫히면 맞춘다 |
 | `resultCount` | 답변에 보여 준 관련 저장물 수 (0~5) |
 
 ## 4. 이벤트로 남기지 않는 분석
@@ -53,17 +53,17 @@ DB 테이블에 이미 남는 것은 이벤트를 만들지 않고, 필요할 �
 
 ## 5. 화면 이벤트를 받는 방법
 
-`item_original_opened`는 웹만 안다. 웹팀과 정한 방법은 **A안: 웹이 서버의 이벤트 수집 API로 보낸다**. 수집 API는 E8-2에서 만든다.
+지금은 화면 이벤트가 없다. `item_original_opened`는 원문 열기 API(S-4)를 받은 서버가 남긴다. 웹은 원문을 새 탭으로 연 뒤 S-4를 keepalive 요청으로 보낸다. 페이지를 떠나도 요청이 끊기지 않게 하기 위해서다.
+
+화면에서만 알 수 있는 이벤트가 생기면 웹팀과 정한 **A안: 웹이 서버의 이벤트 수집 API로 보낸다**를 따른다. 수집 API는 E8-2에서 만든다.
 
 - 모든 이벤트가 한 저장소에 모여 SQL 하나로 집계한다.
 - `userId`는 서버가 인증 정보로 채운다. 웹은 식별자를 다루지 않는다.
 - 외부 분석 도구로 나가는 데이터가 없다.
-- 원문 열기 이벤트는 웹이 원문을 새 탭으로 연 뒤 keepalive 요청으로 보낸다. 페이지를 떠나도 요청이 끊기지 않게 하기 위해서다.
 
 ## 6. 남은 결정
 
 | # | 결정 | 정하는 곳 |
 | --- | --- | --- |
-| 2 | `entryPath`를 상세 조회에 담는 방식 | 서버 + 웹 |
 | 3 | 이벤트 보관 기간 | 팀. [plan/scope.md](plan/scope.md) 결정 대기 11과 함께 |
 | 4 | 팀원·테스트 계정을 집계에서 빼는 방법 | E8-2 |

@@ -17,6 +17,8 @@ import java.time.Clock
  * ANALYZE 작업: 링크 수집 → LLM 분석 → 결과 · 주제어 저장과 EMBED 작업 등록. 외부 호출은 [handle] 에서 트랜잭션 밖으로 하고,
  * 저장은 [JobResult] 로 돌려줘 작업 완료와 한 트랜잭션에서 한다.
  *
+ * 재분류(CATEGORY_CHANGED)는 실행할 때 저장물이 아직 재분류 대상([SavedItem.canReclassify])일 때만 분석한다.
+ *
  * 처음 정리 · 다시 정리(INITIAL · RETRY)만 저장물의 화면 상태를 바꾼다. 정리 완료(DONE)는 벡터를 저장할 때 바꾼다([EmbedJobHandler]).
  *
  * 외부 AI 로 보낼 수 없는 회원([MemberConsentService.canSendToExternalAi])이면 수집 · 분석 없이 작업만 끝낸다. 시작할 때 정리 중으로
@@ -52,6 +54,12 @@ class AnalyzeJobHandler(
         // 정리 완료는 이어지는 벡터 작업이 정리 중인 저장물에만 하고, 다시 동의할 때의 이어 가기는 이 작업이 실행 중이라 넣지 못한다.
         if (job.changesScreenStatus() && item.processStatus != ProcessStatus.PROCESSING) {
             itemRepository.updateProcessStatus(item.id!!, ProcessStatus.PROCESSING, null, clock.instant())
+        }
+        // 재분류 중에 카테고리를 직접 고르면 고른 값을 따르고 재분류 결과는 버린다(PRD PROCESS-02). 결과를 저장할 때 version 이
+        // 어긋나 다시 실행되는 때도 여기서 끝난다.
+        if (job.reason == JobReason.CATEGORY_CHANGED && !item.canReclassify()) {
+            log.info("재분류할 저장물이 아니게 되어 건너뛴다: jobId={}, savedItemId={}", job.id, item.id)
+            return JobResult.NOTHING
         }
 
         val fetched = fetch(item)

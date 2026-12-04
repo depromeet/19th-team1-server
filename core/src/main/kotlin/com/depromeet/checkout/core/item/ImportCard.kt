@@ -44,15 +44,17 @@ data class ImportCard(
 ) {
     companion object {
         /**
-         * [reclassifying] 은 진행 중인 재분류 작업이 있는지, [lastRequestedAt] 은 가장 최근 정리 작업을 만든 시각이다.
+         * [reclassifyJobActive] 는 진행 중인 재분류 작업이 있는지, [lastRequestedAt] 은 가장 최근 정리 작업을 만든 시각이다.
          * 정리 작업이 없으면 null 이고 저장한 시각을 쓴다.
          */
         fun of(
             item: SavedItem,
             domains: RegistrableDomains,
-            reclassifying: Boolean,
+            reclassifyJobActive: Boolean,
             lastRequestedAt: Instant?,
         ): ImportCard {
+            // 재분류 중에 카테고리를 직접 고르면 작업이 남아 있어도 재분류 중이 아니다. S-3 `reclassify` 가 HIDDEN 인 것과 맞춘다.
+            val reclassifying = reclassifyJobActive && item.canReclassify()
             val chip = ImportChip.of(item.processStatus, reclassifying)
             val failReason = item.failCode.takeIf { chip == ImportChip.FAILED }
             return ImportCard(

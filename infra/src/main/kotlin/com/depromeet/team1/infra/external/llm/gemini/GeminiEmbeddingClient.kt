@@ -1,0 +1,105 @@
+package com.depromeet.team1.infra.external.llm.gemini
+
+import com.depromeet.team1.core.common.error.AppException
+import com.depromeet.team1.core.llm.EmbeddingClient
+import com.depromeet.team1.core.llm.EmbeddingRequest
+import com.depromeet.team1.core.llm.EmbeddingResponse
+import com.depromeet.team1.core.llm.EmbeddingTask
+import com.depromeet.team1.core.llm.LlmError
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+import org.slf4j.LoggerFactory
+import org.springframework.http.HttpStatus
+import org.springframework.http.MediaType
+import org.springframework.http.client.JdkClientHttpRequestFactory
+import org.springframework.web.client.RestClient
+import org.springframework.web.client.RestClientException
+import org.springframework.web.client.RestClientResponseException
+import java.net.http.HttpClient
+
+/**
+ * Gemini API(embedContent) 임베딩. `gemini-embedding-2` 는 `taskType` 대신 문장 앞 접두어로 용도를 알린다
+ * (저장물 `title: … | text: …`, 질문 `task: search result | query: …`). 형식은 실험(docs/llm-evaluation.md 9절)과 같다.
+ *
+ * 받은 벡터 차원이 설정과 다르면 실패로 본다. 응답에 토큰 수(`usageMetadata.promptTokenCount`)가 없으면 0 으로 돌려준다.
+ * 보낸 문장과 응답 원문은 로그 · 예외 메시지에 남기지 않는다.
+ */
+class GeminiEmbeddingClient(private val properties: GeminiProperties) : EmbeddingClient {
+    private val restClient: RestClient = RestClient.builder()
+        .requestFactory(
+            JdkClientHttpRequestFactory(
+                HttpClient.newBuilder().connectTimeout(properties.connectTimeout).build(),
+            ).apply { setReadTimeout(properties.readTimeout) },
+        )
+        .build()
+
+    override fun embed(request: EmbeddingRequest): EmbeddingResponse {
+        if (!properties.isConfigured()) throw unavailable("키 없음")
+        val response = call {
+            restClient.post()
+                .uri("${properties.baseUrl}/v1beta/models/{model}:embedContent", properties.embeddingModel)
+                .header(API_KEY_HEADER, properties.apiKey)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(
+                    EmbedRequest(
+                        content = EmbedContent(listOf(EmbedPart(textOf(request)))),
+                        outputDimensionality = properties.embeddingDimension,
+                    ),
+                )
+                .retrieve()
+                .body(EmbedResponse::class.java)
+        } ?: throw unavailable("빈 응답")
+        val values = response.embedding?.values ?: throw unavailable("벡터 없음")
+        if (values.size != properties.embeddingDimension) throw unavailable("차원 다름 size=${values.size}")
+        return EmbeddingResponse(
+            vector = FloatArray(values.size) { values[it] },
+            model = properties.embeddingModel,
+            inputTokens = response.usageMetadata?.promptTokenCount ?: 0,
+        )
+    }
+
+    private fun textOf(request: EmbeddingRequest): String = when (request.task) {
+        EmbeddingTask.DOCUMENT -> "title: ${request.title?.takeIf {
+            it.isNotBlank()
+        } ?: "none"} | text: ${request.text}"
+        EmbeddingTask.QUERY -> "task: search result | query: ${request.text}"
+    }
+
+    /** 원인 예외는 붙이지 않는다. 원인의 메시지에 Gemini 응답 본문이 들어 있다([GeminiLlmClient] 와 같은 이유). */
+    private fun <T> call(block: () -> T): T = try {
+        block()
+    } catch (e: RestClientResponseException) {
+        val status = e.statusCode.value()
+        if (status == HttpStatus.TOO_MANY_REQUESTS.value()) {
+            log.warn("Gemini 임베딩 호출 한도 초과: status={}", status)
+            throw AppException(LlmError.LLM_RATE_LIMITED, "gemini embed status=$status")
+        }
+        throw unavailable("status=$status ${e.javaClass.simpleName}")
+    } catch (e: RestClientException) {
+        throw unavailable(e.javaClass.simpleName)
+    }
+
+    private fun unavailable(reason: String): AppException {
+        log.warn("Gemini 임베딩 호출 실패: {}", reason)
+        return AppException(LlmError.LLM_UNAVAILABLE, "gemini embed $reason")
+    }
+
+    companion object {
+        private const val API_KEY_HEADER = "x-goog-api-key"
+        private val log = LoggerFactory.getLogger(GeminiEmbeddingClient::class.java)
+    }
+}
+
+private data class EmbedRequest(val content: EmbedContent, val outputDimensionality: Int)
+
+private data class EmbedContent(val parts: List<EmbedPart>)
+
+private data class EmbedPart(val text: String)
+
+@JsonIgnoreProperties(ignoreUnknown = true)
+private data class EmbedResponse(val embedding: EmbedValues?, val usageMetadata: EmbedUsage?)
+
+@JsonIgnoreProperties(ignoreUnknown = true)
+private data class EmbedValues(val values: List<Float>?)
+
+@JsonIgnoreProperties(ignoreUnknown = true)
+private data class EmbedUsage(val promptTokenCount: Int?)

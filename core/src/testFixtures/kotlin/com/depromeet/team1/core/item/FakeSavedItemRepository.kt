@@ -81,6 +81,11 @@ class FakeSavedItemRepository : SavedItemRepository {
 
     override fun findEmbedding(savedItemId: Long): SavedItemEmbedding? = embeddings[savedItemId]
 
+    override fun findEmbeddings(memberId: Long): List<SavedItemEmbedding> = embeddings.values.filter {
+        it.memberId == memberId &&
+            items[it.savedItemId]?.let { item -> item.memberId == memberId && item.deletedAt == null } == true
+    }
+
     override fun findCollectionSummary(memberId: Long, recentLimit: Int, unconfirmedLimit: Int): ItemCollectionSummary =
         ItemCollectionSummary(
             totalCount = countCards(memberId, ItemFilter.ALL),

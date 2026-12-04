@@ -10,6 +10,7 @@ import com.depromeet.team1.core.chat.FakeChatMessageRepository
 import com.depromeet.team1.core.chat.FakeChatRepository
 import com.depromeet.team1.core.common.FixedClock
 import com.depromeet.team1.core.common.awaitUntil
+import com.depromeet.team1.core.item.itemService
 import com.depromeet.team1.core.job.FakeJobQueue
 import com.depromeet.team1.core.job.FakeProcessingJobRepository
 import com.depromeet.team1.core.job.JobReason
@@ -59,7 +60,14 @@ class WorkerSwitchTest {
     )
     private val chatRepository = FakeChatRepository()
     private val chatMessageRepository = FakeChatMessageRepository(chatRepository, clock)
-    private val chatAnswerService = ChatAnswerService(chatRepository, chatMessageRepository, FakeChatAnswerer(), clock)
+    private val chatAnswerService = ChatAnswerService(
+        chatRepository,
+        chatMessageRepository,
+        itemService(clock = clock),
+        FakeChatAnswerer(),
+        authService,
+        clock,
+    )
 
     @Test
     fun `WORKER_ENABLED 가 false 여도 채팅 답변 실행기는 뜬다`() {

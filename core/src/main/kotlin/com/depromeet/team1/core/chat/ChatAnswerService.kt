@@ -1,5 +1,10 @@
 package com.depromeet.team1.core.chat
 
+import com.depromeet.team1.core.common.error.AppException
+import com.depromeet.team1.core.item.ItemService
+import com.depromeet.team1.core.llm.LlmError
+import com.depromeet.team1.core.member.AuthError
+import com.depromeet.team1.core.member.AuthService
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import java.time.Clock
@@ -9,12 +14,18 @@ import java.time.Clock
  * [ChatService] 가 실행기를 부르고 실행기가 이 서비스를 불러, 한 클래스에 두면 서로를 의존하기 때문이다.
  *
  * 답변기 호출은 트랜잭션 밖에서 하고, 결과는 시도 번호가 맞을 때만 저장한다(저장소의 조건부 UPDATE).
+ *
+ * 답변 만들기: 질문 벡터로 내 저장물을 찾고([ItemService.searchRelated]), 기준값을 넘는 것이 없으면 LLM 을 부르지 않고
+ * 관련 저장물 없음으로 답한다. 있으면 찾은 저장물만 답변기에 주고, 관련 저장물은 최대 [ChatAnswer.MAX_SOURCES] 개다.
+ * 외부 AI 로 보낼 수 없는 회원([AuthService.canSendToExternalAi])이면 질문 벡터 · 답변기를 부르지 않고 ERROR 로 끝낸다.
  */
 @Service
 class ChatAnswerService(
     private val chatRepository: ChatRepository,
     private val messageRepository: ChatMessageRepository,
+    private val itemService: ItemService,
     private val answerer: ChatAnswerer,
+    private val authService: AuthService,
     private val clock: Clock,
 ) {
     /** 시도 번호가 지났으면 아무것도 하지 않고, 저장할 때 차례가 지났으면(30초 실패, 다시 묻기) 결과를 버린다. */
@@ -27,11 +38,22 @@ class ChatAnswerService(
         val question = messageRepository.findPage(message.chatId, messageId, 1).single()
 
         val answer = try {
-            answerer.answer(memberId, question.content)
+            answer(memberId, messageId, question.content)
         } catch (e: Exception) {
+            val failCode = if ((e as? AppException)?.errorCode == LlmError.LLM_LIMIT_EXCEEDED) {
+                ChatMessageFailCode.LIMIT_EXCEEDED
+            } else {
+                ChatMessageFailCode.ERROR
+            }
             // 예외 메시지에 질문이 들어 있을 수 있어 종류만 남긴다.
-            log.warn("답변을 만들지 못했다: messageId={}, attempt={}, cause={}", messageId, attempt, e.javaClass.simpleName)
-            messageRepository.fail(messageId, attempt, ChatMessageFailCode.ERROR, clock.instant())
+            log.warn(
+                "답변을 만들지 못했다: messageId={}, attempt={}, failCode={}, cause={}",
+                messageId,
+                attempt,
+                failCode,
+                (e as? AppException)?.errorCode ?: e.javaClass.simpleName,
+            )
+            messageRepository.fail(messageId, attempt, failCode, clock.instant())
             return
         }
         if (!messageRepository.complete(
@@ -44,6 +66,14 @@ class ChatAnswerService(
         ) {
             log.info("차례가 지난 답변이라 결과를 버린다: messageId={}, attempt={}", messageId, attempt)
         }
+    }
+
+    private fun answer(memberId: Long, messageId: Long, question: String): ChatAnswer {
+        if (!authService.canSendToExternalAi(memberId)) throw AppException(AuthError.AUTH_TERMS_AGREEMENT_REQUIRED)
+        val hits = itemService.searchRelated(memberId, question, messageId, ChatAnswer.MAX_SOURCES)
+        if (hits.isEmpty()) return ChatAnswer.notFound()
+        val draft = answerer.answer(ChatAnswerRequest(memberId, messageId, question, hits.map { ChatCandidate.of(it) }))
+        return ChatAnswer.compose(hits.map { it.item.id!! }, draft)
     }
 
     /** 30초 넘게 만드는 중인 답변을 ERROR 로 끝낸다. 끝낸 수를 돌려준다. */

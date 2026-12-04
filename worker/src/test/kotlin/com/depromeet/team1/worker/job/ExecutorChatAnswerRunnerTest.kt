@@ -1,7 +1,8 @@
 package com.depromeet.team1.worker.job
 
 import com.depromeet.team1.core.chat.Chat
-import com.depromeet.team1.core.chat.ChatAnswer
+import com.depromeet.team1.core.chat.ChatAnswerDraft
+import com.depromeet.team1.core.chat.ChatAnswerRequest
 import com.depromeet.team1.core.chat.ChatAnswerService
 import com.depromeet.team1.core.chat.ChatAnswerer
 import com.depromeet.team1.core.chat.ChatMessage
@@ -10,6 +11,13 @@ import com.depromeet.team1.core.chat.FakeChatMessageRepository
 import com.depromeet.team1.core.chat.FakeChatRepository
 import com.depromeet.team1.core.common.FixedClock
 import com.depromeet.team1.core.common.awaitUntil
+import com.depromeet.team1.core.item.FakeSavedItemRepository
+import com.depromeet.team1.core.item.SavedItemEmbedding
+import com.depromeet.team1.core.item.itemService
+import com.depromeet.team1.core.item.savedItem
+import com.depromeet.team1.core.member.FakeMemberRepository
+import com.depromeet.team1.core.member.agreedMember
+import com.depromeet.team1.core.member.authService
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import java.time.Duration
@@ -27,14 +35,31 @@ class ExecutorChatAnswerRunnerTest {
     private val release = CountDownLatch(1)
     private val asked = CopyOnWriteArrayList<String>()
     private val blockingAnswerer = object : ChatAnswerer {
-        override fun answer(memberId: Long, question: String): ChatAnswer {
-            asked += question
+        override fun answer(request: ChatAnswerRequest): ChatAnswerDraft {
+            asked += request.question
             release.await(5, TimeUnit.SECONDS)
-            return ChatAnswer("답변", emptyList())
+            return ChatAnswerDraft("답변", request.candidates.map { it.savedItemId })
+        }
+    }
+
+    // 답변기까지 가도록 회원마다 검색에 걸리는 저장물을 하나씩 둔다.
+    private val items = FakeSavedItemRepository().apply {
+        listOf(1L, 2L).forEach { memberId ->
+            val item = put(savedItem(memberId = memberId, summary = "요약"))
+            saveEmbedding(
+                SavedItemEmbedding(item.id!!, memberId, floatArrayOf(1f, 0f, 0f), "fake-embedding", 0, clock.instant()),
+            )
         }
     }
     private val runner = ExecutorChatAnswerRunner(
-        ChatAnswerService(chatRepository, messageRepository, blockingAnswerer, clock),
+        ChatAnswerService(
+            chatRepository,
+            messageRepository,
+            itemService(items = items, clock = clock),
+            blockingAnswerer,
+            authService(FakeMemberRepository().apply { listOf(1L, 2L).forEach { save(agreedMember(id = it)) } }, clock),
+            clock,
+        ),
         concurrency = 1,
         executor = Executors.newVirtualThreadPerTaskExecutor(),
     )

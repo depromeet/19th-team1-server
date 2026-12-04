@@ -283,6 +283,19 @@ interface SavedItemEmbeddingJpaRepository : JpaRepository<SavedItemEmbeddingJpaE
         @Param("createdAt") createdAt: Instant,
     ): Int
 
+    /** 채팅 검색 대상. 회원이 같고 지우지 않은 저장물의 임베딩만. 저장물 행의 회원도 다시 확인한다. */
+    @Query(
+        """
+        select e from SavedItemEmbeddingJpaEntity e
+        where e.memberId = :memberId
+          and exists (
+            select 1 from SavedItemJpaEntity s
+            where s.id = e.savedItemId and s.memberId = :memberId and s.deletedAt is null
+          )
+        """,
+    )
+    fun findSearchable(@Param("memberId") memberId: Long): List<SavedItemEmbeddingJpaEntity>
+
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("delete from SavedItemEmbeddingJpaEntity e where e.savedItemId = :savedItemId")
     fun deleteBySavedItemId(@Param("savedItemId") savedItemId: Long): Int

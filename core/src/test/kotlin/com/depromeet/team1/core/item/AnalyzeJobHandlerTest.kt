@@ -1,0 +1,310 @@
+package com.depromeet.team1.core.item
+
+import com.depromeet.team1.core.common.FixedClock
+import com.depromeet.team1.core.common.error.AppException
+import com.depromeet.team1.core.job.FakeProcessingJobRepository
+import com.depromeet.team1.core.job.JobFailure
+import com.depromeet.team1.core.job.JobReason
+import com.depromeet.team1.core.job.JobStatus
+import com.depromeet.team1.core.job.JobType
+import com.depromeet.team1.core.job.ProcessingJob
+import com.depromeet.team1.core.llm.LlmError
+import com.depromeet.team1.core.member.FakeMemberRepository
+import com.depromeet.team1.core.member.agreedMember
+import com.depromeet.team1.core.member.aiTransferWithdrawnMember
+import com.depromeet.team1.core.member.authService
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import java.time.Instant
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class AnalyzeJobHandlerTest {
+    private val clock = FixedClock(Instant.parse("2026-12-04T03:00:00Z"))
+    private val items = FakeSavedItemRepository()
+    private val jobs = FakeProcessingJobRepository()
+    private val fetcher = FakeLinkContentFetcher()
+    private val analyzer = FakeItemAnalyzer()
+    private val members = FakeMemberRepository().apply {
+        save(agreedMember(id = MEMBER))
+        save(aiTransferWithdrawnMember(id = WITHDRAWN_MEMBER))
+    }
+    private val handler = AnalyzeJobHandler(items, jobs, fetcher, analyzer, authService(members, clock), clock)
+
+    @Test
+    fun `처음 정리를 시작하면 저장물이 정리 중이 된다`() {
+        val item = pendingItem()
+
+        handler.onStart(jobFor(item))
+
+        assertEquals(ProcessStatus.PROCESSING, items.findById(item.id!!)!!.processStatus)
+    }
+
+    @Test
+    fun `재분류 작업은 시작해도 화면 상태를 바꾸지 않는다`() {
+        val item = items.put(savedItem(processStatus = ProcessStatus.DONE))
+
+        handler.onStart(jobFor(item, JobReason.CATEGORY_CHANGED))
+
+        assertEquals(ProcessStatus.DONE, items.findById(item.id!!)!!.processStatus)
+    }
+
+    @Test
+    fun `외부 AI 전송 동의를 철회한 회원이면 수집 · 분석 없이 건너뛰고 정리 전에 그대로 둔다`() {
+        val item = pendingItem(memberId = WITHDRAWN_MEMBER)
+        val job = jobFor(item)
+        handler.onStart(job)
+
+        val nextJobId = handler.handle(job).save()
+
+        assertNull(nextJobId)
+        assertTrue(fetcher.requests.isEmpty())
+        assertTrue(analyzer.requests.isEmpty())
+        val saved = items.findById(item.id!!)!!
+        assertEquals(ProcessStatus.PENDING, saved.processStatus)
+        assertNull(saved.failCode)
+        assertNull(saved.category)
+    }
+
+    @Test
+    fun `분석 결과로 카테고리 · 요약 · 주제어를 저장한다`() {
+        val item = pendingItem()
+
+        handler.handle(jobFor(item)).save()
+
+        val saved = items.findById(item.id!!)!!
+        assertEquals(Category.PLACE, saved.category)
+        assertEquals(CategorySource.AI, saved.categorySource)
+        assertEquals("성수동 카페 소개", saved.summary)
+        assertEquals(mapOf("place_name" to "카페 성수"), saved.categoryData)
+        assertEquals("수집한 제목", saved.title)
+        assertEquals(listOf("성수동", "카페"), items.findKeywords(item.id).map { it.keyword })
+    }
+
+    @Test
+    fun `분석 결과를 저장하면서 임베딩 작업을 만들어 돌려준다`() {
+        val item = pendingItem()
+
+        val nextJobId = handler.handle(jobFor(item)).save()
+
+        val embed = jobs.findById(nextJobId!!)!!
+        assertEquals(JobType.EMBED, embed.jobType)
+        assertEquals(item.id, embed.savedItemId)
+        assertEquals(JobStatus.PENDING, embed.status)
+    }
+
+    @Test
+    fun `분석기에는 수집한 내용과 메모를 준다`() {
+        val item = pendingItem(memo = "주말에 가 볼 곳")
+
+        handler.handle(jobFor(item))
+
+        val request = analyzer.requests.single()
+        assertEquals("본문", request.body)
+        assertEquals("주말에 가 볼 곳", request.memo)
+        assertEquals(item.memberId, request.memberId)
+    }
+
+    @Test
+    fun `수집한 텍스트가 없으면 메모로만 분석하고 요약은 비운다`() {
+        val item = pendingItem(memo = "친구가 추천한 맛집")
+        fetcher.result =
+            { fetchedLink(it, title = null, description = null, body = null, miss = FetchMiss.NOT_REQUESTED) }
+
+        handler.handle(jobFor(item)).save()
+
+        val request = analyzer.requests.single()
+        assertNull(request.body)
+        assertNull(request.title)
+        assertEquals("친구가 추천한 맛집", request.memo)
+        val saved = items.findById(item.id!!)!!
+        assertEquals(Category.PLACE, saved.category)
+        assertNull(saved.summary)
+    }
+
+    @Test
+    fun `수집한 텍스트도 메모도 없으면 분석기를 부르지 않고 기타로 둔다`() {
+        val item = pendingItem(memo = null)
+        fetcher.result =
+            { fetchedLink(it, title = null, description = null, body = null, miss = FetchMiss.NOT_REQUESTED) }
+
+        handler.handle(jobFor(item)).save()
+
+        assertTrue(analyzer.requests.isEmpty())
+        val saved = items.findById(item.id!!)!!
+        assertEquals(Category.ETC, saved.category)
+        assertEquals(CategorySource.AI, saved.categorySource)
+        assertNull(saved.summary)
+        assertTrue(items.findKeywords(item.id).isEmpty())
+    }
+
+    @Test
+    fun `사용자가 고른 카테고리는 분석 결과로 덮지 않는다`() {
+        val item = items.put(
+            savedItem(
+                processStatus = ProcessStatus.FAILED,
+                category = Category.SHOPPING,
+                categorySource = CategorySource.USER,
+            ),
+        )
+
+        handler.handle(jobFor(item, JobReason.RETRY)).save()
+
+        val saved = items.findById(item.id!!)!!
+        assertEquals(Category.SHOPPING, saved.category)
+        assertEquals(CategorySource.USER, saved.categorySource)
+        assertEquals("성수동 카페 소개", saved.summary)
+    }
+
+    @Test
+    fun `지워진 저장물이면 수집하지 않고 ITEM_DELETED 로 끝낸다`() {
+        val item = items.put(savedItem(processStatus = ProcessStatus.PENDING, deletedAt = clock.instant()))
+
+        val failure = assertThrows<JobFailure> { handler.handle(jobFor(item)) }
+
+        assertEquals(AnalyzeJobHandler.ERROR_ITEM_DELETED, failure.errorCode)
+        assertFalse(failure.retryable)
+        assertTrue(fetcher.requests.isEmpty())
+    }
+
+    @Test
+    fun `저장 전에 지워졌으면 ITEM_DELETED 로 끝낸다`() {
+        val item = pendingItem()
+        val result = handler.handle(jobFor(item))
+        items.delete(item.id!!, clock.instant())
+
+        val failure = assertThrows<JobFailure> { result.save() }
+
+        assertEquals(AnalyzeJobHandler.ERROR_ITEM_DELETED, failure.errorCode)
+        assertFalse(failure.retryable)
+    }
+
+    @Test
+    fun `저장 전에 저장물이 바뀌었으면 다시 시도할 실패다`() {
+        val item = pendingItem()
+        val result = handler.handle(jobFor(item))
+        items.saveAnalysisResult(item.id!!, item.version, analysisResultOf(item), clock.instant())
+
+        val failure = assertThrows<JobFailure> { result.save() }
+
+        assertEquals(AnalyzeJobHandler.ERROR_VERSION_CONFLICT, failure.errorCode)
+        assertTrue(failure.retryable)
+    }
+
+    @Test
+    fun `비공개 페이지는 다시 시도하지 않는 실패다`() {
+        val item = pendingItem(memo = "메모")
+        fetcher.result = { fetchedLink(it, miss = FetchMiss.BLOCKED) }
+
+        val failure = assertThrows<JobFailure> { handler.handle(jobFor(item)) }
+
+        assertEquals(LinkError.LINK_BLOCKED.name, failure.errorCode)
+        assertFalse(failure.retryable)
+    }
+
+    @Test
+    fun `없는 글은 다시 시도하지 않는 실패다`() {
+        val item = pendingItem()
+        fetcher.failWith = AppException(LinkError.LINK_NOT_FOUND)
+
+        val failure = assertThrows<JobFailure> { handler.handle(jobFor(item)) }
+
+        assertEquals(LinkError.LINK_NOT_FOUND.name, failure.errorCode)
+        assertFalse(failure.retryable)
+    }
+
+    @Test
+    fun `링크 연결 실패는 다시 시도할 실패다`() {
+        val item = pendingItem()
+        fetcher.failWith = AppException(LinkError.LINK_UNAVAILABLE)
+
+        val failure = assertThrows<JobFailure> { handler.handle(jobFor(item)) }
+
+        assertEquals(LinkError.LINK_UNAVAILABLE.name, failure.errorCode)
+        assertTrue(failure.retryable)
+    }
+
+    @Test
+    fun `사용량 상한에 걸리면 다시 시도하지 않는 실패다`() {
+        val item = pendingItem()
+        analyzer.failWith = AppException(LlmError.LLM_LIMIT_EXCEEDED)
+
+        val failure = assertThrows<JobFailure> { handler.handle(jobFor(item)) }
+
+        assertEquals(LlmError.LLM_LIMIT_EXCEEDED.name, failure.errorCode)
+        assertFalse(failure.retryable)
+    }
+
+    @Test
+    fun `LLM 연결 실패는 다시 시도할 실패다`() {
+        val item = pendingItem()
+        analyzer.failWith = AppException(LlmError.LLM_UNAVAILABLE)
+
+        val failure = assertThrows<JobFailure> { handler.handle(jobFor(item)) }
+
+        assertTrue(failure.retryable)
+    }
+
+    @Test
+    fun `처음 정리가 실패로 끝나면 원인에 맞는 정리 실패가 된다`() {
+        val cases = mapOf(
+            LinkError.LINK_NOT_FOUND.name to ItemFailReason.ACCESS_DENIED,
+            LinkError.LINK_BLOCKED.name to ItemFailReason.ACCESS_DENIED,
+            LlmError.LLM_LIMIT_EXCEEDED.name to ItemFailReason.DAILY_LIMIT,
+            LlmError.LLM_UNAVAILABLE.name to ItemFailReason.TEMPORARY,
+            "JOB_UNEXPECTED_ERROR" to ItemFailReason.TEMPORARY,
+        )
+
+        cases.forEach { (code, reason) ->
+            val item = pendingItem()
+            handler.onFailed(jobFor(item), JobFailure(code, retryable = false))
+
+            val saved = items.findById(item.id!!)!!
+            assertEquals(ProcessStatus.FAILED, saved.processStatus, code)
+            assertEquals(reason, saved.failCode, code)
+        }
+    }
+
+    @Test
+    fun `재분류가 실패해도 화면 상태는 그대로다`() {
+        val item = items.put(savedItem(processStatus = ProcessStatus.DONE))
+
+        handler.onFailed(jobFor(item, JobReason.CATEGORY_CHANGED), JobFailure("LLM_UNAVAILABLE", retryable = false))
+
+        assertEquals(ProcessStatus.DONE, items.findById(item.id!!)!!.processStatus)
+    }
+
+    private fun pendingItem(memo: String? = null, memberId: Long = MEMBER): SavedItem = items.put(
+        savedItem(
+            memberId = memberId,
+            processStatus = ProcessStatus.PENDING,
+            category = null,
+            title = null,
+            ogImageUrl = null,
+            memo = memo,
+        ),
+    )
+
+    private fun jobFor(item: SavedItem, reason: JobReason = JobReason.INITIAL): ProcessingJob =
+        jobs.create(ProcessingJob.create(item.id!!, JobType.ANALYZE, reason, clock.instant()))!!
+
+    private fun analysisResultOf(item: SavedItem) = AnalysisResult(
+        title = item.title,
+        ogImageUrl = item.ogImageUrl,
+        platform = item.platform,
+        collectLevel = item.collectLevel,
+        category = Category.ETC,
+        categorySource = CategorySource.AI,
+        summary = null,
+        categoryData = null,
+        promptVersion = null,
+    )
+
+    companion object {
+        /** 저장물 픽스처의 기본 회원. 모든 약관에 동의했다. */
+        private const val MEMBER = 1L
+        private const val WITHDRAWN_MEMBER = 2L
+    }
+}

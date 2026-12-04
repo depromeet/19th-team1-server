@@ -32,4 +32,39 @@ class ChatAnswerTest {
             ChatAnswer("답변", listOf(ChatAnswerSource(1, cited = true), ChatAnswerSource(1, cited = false)))
         }
     }
+
+    @Test
+    fun `답변에 쓴 저장물을 먼저 두고 나머지 후보를 관련도순으로 붙인다`() {
+        val answer = ChatAnswer.compose(listOf(1, 2, 3), ChatAnswerDraft("답변", listOf(3)))
+
+        assertEquals(
+            listOf(
+                ChatAnswerSource(3, cited = true),
+                ChatAnswerSource(1, cited = false),
+                ChatAnswerSource(2, cited = false),
+            ),
+            answer.sources,
+        )
+    }
+
+    @Test
+    fun `후보에 없는 번호는 버린다`() {
+        val answer = ChatAnswer.compose(listOf(1, 2), ChatAnswerDraft("답변", listOf(99, 2)))
+
+        assertEquals(listOf(ChatAnswerSource(2, cited = true), ChatAnswerSource(1, cited = false)), answer.sources)
+    }
+
+    @Test
+    fun `답변에 쓴 저장물이 하나도 없으면 관련 저장물 없음이다`() {
+        val answer = ChatAnswer.compose(listOf(1, 2), ChatAnswerDraft("답변", listOf(99)))
+
+        assertEquals(ChatAnswer.notFound(), answer)
+    }
+
+    @Test
+    fun `관련 저장물은 5개를 넘지 않는다`() {
+        val answer = ChatAnswer.compose((1L..8L).toList(), ChatAnswerDraft("답변", listOf(8, 7, 6, 5, 4, 3)))
+
+        assertEquals(listOf(8L, 7, 6, 5, 4), answer.sources.map { it.savedItemId })
+    }
 }

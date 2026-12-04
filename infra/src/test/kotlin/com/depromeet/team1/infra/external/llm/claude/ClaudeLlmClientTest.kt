@@ -257,6 +257,15 @@ class ClaudeLlmClientTest {
     }
 
     @Test
+    fun `요청에 준 타임아웃이 설정보다 짧으면 그 시간이 지나면 연동 실패다`() {
+        server.enqueue(MockResponse.Builder().code(200).headersDelay(2, TimeUnit.SECONDS).body(SUCCESS_BODY).build())
+
+        val error = assertFailsWith<AppException> { client.generate(request.copy(timeout = Duration.ofMillis(300))) }
+
+        assertEquals(LlmError.LLM_UNAVAILABLE, error.errorCode)
+    }
+
+    @Test
     fun `응답 시간을 넘기면 연동 실패로 바꾼다`() {
         server.enqueue(MockResponse.Builder().code(200).headersDelay(2, TimeUnit.SECONDS).body(SUCCESS_BODY).build())
         val impatient = clientWith(apiKey = "test-api-key", readTimeout = Duration.ofMillis(300))

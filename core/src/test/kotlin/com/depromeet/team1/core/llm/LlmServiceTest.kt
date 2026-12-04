@@ -14,8 +14,10 @@ class LlmServiceTest {
     private val client =
         FakeLlmClient(LlmResponse(text = "요약", model = "model-a", inputTokens = 300, outputTokens = 40))
     private val clock = Clock.fixed(NOW, ZoneOffset.UTC)
+    private val embeddingClient = FakeEmbeddingClient()
     private val service = LlmService(
         client,
+        embeddingClient,
         repository,
         LlmUsageSettings(memberDailyTokenLimit = 1_000, globalDailyTokenLimit = 5_000),
         clock,
@@ -105,6 +107,39 @@ class LlmServiceTest {
         }
 
         assertEquals(LlmError.LLM_LIMIT_EXCEEDED, e.errorCode)
+    }
+
+    @Test
+    fun `임베딩 사용량을 EMBED 로 기록한다`() {
+        service.embed(memberId = 1, request = EmbeddingRequest(EmbeddingTask.QUERY, "질문"), chatMessageId = 9)
+
+        assertEquals(
+            listOf(LlmUsage(1, 1, LlmPurpose.EMBED, FakeEmbeddingClient.MODEL, 8, 0, null, 9, NOW)),
+            repository.all(),
+        )
+    }
+
+    @Test
+    fun `임베딩도 상한에 걸리면 부르지 않는다`() {
+        repository.save(LlmUsage(null, 1, LlmPurpose.ANALYZE, "model-a", 1_000, 0, null, null, NOW))
+
+        val e = assertFailsWith<AppException> {
+            service.embed(memberId = 1, request = EmbeddingRequest(EmbeddingTask.DOCUMENT, "문장"), processingJobId = 3)
+        }
+
+        assertEquals(LlmError.LLM_LIMIT_EXCEEDED, e.errorCode)
+        assertTrue(embeddingClient.requests.isEmpty())
+    }
+
+    @Test
+    fun `임베딩 호출이 실패하면 사용량을 기록하지 않는다`() {
+        embeddingClient.failWith = AppException(LlmError.LLM_UNAVAILABLE)
+
+        assertFailsWith<AppException> {
+            service.embed(memberId = 1, request = EmbeddingRequest(EmbeddingTask.DOCUMENT, "문장"), processingJobId = 3)
+        }
+
+        assertTrue(repository.all().isEmpty())
     }
 
     companion object {

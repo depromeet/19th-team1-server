@@ -3,12 +3,19 @@ package com.depromeet.team1.core.chat
 import com.depromeet.team1.core.common.FixedClock
 import com.depromeet.team1.core.common.error.AppException
 import com.depromeet.team1.core.common.error.CommonError
+import com.depromeet.team1.core.item.FakeSavedItemRepository
+import com.depromeet.team1.core.item.SavedItemEmbedding
+import com.depromeet.team1.core.item.itemService
+import com.depromeet.team1.core.item.savedItem
+import com.depromeet.team1.core.llm.FakeEmbeddingClient
+import com.depromeet.team1.core.llm.LlmError
 import com.depromeet.team1.core.member.AuthError
 import com.depromeet.team1.core.member.FakeMemberRepository
 import com.depromeet.team1.core.member.Member
 import com.depromeet.team1.core.member.TermsAction
 import com.depromeet.team1.core.member.TermsAgreement
 import com.depromeet.team1.core.member.TermsType
+import com.depromeet.team1.core.member.authService
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import java.time.Duration
@@ -34,7 +41,17 @@ class ChatServiceTest {
         runner,
         clock,
     )
-    private val answerService = ChatAnswerService(chatRepository, messageRepository, answerer, clock)
+    private val items = FakeSavedItemRepository()
+    private val embeddingClient = FakeEmbeddingClient(vectorOf = { floatArrayOf(1f, 0f) })
+    private val itemService = itemService(items = items, embeddingClient = embeddingClient, clock = clock)
+    private val answerService = ChatAnswerService(
+        chatRepository,
+        messageRepository,
+        itemService,
+        answerer,
+        authService(memberRepository, clock),
+        clock,
+    )
     private var memberId = 0L
 
     @BeforeEach
@@ -95,7 +112,8 @@ class ChatServiceTest {
     @Test
     fun `완료된 답변에는 관련 저장물을 붙여 준다`() {
         messageRepository.savedItems[10] = reference(10)
-        answerer.answer = ChatAnswer("답변", listOf(ChatAnswerSource(10, cited = true)))
+        searchable(10)
+        answerer.cites(10)
 
         askAndComplete("질문")
 
@@ -295,14 +313,16 @@ class ChatServiceTest {
 
     @Test
     fun `답변을 만들면 답변 글과 관련 저장물을 답변에 쓴 것부터 저장한다`() {
-        answerer.answer =
-            ChatAnswer("답변 글", listOf(ChatAnswerSource(20, cited = false), ChatAnswerSource(10, cited = true)))
+        searchable(20)
+        searchable(10)
+        answerer.cites(10, content = "답변 글")
         val answer = service.ask(memberId, "질문").answer.message
 
         answerService.generate(answer.id!!, answer.attempt)
 
         assertEquals("답변 글", messageRepository.findById(answer.id!!)!!.content)
-        assertEquals(listOf(memberId to "질문"), answerer.questions)
+        val request = answerer.requests.single()
+        assertEquals(memberId to "질문", request.memberId to request.question)
         assertEquals(
             listOf(
                 ChatMessageReference(answer.id!!, 10, 0, cited = true),
@@ -313,7 +333,58 @@ class ChatServiceTest {
     }
 
     @Test
+    fun `기준값을 넘는 저장물이 없으면 답변기를 부르지 않고 관련 저장물 없음으로 답한다`() {
+        searchable(10, vector = floatArrayOf(0f, 1f))
+        val answer = service.ask(memberId, "질문").answer.message
+
+        answerService.generate(answer.id!!, answer.attempt)
+
+        assertTrue(answerer.requests.isEmpty())
+        val stored = messageRepository.findById(answer.id!!)!!
+        assertEquals(ChatMessageStatus.DONE, stored.status)
+        assertEquals(ChatAnswer.NOT_FOUND_CONTENT, stored.content)
+        assertEquals(emptyList(), messageRepository.findReferences(answer.id!!))
+    }
+
+    @Test
+    fun `다른 회원의 저장물과 지운 저장물은 답변기에 주지 않는다`() {
+        searchable(10, owner = memberId + 100)
+        searchable(20)
+        items.delete(20, NOW)
+        val answer = service.ask(memberId, "질문").answer.message
+
+        answerService.generate(answer.id!!, answer.attempt)
+
+        assertTrue(answerer.requests.isEmpty())
+        assertEquals(ChatAnswer.NOT_FOUND_CONTENT, messageRepository.findById(answer.id!!)!!.content)
+    }
+
+    @Test
+    fun `답변기에는 찾은 저장물을 최대 5개만 준다`() {
+        (1L..7L).forEach { searchable(it) }
+        answerer.cites(1)
+        val answer = service.ask(memberId, "질문").answer.message
+
+        answerService.generate(answer.id!!, answer.attempt)
+
+        assertEquals(5, answerer.requests.single().candidates.size)
+        assertEquals(5, messageRepository.findReferences(answer.id!!).size)
+    }
+
+    @Test
+    fun `LLM 사용량 상한에 걸리면 LIMIT_EXCEEDED 로 끝낸다`() {
+        searchable(10)
+        answerer.failWith = AppException(LlmError.LLM_LIMIT_EXCEEDED)
+        val answer = service.ask(memberId, "질문").answer.message
+
+        answerService.generate(answer.id!!, answer.attempt)
+
+        assertEquals(ChatMessageFailCode.LIMIT_EXCEEDED, messageRepository.findById(answer.id!!)!!.failCode)
+    }
+
+    @Test
     fun `답변기가 실패하면 ERROR 로 끝낸다`() {
+        searchable(10)
         answerer.failWith = IllegalStateException("LLM 실패")
         val answer = service.ask(memberId, "질문").answer.message
 
@@ -323,14 +394,29 @@ class ChatServiceTest {
     }
 
     @Test
+    fun `답변을 만들 때 외부 AI 전송 동의를 철회했으면 질문 벡터 · 답변기 없이 ERROR 로 끝낸다`() {
+        searchable(10)
+        val answer = service.ask(memberId, "질문").answer.message
+        withdrawAiTransfer()
+
+        answerService.generate(answer.id!!, answer.attempt)
+
+        assertTrue(embeddingClient.requests.isEmpty())
+        assertTrue(answerer.requests.isEmpty())
+        val stored = messageRepository.findById(answer.id!!)!!
+        assertEquals(ChatMessageStatus.FAILED, stored.status)
+        assertEquals(ChatMessageFailCode.ERROR, stored.failCode)
+    }
+
+    @Test
     fun `시도 번호가 지난 실행은 답변을 만들지 않는다`() {
         val answerId = askAndFail("질문")
         service.retry(memberId, answerId)
-        answerer.questions.clear()
+        answerer.requests.clear()
 
         answerService.generate(answerId, 0)
 
-        assertEquals(emptyList(), answerer.questions)
+        assertEquals(emptyList(), answerer.requests)
         assertEquals(ChatMessageStatus.GENERATING, messageRepository.findById(answerId)!!.status)
     }
 
@@ -339,13 +425,20 @@ class ChatServiceTest {
         val answer = service.ask(memberId, "질문").answer.message
         clock.advance(Duration.ofSeconds(31))
         assertEquals(1, answerService.failStale())
-        answerer.answer = ChatAnswer("늦은 답변", listOf(ChatAnswerSource(10, cited = true)))
+        searchable(10)
+        answerer.cites(10, content = "늦은 답변")
 
         answerService.generate(answer.id!!, answer.attempt)
 
         val stored = messageRepository.findById(answer.id!!)!!
         assertEquals(ChatMessageStatus.FAILED, stored.status)
         assertEquals(emptyList(), messageRepository.findReferences(answer.id!!))
+    }
+
+    /** 질문 벡터(1, 0)와 같은 방향의 벡터가 있는 저장물. [vector] 를 바꾸면 관련도가 달라진다. */
+    private fun searchable(id: Long, owner: Long = memberId, vector: FloatArray = floatArrayOf(1f, 0f)) {
+        items.put(savedItem(id = id, memberId = owner, summary = "요약"))
+        items.saveEmbedding(SavedItemEmbedding(id, owner, vector, "fake-embedding", 0, NOW))
     }
 
     private fun askAndComplete(content: String): ChatAskResult {

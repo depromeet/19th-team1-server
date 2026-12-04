@@ -389,6 +389,32 @@ class JpaSavedItemRepositoryTest : StorageTest() {
     }
 
     @Test
+    fun `검색 대상 임베딩은 그 회원의 지우지 않은 저장물만이다`() {
+        val mine = savedItemRepository.insert(newItem(memberId = 1)).id
+        val others = savedItemRepository.insert(newItem(memberId = 2)).id
+        val deleted = savedItemRepository.insert(newItem(memberId = 1, hash = "d".repeat(64))).id
+        savedItemRepository.saveEmbedding(SavedItemEmbedding(mine, 1, floatArrayOf(1f), "embed-model", 0, NOW))
+        savedItemRepository.saveEmbedding(SavedItemEmbedding(others, 2, floatArrayOf(1f), "embed-model", 0, NOW))
+        savedItemRepository.delete(deleted, NOW)
+        // 지운 뒤 늦게 끝난 임베딩 작업이 행을 남긴 경우다.
+        savedItemRepository.saveEmbedding(SavedItemEmbedding(deleted, 1, floatArrayOf(1f), "embed-model", 0, NOW))
+
+        val found = savedItemRepository.findEmbeddings(1)
+
+        assertEquals(listOf(mine), found.map { it.savedItemId })
+    }
+
+    @Test
+    fun `임베딩 행의 회원이 저장물의 회원과 다르면 검색 대상이 아니다`() {
+        val othersItem = savedItemRepository.insert(newItem(memberId = 2)).id
+        savedItemRepository.saveEmbedding(SavedItemEmbedding(othersItem, 1, floatArrayOf(1f), "embed-model", 0, NOW))
+
+        val found = savedItemRepository.findEmbeddings(1)
+
+        assertTrue(found.none { it.savedItemId == othersItem })
+    }
+
+    @Test
     fun `이미 지운 저장물은 다시 지우지 않는다`() {
         val id = savedItemRepository.insert(newItem()).id
         savedItemRepository.delete(id, NOW)

@@ -1,4 +1,4 @@
-package com.depromeet.team1.core.common.error
+package com.depromeet.checkout.core.common.error
 
 /**
  * 에러 코드 계약. 기능마다 enum 으로 구현해 해당 기능 패키지에 둔다 (예: core/item/ItemError).

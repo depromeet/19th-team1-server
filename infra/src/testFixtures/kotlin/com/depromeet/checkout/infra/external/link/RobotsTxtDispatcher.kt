@@ -1,4 +1,4 @@
-package com.depromeet.team1.infra.external.link
+package com.depromeet.checkout.infra.external.link
 
 import mockwebserver3.MockResponse
 import mockwebserver3.QueueDispatcher

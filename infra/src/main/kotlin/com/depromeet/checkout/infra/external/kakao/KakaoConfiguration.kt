@@ -1,4 +1,4 @@
-package com.depromeet.team1.infra.external.kakao
+package com.depromeet.checkout.infra.external.kakao
 
 import org.slf4j.LoggerFactory
 import org.springframework.boot.context.properties.EnableConfigurationProperties

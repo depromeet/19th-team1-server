@@ -1,9 +1,9 @@
-package com.depromeet.team1.infra.storage.postgresql.chat
+package com.depromeet.checkout.infra.storage.postgresql.chat
 
-import com.depromeet.team1.core.chat.Chat
-import com.depromeet.team1.core.chat.ChatRepository
-import com.depromeet.team1.core.chat.ChatSavedItemState
-import com.depromeet.team1.core.item.ProcessStatus
+import com.depromeet.checkout.core.chat.Chat
+import com.depromeet.checkout.core.chat.ChatRepository
+import com.depromeet.checkout.core.chat.ChatSavedItemState
+import com.depromeet.checkout.core.item.ProcessStatus
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Transactional
 import java.time.Instant

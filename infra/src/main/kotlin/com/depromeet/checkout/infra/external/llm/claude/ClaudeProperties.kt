@@ -1,4 +1,4 @@
-package com.depromeet.team1.infra.external.llm.claude
+package com.depromeet.checkout.infra.external.llm.claude
 
 import org.springframework.boot.context.properties.ConfigurationProperties
 import java.time.Duration
@@ -6,7 +6,7 @@ import java.time.Duration
 /**
  * Claude 설정. 키는 환경변수 ANTHROPIC_API_KEY 로만 받는다(docs/deployment.md).
  * 모델·응답 타임아웃은 application.yml 이 ANTHROPIC_MODEL, LLM_TIMEOUT 으로 채운다.
- * 키가 비어 있을 때의 처리는 [com.depromeet.team1.infra.external.llm.LlmClientConfiguration] 이 프로필에 따라 정한다.
+ * 키가 비어 있을 때의 처리는 [com.depromeet.checkout.infra.external.llm.LlmClientConfiguration] 이 프로필에 따라 정한다.
  */
 @ConfigurationProperties("anthropic")
 data class ClaudeProperties(

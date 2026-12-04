@@ -1,4 +1,4 @@
-package com.depromeet.team1.core.item
+package com.depromeet.checkout.core.item
 
 /**
  * 고정 카테고리. 테이블 없이 `saved_item.category` 에 enum 이름을 저장한다.

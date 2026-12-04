@@ -1,15 +1,15 @@
-package com.depromeet.team1.core.item
+package com.depromeet.checkout.core.item
 
-import com.depromeet.team1.core.common.error.AppException
-import com.depromeet.team1.core.job.JobFailure
-import com.depromeet.team1.core.job.JobHandler
-import com.depromeet.team1.core.job.JobReason
-import com.depromeet.team1.core.job.JobResult
-import com.depromeet.team1.core.job.JobType
-import com.depromeet.team1.core.job.ProcessingJob
-import com.depromeet.team1.core.job.ProcessingJobRepository
-import com.depromeet.team1.core.llm.LlmError
-import com.depromeet.team1.core.member.AuthService
+import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.job.JobFailure
+import com.depromeet.checkout.core.job.JobHandler
+import com.depromeet.checkout.core.job.JobReason
+import com.depromeet.checkout.core.job.JobResult
+import com.depromeet.checkout.core.job.JobType
+import com.depromeet.checkout.core.job.ProcessingJob
+import com.depromeet.checkout.core.job.ProcessingJobRepository
+import com.depromeet.checkout.core.llm.LlmError
+import com.depromeet.checkout.core.member.AuthService
 import org.slf4j.LoggerFactory
 import java.time.Clock
 

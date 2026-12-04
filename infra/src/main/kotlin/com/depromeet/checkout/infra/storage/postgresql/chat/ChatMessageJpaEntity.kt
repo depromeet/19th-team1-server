@@ -1,8 +1,8 @@
-package com.depromeet.team1.infra.storage.postgresql.chat
+package com.depromeet.checkout.infra.storage.postgresql.chat
 
-import com.depromeet.team1.core.chat.ChatMessageFailCode
-import com.depromeet.team1.core.chat.ChatMessageRole
-import com.depromeet.team1.core.chat.ChatMessageStatus
+import com.depromeet.checkout.core.chat.ChatMessageFailCode
+import com.depromeet.checkout.core.chat.ChatMessageRole
+import com.depromeet.checkout.core.chat.ChatMessageStatus
 import jakarta.persistence.Column
 import jakarta.persistence.Entity
 import jakarta.persistence.EnumType

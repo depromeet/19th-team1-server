@@ -1,4 +1,4 @@
-package com.depromeet.team1.core.item
+package com.depromeet.checkout.core.item
 
 /**
  * 호스트의 등록 도메인. 공용 접미사(`com`, `co.kr`, `github.io` …) 바로 아래 이름이다(`blog.example.co.kr` → `example.co.kr`).

@@ -1,4 +1,4 @@
-package com.depromeet.team1.core.metric
+package com.depromeet.checkout.core.metric
 
 import java.time.Instant
 

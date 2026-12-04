@@ -1,7 +1,7 @@
-package com.depromeet.team1.api.web.common
+package com.depromeet.checkout.api.web.common
 
-import com.depromeet.team1.core.common.error.AppException
-import com.depromeet.team1.core.member.AuthError
+import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.member.AuthError
 import org.springframework.core.MethodParameter
 import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken

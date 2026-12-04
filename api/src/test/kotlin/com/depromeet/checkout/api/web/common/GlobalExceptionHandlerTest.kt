@@ -1,9 +1,9 @@
-package com.depromeet.team1.api.web.common
+package com.depromeet.checkout.api.web.common
 
-import com.depromeet.team1.core.common.error.AppException
-import com.depromeet.team1.core.common.error.CommonError
-import com.depromeet.team1.core.item.ItemError
-import com.depromeet.team1.core.member.AuthError
+import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.common.error.CommonError
+import com.depromeet.checkout.core.item.ItemError
+import com.depromeet.checkout.core.member.AuthError
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import org.springframework.boot.test.system.CapturedOutput

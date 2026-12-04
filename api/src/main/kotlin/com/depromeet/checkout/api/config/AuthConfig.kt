@@ -1,6 +1,6 @@
-package com.depromeet.team1.api.config
+package com.depromeet.checkout.api.config
 
-import com.depromeet.team1.core.member.AuthSettings
+import com.depromeet.checkout.core.member.AuthSettings
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean

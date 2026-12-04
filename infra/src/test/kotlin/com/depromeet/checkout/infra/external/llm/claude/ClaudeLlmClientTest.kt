@@ -1,10 +1,10 @@
-package com.depromeet.team1.infra.external.llm.claude
+package com.depromeet.checkout.infra.external.llm.claude
 
-import com.depromeet.team1.core.common.error.AppException
-import com.depromeet.team1.core.llm.LlmError
-import com.depromeet.team1.core.llm.LlmRequest
-import com.depromeet.team1.core.llm.LlmResponse
-import com.depromeet.team1.infra.external.llm.LlmCreditExhaustedException
+import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.llm.LlmError
+import com.depromeet.checkout.core.llm.LlmRequest
+import com.depromeet.checkout.core.llm.LlmResponse
+import com.depromeet.checkout.infra.external.llm.LlmCreditExhaustedException
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import org.junit.jupiter.api.AfterEach

@@ -1,15 +1,15 @@
-package com.depromeet.team1.infra.external.llm
+package com.depromeet.checkout.infra.external.llm
 
-import com.depromeet.team1.core.chat.ChatAnswerDraft
-import com.depromeet.team1.core.chat.ChatAnswerRequest
-import com.depromeet.team1.core.chat.ChatAnswerer
-import com.depromeet.team1.core.chat.ChatCandidate
-import com.depromeet.team1.core.common.error.AppException
-import com.depromeet.team1.core.item.Platform
-import com.depromeet.team1.core.llm.LlmError
-import com.depromeet.team1.core.llm.LlmPurpose
-import com.depromeet.team1.core.llm.LlmRequest
-import com.depromeet.team1.core.llm.LlmService
+import com.depromeet.checkout.core.chat.ChatAnswerDraft
+import com.depromeet.checkout.core.chat.ChatAnswerRequest
+import com.depromeet.checkout.core.chat.ChatAnswerer
+import com.depromeet.checkout.core.chat.ChatCandidate
+import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.item.Platform
+import com.depromeet.checkout.core.llm.LlmError
+import com.depromeet.checkout.core.llm.LlmPurpose
+import com.depromeet.checkout.core.llm.LlmRequest
+import com.depromeet.checkout.core.llm.LlmService
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.stereotype.Component
 import tools.jackson.core.JacksonException

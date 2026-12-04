@@ -1,6 +1,6 @@
-package com.depromeet.team1.core.job
+package com.depromeet.checkout.core.job
 
-import com.depromeet.team1.core.common.FixedClock
+import com.depromeet.checkout.core.common.FixedClock
 import org.junit.jupiter.api.Test
 import java.time.Duration
 import java.time.Instant

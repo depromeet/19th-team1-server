@@ -1,14 +1,14 @@
-package com.depromeet.team1.infra.storage.postgresql.chat
+package com.depromeet.checkout.infra.storage.postgresql.chat
 
-import com.depromeet.team1.core.chat.Chat
-import com.depromeet.team1.core.chat.ChatMessage
-import com.depromeet.team1.core.chat.ChatMessageFailCode
-import com.depromeet.team1.core.chat.ChatMessageReference
-import com.depromeet.team1.core.chat.ChatMessageRepository
-import com.depromeet.team1.core.chat.ChatMessageRole
-import com.depromeet.team1.core.chat.ChatMessageStatus
-import com.depromeet.team1.core.chat.ChatRepository
-import com.depromeet.team1.infra.storage.postgresql.StorageTest
+import com.depromeet.checkout.core.chat.Chat
+import com.depromeet.checkout.core.chat.ChatMessage
+import com.depromeet.checkout.core.chat.ChatMessageFailCode
+import com.depromeet.checkout.core.chat.ChatMessageReference
+import com.depromeet.checkout.core.chat.ChatMessageRepository
+import com.depromeet.checkout.core.chat.ChatMessageRole
+import com.depromeet.checkout.core.chat.ChatMessageStatus
+import com.depromeet.checkout.core.chat.ChatRepository
+import com.depromeet.checkout.infra.storage.postgresql.StorageTest
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.dao.DataIntegrityViolationException

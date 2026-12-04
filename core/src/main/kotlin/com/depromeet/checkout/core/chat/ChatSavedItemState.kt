@@ -1,4 +1,4 @@
-package com.depromeet.team1.core.chat
+package com.depromeet.checkout.core.chat
 
 /** 채팅 화면에 필요한 회원의 저장물 상태(조회 모델). 지운 저장물은 세지 않는다. */
 data class ChatSavedItemState(

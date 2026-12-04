@@ -1,7 +1,7 @@
-package com.depromeet.team1.worker.job
+package com.depromeet.checkout.worker.job
 
-import com.depromeet.team1.core.job.JobQueue
-import com.depromeet.team1.core.job.ProcessingJobService
+import com.depromeet.checkout.core.job.JobQueue
+import com.depromeet.checkout.core.job.ProcessingJobService
 import org.slf4j.LoggerFactory
 import java.time.Duration
 import java.util.concurrent.ExecutorService

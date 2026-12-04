@@ -1,10 +1,10 @@
-package com.depromeet.team1.infra.external.llm
+package com.depromeet.checkout.infra.external.llm
 
-import com.depromeet.team1.core.common.error.AppException
-import com.depromeet.team1.core.llm.FakeLlmClient
-import com.depromeet.team1.core.llm.LlmError
-import com.depromeet.team1.core.llm.LlmRequest
-import com.depromeet.team1.core.llm.LlmResponse
+import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.llm.FakeLlmClient
+import com.depromeet.checkout.core.llm.LlmError
+import com.depromeet.checkout.core.llm.LlmRequest
+import com.depromeet.checkout.core.llm.LlmResponse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import org.springframework.boot.test.system.CapturedOutput

@@ -1,6 +1,6 @@
-package com.depromeet.team1.infra.external.queue
+package com.depromeet.checkout.infra.external.queue
 
-import com.depromeet.team1.core.job.JobQueue
+import com.depromeet.checkout.core.job.JobQueue
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration

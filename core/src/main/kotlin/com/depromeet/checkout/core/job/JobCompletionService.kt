@@ -1,4 +1,4 @@
-package com.depromeet.team1.core.job
+package com.depromeet.checkout.core.job
 
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional

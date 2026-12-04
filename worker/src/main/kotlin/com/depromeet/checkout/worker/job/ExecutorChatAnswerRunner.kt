@@ -1,7 +1,7 @@
-package com.depromeet.team1.worker.job
+package com.depromeet.checkout.worker.job
 
-import com.depromeet.team1.core.chat.ChatAnswerRunner
-import com.depromeet.team1.core.chat.ChatAnswerService
+import com.depromeet.checkout.core.chat.ChatAnswerRunner
+import com.depromeet.checkout.core.chat.ChatAnswerService
 import org.slf4j.LoggerFactory
 import java.time.Duration
 import java.util.concurrent.ExecutorService

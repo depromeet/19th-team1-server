@@ -1,4 +1,4 @@
-package com.depromeet.team1.core.chat
+package com.depromeet.checkout.core.chat
 
 /**
  * 커밋된 답변(GENERATING)을 같은 프로세스에서 비동기로 만든다. 질문을 저장한 트랜잭션이 커밋된 뒤에 부른다.

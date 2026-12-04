@@ -1,4 +1,4 @@
-package com.depromeet.team1.infra.security.jwt
+package com.depromeet.checkout.infra.security.jwt
 
 import com.nimbusds.jose.jwk.source.ImmutableSecret
 import org.slf4j.LoggerFactory

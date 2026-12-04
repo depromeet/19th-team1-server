@@ -1,4 +1,4 @@
-package com.depromeet.team1.core.metric
+package com.depromeet.checkout.core.metric
 
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals

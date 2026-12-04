@@ -1,6 +1,6 @@
-package com.depromeet.team1.api.config
+package com.depromeet.checkout.api.config
 
-import com.depromeet.team1.api.web.common.AuthenticationErrorEntryPoint
+import com.depromeet.checkout.api.web.common.AuthenticationErrorEntryPoint
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.http.HttpMethod

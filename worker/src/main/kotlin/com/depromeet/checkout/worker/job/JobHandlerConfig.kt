@@ -1,13 +1,13 @@
-package com.depromeet.team1.worker.job
+package com.depromeet.checkout.worker.job
 
-import com.depromeet.team1.core.item.AnalyzeJobHandler
-import com.depromeet.team1.core.item.EmbedJobHandler
-import com.depromeet.team1.core.item.ItemAnalyzer
-import com.depromeet.team1.core.item.LinkContentFetcher
-import com.depromeet.team1.core.item.SavedItemRepository
-import com.depromeet.team1.core.job.ProcessingJobRepository
-import com.depromeet.team1.core.llm.LlmService
-import com.depromeet.team1.core.member.AuthService
+import com.depromeet.checkout.core.item.AnalyzeJobHandler
+import com.depromeet.checkout.core.item.EmbedJobHandler
+import com.depromeet.checkout.core.item.ItemAnalyzer
+import com.depromeet.checkout.core.item.LinkContentFetcher
+import com.depromeet.checkout.core.item.SavedItemRepository
+import com.depromeet.checkout.core.job.ProcessingJobRepository
+import com.depromeet.checkout.core.llm.LlmService
+import com.depromeet.checkout.core.member.AuthService
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import java.time.Clock

@@ -1,4 +1,4 @@
-package com.depromeet.team1.core.job
+package com.depromeet.checkout.core.job
 
 /**
  * [JobQueue] 의 가짜 구현. 받은 메시지는 지울 때까지 [inFlight] 에 남는다. 가시성 제한 시간은 흉내 내지 않는다.

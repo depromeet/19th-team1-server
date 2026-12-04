@@ -1,4 +1,4 @@
-package com.depromeet.team1.infra.external.queue
+package com.depromeet.checkout.infra.external.queue
 
 import software.amazon.awssdk.auth.credentials.AnonymousCredentialsProvider
 import software.amazon.awssdk.http.apache5.Apache5HttpClient

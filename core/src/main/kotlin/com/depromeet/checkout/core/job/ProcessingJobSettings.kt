@@ -1,4 +1,4 @@
-package com.depromeet.team1.core.job
+package com.depromeet.checkout.core.job
 
 import java.time.Duration
 

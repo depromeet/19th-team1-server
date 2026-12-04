@@ -1,4 +1,4 @@
-package com.depromeet.team1.core.chat
+package com.depromeet.checkout.core.chat
 
 /**
  * 답변의 관련 저장물 하나. [cited] 는 답변을 만드는 데 실제로 썼는지다. 쓰지 않은 것은 화면에서 "관련 자료"로 보인다.

@@ -1,4 +1,4 @@
-package com.depromeet.team1.architecture
+package com.depromeet.checkout.architecture
 
 import com.tngtech.archunit.core.domain.JavaClasses
 import com.tngtech.archunit.core.importer.ClassFileImporter
@@ -60,13 +60,13 @@ class ArchitectureTest {
     }
 
     companion object {
-        private const val CORE = "com.depromeet.team1.core.."
-        private const val STORAGE = "com.depromeet.team1.infra.storage.."
-        private const val API_WEB = "com.depromeet.team1.api.web.."
-        private const val WORKER = "com.depromeet.team1.worker.."
+        private const val CORE = "com.depromeet.checkout.core.."
+        private const val STORAGE = "com.depromeet.checkout.infra.storage.."
+        private const val API_WEB = "com.depromeet.checkout.api.web.."
+        private const val WORKER = "com.depromeet.checkout.worker.."
 
         private val productionClasses: JavaClasses = ClassFileImporter()
             .withImportOption(ImportOption.DoNotIncludeTests())
-            .importPackages("com.depromeet.team1")
+            .importPackages("com.depromeet.checkout")
     }
 }

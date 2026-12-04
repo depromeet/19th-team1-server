@@ -1,7 +1,7 @@
-package com.depromeet.team1.core.item
+package com.depromeet.checkout.core.item
 
-import com.depromeet.team1.core.common.error.ErrorCategory
-import com.depromeet.team1.core.common.error.ErrorCode
+import com.depromeet.checkout.core.common.error.ErrorCategory
+import com.depromeet.checkout.core.common.error.ErrorCode
 
 /** 저장물 API(spec `be/api-import.md`, `be/api-collection.md`)의 에러 코드. */
 enum class ItemError(override val message: String, override val category: ErrorCategory) : ErrorCode {

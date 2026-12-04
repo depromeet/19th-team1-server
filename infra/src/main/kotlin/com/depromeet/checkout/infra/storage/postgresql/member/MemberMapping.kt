@@ -1,11 +1,11 @@
-package com.depromeet.team1.infra.storage.postgresql.member
+package com.depromeet.checkout.infra.storage.postgresql.member
 
-import com.depromeet.team1.core.member.Member
-import com.depromeet.team1.core.member.MemberCredential
-import com.depromeet.team1.core.member.RefreshToken
-import com.depromeet.team1.core.member.TermsAction
-import com.depromeet.team1.core.member.TermsAgreement
-import com.depromeet.team1.core.member.TermsType
+import com.depromeet.checkout.core.member.Member
+import com.depromeet.checkout.core.member.MemberCredential
+import com.depromeet.checkout.core.member.RefreshToken
+import com.depromeet.checkout.core.member.TermsAction
+import com.depromeet.checkout.core.member.TermsAgreement
+import com.depromeet.checkout.core.member.TermsType
 import tools.jackson.databind.json.JsonMapper
 import java.time.Instant
 

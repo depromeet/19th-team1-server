@@ -1,6 +1,6 @@
-package com.depromeet.team1.api.web.common
+package com.depromeet.checkout.api.web.common
 
-import com.depromeet.team1.api.config.SecurityConfig
+import com.depromeet.checkout.api.config.SecurityConfig
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest

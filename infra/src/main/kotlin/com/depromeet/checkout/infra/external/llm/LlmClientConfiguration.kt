@@ -1,12 +1,12 @@
-package com.depromeet.team1.infra.external.llm
+package com.depromeet.checkout.infra.external.llm
 
-import com.depromeet.team1.core.llm.EmbeddingClient
-import com.depromeet.team1.core.llm.LlmClient
-import com.depromeet.team1.infra.external.llm.claude.ClaudeLlmClient
-import com.depromeet.team1.infra.external.llm.claude.ClaudeProperties
-import com.depromeet.team1.infra.external.llm.gemini.GeminiEmbeddingClient
-import com.depromeet.team1.infra.external.llm.gemini.GeminiLlmClient
-import com.depromeet.team1.infra.external.llm.gemini.GeminiProperties
+import com.depromeet.checkout.core.llm.EmbeddingClient
+import com.depromeet.checkout.core.llm.LlmClient
+import com.depromeet.checkout.infra.external.llm.claude.ClaudeLlmClient
+import com.depromeet.checkout.infra.external.llm.claude.ClaudeProperties
+import com.depromeet.checkout.infra.external.llm.gemini.GeminiEmbeddingClient
+import com.depromeet.checkout.infra.external.llm.gemini.GeminiLlmClient
+import com.depromeet.checkout.infra.external.llm.gemini.GeminiProperties
 import org.slf4j.LoggerFactory
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean

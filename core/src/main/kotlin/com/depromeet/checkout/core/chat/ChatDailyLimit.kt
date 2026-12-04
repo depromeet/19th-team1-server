@@ -1,4 +1,4 @@
-package com.depromeet.team1.core.chat
+package com.depromeet.checkout.core.chat
 
 import java.time.Instant
 import java.time.LocalDate

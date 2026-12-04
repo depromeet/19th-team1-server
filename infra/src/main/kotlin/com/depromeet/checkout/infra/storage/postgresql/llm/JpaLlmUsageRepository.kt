@@ -1,7 +1,7 @@
-package com.depromeet.team1.infra.storage.postgresql.llm
+package com.depromeet.checkout.infra.storage.postgresql.llm
 
-import com.depromeet.team1.core.llm.LlmUsage
-import com.depromeet.team1.core.llm.LlmUsageRepository
+import com.depromeet.checkout.core.llm.LlmUsage
+import com.depromeet.checkout.core.llm.LlmUsageRepository
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Transactional
 import java.time.Instant

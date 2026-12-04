@@ -1,10 +1,10 @@
-package com.depromeet.team1.infra.external.llm.gemini
+package com.depromeet.checkout.infra.external.llm.gemini
 
-import com.depromeet.team1.core.common.error.AppException
-import com.depromeet.team1.core.llm.LlmClient
-import com.depromeet.team1.core.llm.LlmError
-import com.depromeet.team1.core.llm.LlmRequest
-import com.depromeet.team1.core.llm.LlmResponse
+import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.llm.LlmClient
+import com.depromeet.checkout.core.llm.LlmError
+import com.depromeet.checkout.core.llm.LlmRequest
+import com.depromeet.checkout.core.llm.LlmResponse
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonInclude
 import org.slf4j.LoggerFactory

@@ -1,4 +1,4 @@
-package com.depromeet.team1.core.metric
+package com.depromeet.checkout.core.metric
 
 /**
  * 저장물을 어디서 열었는지(docs/metrics.md `entryPath`). 값 목록은 PRD OQ-07 이 닫힐 때까지 spec 의 제안값이다.

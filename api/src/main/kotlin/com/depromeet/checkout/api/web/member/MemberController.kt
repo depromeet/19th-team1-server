@@ -1,9 +1,9 @@
-package com.depromeet.team1.api.web.member
+package com.depromeet.checkout.api.web.member
 
-import com.depromeet.team1.api.web.common.ApiResponse
-import com.depromeet.team1.api.web.common.CurrentMemberId
-import com.depromeet.team1.core.member.AuthService
-import com.depromeet.team1.core.member.TermsType
+import com.depromeet.checkout.api.web.common.ApiResponse
+import com.depromeet.checkout.api.web.common.CurrentMemberId
+import com.depromeet.checkout.core.member.AuthService
+import com.depromeet.checkout.core.member.TermsType
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
 import io.swagger.v3.oas.annotations.tags.Tag

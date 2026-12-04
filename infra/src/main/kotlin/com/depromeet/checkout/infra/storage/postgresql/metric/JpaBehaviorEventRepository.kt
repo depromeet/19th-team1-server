@@ -1,7 +1,7 @@
-package com.depromeet.team1.infra.storage.postgresql.metric
+package com.depromeet.checkout.infra.storage.postgresql.metric
 
-import com.depromeet.team1.core.metric.BehaviorEvent
-import com.depromeet.team1.core.metric.BehaviorEventRepository
+import com.depromeet.checkout.core.metric.BehaviorEvent
+import com.depromeet.checkout.core.metric.BehaviorEventRepository
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Transactional
 

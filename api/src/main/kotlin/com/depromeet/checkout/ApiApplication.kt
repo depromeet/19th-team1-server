@@ -1,4 +1,4 @@
-package com.depromeet.team1
+package com.depromeet.checkout
 
 import org.springframework.boot.autoconfigure.SpringBootApplication
 import org.springframework.boot.runApplication

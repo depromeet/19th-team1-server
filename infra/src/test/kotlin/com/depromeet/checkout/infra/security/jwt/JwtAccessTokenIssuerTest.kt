@@ -1,4 +1,4 @@
-package com.depromeet.team1.infra.security.jwt
+package com.depromeet.checkout.infra.security.jwt
 
 import org.junit.jupiter.api.Test
 import org.springframework.security.oauth2.jwt.BadJwtException

@@ -1,9 +1,9 @@
-package com.depromeet.team1.infra.storage.postgresql.llm
+package com.depromeet.checkout.infra.storage.postgresql.llm
 
-import com.depromeet.team1.core.llm.LlmPurpose
-import com.depromeet.team1.core.llm.LlmUsage
-import com.depromeet.team1.core.llm.LlmUsageRepository
-import com.depromeet.team1.infra.storage.postgresql.StorageTest
+import com.depromeet.checkout.core.llm.LlmPurpose
+import com.depromeet.checkout.core.llm.LlmUsage
+import com.depromeet.checkout.core.llm.LlmUsageRepository
+import com.depromeet.checkout.infra.storage.postgresql.StorageTest
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import java.time.Instant

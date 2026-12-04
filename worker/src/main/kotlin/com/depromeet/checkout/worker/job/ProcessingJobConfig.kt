@@ -1,6 +1,6 @@
-package com.depromeet.team1.worker.job
+package com.depromeet.checkout.worker.job
 
-import com.depromeet.team1.core.job.ProcessingJobSettings
+import com.depromeet.checkout.core.job.ProcessingJobSettings
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration

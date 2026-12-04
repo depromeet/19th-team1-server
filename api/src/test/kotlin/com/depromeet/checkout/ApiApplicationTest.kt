@@ -1,6 +1,6 @@
-package com.depromeet.team1
+package com.depromeet.checkout
 
-import com.depromeet.team1.infra.storage.postgresql.PostgreSqlContainerConfiguration
+import com.depromeet.checkout.infra.storage.postgresql.PostgreSqlContainerConfiguration
 import org.junit.jupiter.api.Test
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import

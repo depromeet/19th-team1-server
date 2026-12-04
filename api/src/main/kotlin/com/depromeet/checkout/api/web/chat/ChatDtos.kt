@@ -1,14 +1,14 @@
-package com.depromeet.team1.api.web.chat
+package com.depromeet.checkout.api.web.chat
 
-import com.depromeet.team1.core.chat.ChatAnswerReference
-import com.depromeet.team1.core.chat.ChatAskResult
-import com.depromeet.team1.core.chat.ChatDailyLimit
-import com.depromeet.team1.core.chat.ChatMessageDetail
-import com.depromeet.team1.core.chat.ChatMessageFailCode
-import com.depromeet.team1.core.chat.ChatMessageRole
-import com.depromeet.team1.core.chat.ChatMessageStatus
-import com.depromeet.team1.core.chat.ChatMessageView
-import com.depromeet.team1.core.chat.ChatScreen
+import com.depromeet.checkout.core.chat.ChatAnswerReference
+import com.depromeet.checkout.core.chat.ChatAskResult
+import com.depromeet.checkout.core.chat.ChatDailyLimit
+import com.depromeet.checkout.core.chat.ChatMessageDetail
+import com.depromeet.checkout.core.chat.ChatMessageFailCode
+import com.depromeet.checkout.core.chat.ChatMessageRole
+import com.depromeet.checkout.core.chat.ChatMessageStatus
+import com.depromeet.checkout.core.chat.ChatMessageView
+import com.depromeet.checkout.core.chat.ChatScreen
 import io.swagger.v3.oas.annotations.media.Schema
 import java.time.Instant
 

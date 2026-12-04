@@ -1,4 +1,4 @@
-package com.depromeet.team1.core.item
+package com.depromeet.checkout.core.item
 
 /**
  * 링크에서 분석 재료를 받아 온다. 구현은 infra 의 `external/link` 에 둔다(`docs/architecture.md` 경계 인터페이스).

@@ -1,8 +1,8 @@
-package com.depromeet.team1.infra.external.queue
+package com.depromeet.checkout.infra.external.queue
 
-import com.depromeet.team1.core.job.JobMessage
-import com.depromeet.team1.core.job.JobQueue
-import com.depromeet.team1.core.job.JobQueueException
+import com.depromeet.checkout.core.job.JobMessage
+import com.depromeet.checkout.core.job.JobQueue
+import com.depromeet.checkout.core.job.JobQueueException
 import org.slf4j.LoggerFactory
 import software.amazon.awssdk.core.exception.SdkException
 import software.amazon.awssdk.services.sqs.SqsClient

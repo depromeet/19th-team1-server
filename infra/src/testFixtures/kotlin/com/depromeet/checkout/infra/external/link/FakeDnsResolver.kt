@@ -1,4 +1,4 @@
-package com.depromeet.team1.infra.external.link
+package com.depromeet.checkout.infra.external.link
 
 import org.apache.hc.client5.http.DnsResolver
 import java.net.InetAddress

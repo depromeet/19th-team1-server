@@ -1,6 +1,6 @@
-package com.depromeet.team1.infra.storage.postgresql.llm
+package com.depromeet.checkout.infra.storage.postgresql.llm
 
-import com.depromeet.team1.core.llm.LlmPurpose
+import com.depromeet.checkout.core.llm.LlmPurpose
 import jakarta.persistence.Column
 import jakarta.persistence.Entity
 import jakarta.persistence.EnumType

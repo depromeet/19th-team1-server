@@ -1,4 +1,4 @@
-package com.depromeet.team1.api.config
+package com.depromeet.checkout.api.config
 
 import io.swagger.v3.oas.models.Components
 import io.swagger.v3.oas.models.OpenAPI
@@ -17,7 +17,7 @@ class OpenApiConfig {
     @Bean
     fun openApi(): OpenAPI = OpenAPI().info(
         Info()
-            .title("team1-server API")
+            .title("CheckOut API")
             .description("디프만 19기 1팀 서버 API")
             .version("v1"),
     )

@@ -1,9 +1,9 @@
-package com.depromeet.team1.infra.storage.postgresql.metric
+package com.depromeet.checkout.infra.storage.postgresql.metric
 
-import com.depromeet.team1.core.metric.BehaviorEvent
-import com.depromeet.team1.core.metric.BehaviorEventName
-import com.depromeet.team1.core.metric.BehaviorEventRepository
-import com.depromeet.team1.infra.storage.postgresql.StorageTest
+import com.depromeet.checkout.core.metric.BehaviorEvent
+import com.depromeet.checkout.core.metric.BehaviorEventName
+import com.depromeet.checkout.core.metric.BehaviorEventRepository
+import com.depromeet.checkout.infra.storage.postgresql.StorageTest
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import kotlin.test.assertEquals

@@ -1,11 +1,11 @@
-package com.depromeet.team1.infra.storage.postgresql.chat
+package com.depromeet.checkout.infra.storage.postgresql.chat
 
-import com.depromeet.team1.core.chat.ChatMessageFailCode
-import com.depromeet.team1.core.chat.ChatMessageRole
-import com.depromeet.team1.core.chat.ChatMessageStatus
-import com.depromeet.team1.core.item.CollectLevel
-import com.depromeet.team1.core.item.Platform
-import com.depromeet.team1.core.item.ProcessStatus
+import com.depromeet.checkout.core.chat.ChatMessageFailCode
+import com.depromeet.checkout.core.chat.ChatMessageRole
+import com.depromeet.checkout.core.chat.ChatMessageStatus
+import com.depromeet.checkout.core.item.CollectLevel
+import com.depromeet.checkout.core.item.Platform
+import com.depromeet.checkout.core.item.ProcessStatus
 import jakarta.persistence.LockModeType
 import org.springframework.data.domain.Limit
 import org.springframework.data.jpa.repository.JpaRepository
@@ -141,7 +141,7 @@ interface ChatMessageReferenceJpaRepository : JpaRepository<ChatMessageReference
 
     @Query(
         """
-        select new com.depromeet.team1.infra.storage.postgresql.chat.ChatAnswerReferenceRow(
+        select new com.depromeet.checkout.infra.storage.postgresql.chat.ChatAnswerReferenceRow(
             r.chatMessageId, r.savedItemId, r.cited, s.createdAt, s.title, s.memo, s.originalUrl,
             s.platform, s.collectLevel, s.videoStartSeconds, s.deletedAt
         )

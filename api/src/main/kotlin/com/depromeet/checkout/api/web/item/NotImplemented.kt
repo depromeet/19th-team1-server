@@ -1,7 +1,7 @@
-package com.depromeet.team1.api.web.item
+package com.depromeet.checkout.api.web.item
 
-import com.depromeet.team1.core.common.error.AppException
-import com.depromeet.team1.core.common.error.CommonError
+import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.common.error.CommonError
 
 /** Swagger 설명 앞에 붙인다. 동작을 채운 API 에서는 지운다. */
 internal const val NOT_IMPLEMENTED_NOTE = "**지금은 501 NOT_IMPLEMENTED** (계약만 열어 둠, 동작 준비 중). "

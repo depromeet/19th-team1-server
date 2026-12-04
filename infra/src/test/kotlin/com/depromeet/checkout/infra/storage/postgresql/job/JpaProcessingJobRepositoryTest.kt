@@ -1,11 +1,11 @@
-package com.depromeet.team1.infra.storage.postgresql.job
+package com.depromeet.checkout.infra.storage.postgresql.job
 
-import com.depromeet.team1.core.job.JobReason
-import com.depromeet.team1.core.job.JobStatus
-import com.depromeet.team1.core.job.JobType
-import com.depromeet.team1.core.job.ProcessingJob
-import com.depromeet.team1.core.job.ProcessingJobRepository
-import com.depromeet.team1.infra.storage.postgresql.StorageTest
+import com.depromeet.checkout.core.job.JobReason
+import com.depromeet.checkout.core.job.JobStatus
+import com.depromeet.checkout.core.job.JobType
+import com.depromeet.checkout.core.job.ProcessingJob
+import com.depromeet.checkout.core.job.ProcessingJobRepository
+import com.depromeet.checkout.infra.storage.postgresql.StorageTest
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import java.time.Duration

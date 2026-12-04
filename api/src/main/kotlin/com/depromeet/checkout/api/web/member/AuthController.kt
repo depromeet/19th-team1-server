@@ -1,8 +1,8 @@
-package com.depromeet.team1.api.web.member
+package com.depromeet.checkout.api.web.member
 
-import com.depromeet.team1.api.web.common.ApiResponse
-import com.depromeet.team1.core.member.AuthProvider
-import com.depromeet.team1.core.member.AuthService
+import com.depromeet.checkout.api.web.common.ApiResponse
+import com.depromeet.checkout.core.member.AuthProvider
+import com.depromeet.checkout.core.member.AuthService
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.tags.Tag
 import jakarta.validation.Valid

@@ -1,6 +1,6 @@
-package com.depromeet.team1.core.llm
+package com.depromeet.checkout.core.llm
 
-import com.depromeet.team1.core.common.error.AppException
+import com.depromeet.checkout.core.common.error.AppException
 import java.time.Clock
 import java.time.LocalDate
 

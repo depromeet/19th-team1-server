@@ -1,13 +1,13 @@
-package com.depromeet.team1.infra.storage.postgresql.member
+package com.depromeet.checkout.infra.storage.postgresql.member
 
-import com.depromeet.team1.core.member.AuthProvider
-import com.depromeet.team1.core.member.Member
-import com.depromeet.team1.core.member.MemberCredential
-import com.depromeet.team1.core.member.MemberRepository
-import com.depromeet.team1.core.member.TermsAction
-import com.depromeet.team1.core.member.TermsAgreement
-import com.depromeet.team1.core.member.TermsType
-import com.depromeet.team1.infra.storage.postgresql.StorageTest
+import com.depromeet.checkout.core.member.AuthProvider
+import com.depromeet.checkout.core.member.Member
+import com.depromeet.checkout.core.member.MemberCredential
+import com.depromeet.checkout.core.member.MemberRepository
+import com.depromeet.checkout.core.member.TermsAction
+import com.depromeet.checkout.core.member.TermsAgreement
+import com.depromeet.checkout.core.member.TermsType
+import com.depromeet.checkout.infra.storage.postgresql.StorageTest
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.dao.DataIntegrityViolationException

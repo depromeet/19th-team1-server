@@ -1,7 +1,7 @@
-package com.depromeet.team1.core.member
+package com.depromeet.checkout.core.member
 
-import com.depromeet.team1.core.common.error.ErrorCategory
-import com.depromeet.team1.core.common.error.ErrorCode
+import com.depromeet.checkout.core.common.error.ErrorCategory
+import com.depromeet.checkout.core.common.error.ErrorCode
 
 enum class AuthError(override val message: String, override val category: ErrorCategory) : ErrorCode {
     AUTH_REDIRECT_URI_NOT_ALLOWED("허용하지 않은 로그인 주소입니다.", ErrorCategory.BAD_REQUEST),

@@ -1,9 +1,9 @@
-package com.depromeet.team1.infra.external.kakao
+package com.depromeet.checkout.infra.external.kakao
 
-import com.depromeet.team1.core.common.error.AppException
-import com.depromeet.team1.core.member.AuthError
-import com.depromeet.team1.core.member.AuthProvider
-import com.depromeet.team1.core.member.OAuthUser
+import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.member.AuthError
+import com.depromeet.checkout.core.member.AuthProvider
+import com.depromeet.checkout.core.member.OAuthUser
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import org.junit.jupiter.api.AfterEach

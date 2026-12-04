@@ -1,4 +1,4 @@
-package com.depromeet.team1.infra.external.link
+package com.depromeet.checkout.infra.external.link
 
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean

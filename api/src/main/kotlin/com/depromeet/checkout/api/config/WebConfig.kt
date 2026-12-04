@@ -1,6 +1,6 @@
-package com.depromeet.team1.api.config
+package com.depromeet.checkout.api.config
 
-import com.depromeet.team1.api.web.common.CurrentMemberIdArgumentResolver
+import com.depromeet.checkout.api.web.common.CurrentMemberIdArgumentResolver
 import org.springframework.context.annotation.Configuration
 import org.springframework.web.method.support.HandlerMethodArgumentResolver
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer

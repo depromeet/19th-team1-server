@@ -1,9 +1,9 @@
-package com.depromeet.team1.infra.storage.postgresql.item
+package com.depromeet.checkout.infra.storage.postgresql.item
 
-import com.depromeet.team1.core.item.ItemCard
-import com.depromeet.team1.core.item.SavedItem
-import com.depromeet.team1.core.item.SavedItemEmbedding
-import com.depromeet.team1.core.item.SavedItemKeyword
+import com.depromeet.checkout.core.item.ItemCard
+import com.depromeet.checkout.core.item.SavedItem
+import com.depromeet.checkout.core.item.SavedItemEmbedding
+import com.depromeet.checkout.core.item.SavedItemKeyword
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 

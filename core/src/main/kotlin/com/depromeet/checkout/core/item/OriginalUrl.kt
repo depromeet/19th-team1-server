@@ -1,4 +1,4 @@
-package com.depromeet.team1.core.item
+package com.depromeet.checkout.core.item
 
 /** 원문 보기로 여는 주소. 저장물 상세(S-3)와 채팅의 관련 저장물이 같은 규칙을 쓴다. */
 object OriginalUrl {

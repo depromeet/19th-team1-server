@@ -1,4 +1,4 @@
-package com.depromeet.team1.api.web.common
+package com.depromeet.checkout.api.web.common
 
 import com.nimbusds.jose.jwk.source.ImmutableSecret
 import org.springframework.boot.test.context.TestConfiguration

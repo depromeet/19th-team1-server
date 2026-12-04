@@ -1,6 +1,6 @@
-package com.depromeet.team1.infra.storage.postgresql.job
+package com.depromeet.checkout.infra.storage.postgresql.job
 
-import com.depromeet.team1.core.job.JobStatus
+import com.depromeet.checkout.core.job.JobStatus
 import org.springframework.data.domain.Limit
 import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.data.jpa.repository.Modifying

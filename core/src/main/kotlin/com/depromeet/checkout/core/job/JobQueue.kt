@@ -1,4 +1,4 @@
-package com.depromeet.team1.core.job
+package com.depromeet.checkout.core.job
 
 /**
  * 처리 작업을 워커에 알리는 큐. 메시지에는 작업 ID 만 싣는다. 상태·시도 횟수는 [ProcessingJobRepository] 가 기준이다.

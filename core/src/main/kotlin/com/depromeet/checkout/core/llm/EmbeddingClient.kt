@@ -1,4 +1,4 @@
-package com.depromeet.team1.core.llm
+package com.depromeet.checkout.core.llm
 
 /**
  * 문장을 검색용 벡터로 바꾼다. 구현은 infra 의 `external/llm` 에 둔다(`docs/architecture.md` 경계 인터페이스).

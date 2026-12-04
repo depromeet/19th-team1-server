@@ -1,7 +1,7 @@
-package com.depromeet.team1.core.item
+package com.depromeet.checkout.core.item
 
-import com.depromeet.team1.core.common.error.ErrorCategory
-import com.depromeet.team1.core.common.error.ErrorCode
+import com.depromeet.checkout.core.common.error.ErrorCategory
+import com.depromeet.checkout.core.common.error.ErrorCode
 
 /** 링크 수집 중 외부에서 온 오류. 다시 할지는 분석이 코드로 정한다. */
 enum class LinkError(override val message: String, override val category: ErrorCategory) : ErrorCode {

@@ -1,4 +1,4 @@
-package com.depromeet.team1.core.item
+package com.depromeet.checkout.core.item
 
 /** 저장물 삽입 결과. 같은 회원이 같은 링크를 이미 저장했으면 새 행을 만들지 않는다. */
 sealed interface SavedItemInsertResult {

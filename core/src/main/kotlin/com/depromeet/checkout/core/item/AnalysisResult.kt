@@ -1,4 +1,4 @@
-package com.depromeet.team1.core.item
+package com.depromeet.checkout.core.item
 
 /**
  * 처리 작업이 저장물에 반영하는 수집·분석 결과. 주제어는 [SavedItemRepository.replaceKeywords] 로 따로 바꾼다.

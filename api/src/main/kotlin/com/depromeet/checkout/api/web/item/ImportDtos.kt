@@ -1,14 +1,14 @@
-package com.depromeet.team1.api.web.item
+package com.depromeet.checkout.api.web.item
 
-import com.depromeet.team1.core.item.ImportCard
-import com.depromeet.team1.core.item.ImportCardPage
-import com.depromeet.team1.core.item.ImportChip
-import com.depromeet.team1.core.item.ImportLimits
-import com.depromeet.team1.core.item.ImportStatus
-import com.depromeet.team1.core.item.ItemDailyLimit
-import com.depromeet.team1.core.item.ItemFailReason
-import com.depromeet.team1.core.item.ItemSaveResult
-import com.depromeet.team1.core.item.Platform
+import com.depromeet.checkout.core.item.ImportCard
+import com.depromeet.checkout.core.item.ImportCardPage
+import com.depromeet.checkout.core.item.ImportChip
+import com.depromeet.checkout.core.item.ImportLimits
+import com.depromeet.checkout.core.item.ImportStatus
+import com.depromeet.checkout.core.item.ItemDailyLimit
+import com.depromeet.checkout.core.item.ItemFailReason
+import com.depromeet.checkout.core.item.ItemSaveResult
+import com.depromeet.checkout.core.item.Platform
 import io.swagger.v3.oas.annotations.media.Schema
 import java.time.Instant
 

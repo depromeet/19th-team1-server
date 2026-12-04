@@ -1,4 +1,4 @@
-package com.depromeet.team1.infra.storage.postgresql
+package com.depromeet.checkout.infra.storage.postgresql
 
 import org.junit.jupiter.api.AfterEach
 import org.springframework.beans.factory.annotation.Autowired

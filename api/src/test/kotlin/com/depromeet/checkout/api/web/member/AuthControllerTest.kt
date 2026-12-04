@@ -1,14 +1,14 @@
-package com.depromeet.team1.api.web.member
+package com.depromeet.checkout.api.web.member
 
-import com.depromeet.team1.api.config.SecurityConfig
-import com.depromeet.team1.api.web.common.AuthenticationErrorEntryPoint
-import com.depromeet.team1.api.web.common.TestJwt
-import com.depromeet.team1.core.common.error.AppException
-import com.depromeet.team1.core.member.AuthError
-import com.depromeet.team1.core.member.AuthProvider
-import com.depromeet.team1.core.member.AuthService
-import com.depromeet.team1.core.member.IssuedTokens
-import com.depromeet.team1.core.member.LoginResult
+import com.depromeet.checkout.api.config.SecurityConfig
+import com.depromeet.checkout.api.web.common.AuthenticationErrorEntryPoint
+import com.depromeet.checkout.api.web.common.TestJwt
+import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.member.AuthError
+import com.depromeet.checkout.core.member.AuthProvider
+import com.depromeet.checkout.core.member.AuthService
+import com.depromeet.checkout.core.member.IssuedTokens
+import com.depromeet.checkout.core.member.LoginResult
 import org.junit.jupiter.api.Test
 import org.mockito.BDDMockito.given
 import org.mockito.Mockito.verify

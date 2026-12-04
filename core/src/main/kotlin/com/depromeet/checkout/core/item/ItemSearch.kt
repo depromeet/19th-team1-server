@@ -1,4 +1,4 @@
-package com.depromeet.team1.core.item
+package com.depromeet.checkout.core.item
 
 /**
  * 채팅 검색 설정. 값은 실행 모듈이 채운다(`item.search.*`).

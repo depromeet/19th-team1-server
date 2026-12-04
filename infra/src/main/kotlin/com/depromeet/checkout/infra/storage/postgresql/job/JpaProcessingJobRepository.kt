@@ -1,8 +1,8 @@
-package com.depromeet.team1.infra.storage.postgresql.job
+package com.depromeet.checkout.infra.storage.postgresql.job
 
-import com.depromeet.team1.core.job.JobStatus
-import com.depromeet.team1.core.job.ProcessingJob
-import com.depromeet.team1.core.job.ProcessingJobRepository
+import com.depromeet.checkout.core.job.JobStatus
+import com.depromeet.checkout.core.job.ProcessingJob
+import com.depromeet.checkout.core.job.ProcessingJobRepository
 import org.springframework.data.domain.Limit
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Transactional

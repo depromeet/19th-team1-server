@@ -1,4 +1,4 @@
-package com.depromeet.team1.core.item
+package com.depromeet.checkout.core.item
 
 /**
  * 가져오기 하루 한도. 한국 시간 자정에 새로 센다.

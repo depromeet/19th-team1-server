@@ -1,4 +1,4 @@
-package com.depromeet.team1.infra.storage.postgresql.llm
+package com.depromeet.checkout.infra.storage.postgresql.llm
 
 import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.data.jpa.repository.Query

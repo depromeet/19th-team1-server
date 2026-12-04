@@ -1,6 +1,6 @@
-package com.depromeet.team1.core.member
+package com.depromeet.checkout.core.member
 
-import com.depromeet.team1.core.common.error.AppException
+import com.depromeet.checkout.core.common.error.AppException
 
 /** 등록한 인가 코드에만 사용자를 돌려주는 [OAuthClient]. 모르는 코드는 실제 구현처럼 잘못된 인가 코드로 실패한다. */
 class FakeOAuthClient(override val provider: AuthProvider = AuthProvider.KAKAO) : OAuthClient {

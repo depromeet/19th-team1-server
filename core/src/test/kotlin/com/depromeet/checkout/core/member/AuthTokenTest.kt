@@ -1,6 +1,6 @@
-package com.depromeet.team1.core.member
+package com.depromeet.checkout.core.member
 
-import com.depromeet.team1.core.common.error.AppException
+import com.depromeet.checkout.core.common.error.AppException
 import org.junit.jupiter.api.Test
 import java.security.MessageDigest
 import java.time.Clock

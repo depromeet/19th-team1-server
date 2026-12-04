@@ -1,4 +1,4 @@
-package com.depromeet.team1.infra.storage.postgresql.chat
+package com.depromeet.checkout.infra.storage.postgresql.chat
 
 import jakarta.persistence.Entity
 import jakarta.persistence.Id

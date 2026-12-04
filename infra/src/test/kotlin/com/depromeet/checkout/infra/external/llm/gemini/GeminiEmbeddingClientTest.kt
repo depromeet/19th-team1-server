@@ -1,9 +1,9 @@
-package com.depromeet.team1.infra.external.llm.gemini
+package com.depromeet.checkout.infra.external.llm.gemini
 
-import com.depromeet.team1.core.common.error.AppException
-import com.depromeet.team1.core.llm.EmbeddingRequest
-import com.depromeet.team1.core.llm.EmbeddingTask
-import com.depromeet.team1.core.llm.LlmError
+import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.llm.EmbeddingRequest
+import com.depromeet.checkout.core.llm.EmbeddingTask
+import com.depromeet.checkout.core.llm.LlmError
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import org.junit.jupiter.api.AfterEach

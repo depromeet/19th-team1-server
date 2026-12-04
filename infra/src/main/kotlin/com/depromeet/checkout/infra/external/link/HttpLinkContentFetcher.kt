@@ -1,14 +1,14 @@
-package com.depromeet.team1.infra.external.link
+package com.depromeet.checkout.infra.external.link
 
-import com.depromeet.team1.core.common.error.AppException
-import com.depromeet.team1.core.item.CollectLevel
-import com.depromeet.team1.core.item.FetchMiss
-import com.depromeet.team1.core.item.FetchedLink
-import com.depromeet.team1.core.item.LinkContentFetcher
-import com.depromeet.team1.core.item.LinkError
-import com.depromeet.team1.core.item.LinkSites
-import com.depromeet.team1.core.item.Platform
-import com.depromeet.team1.core.item.SavedItem
+import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.item.CollectLevel
+import com.depromeet.checkout.core.item.FetchMiss
+import com.depromeet.checkout.core.item.FetchedLink
+import com.depromeet.checkout.core.item.LinkContentFetcher
+import com.depromeet.checkout.core.item.LinkError
+import com.depromeet.checkout.core.item.LinkSites
+import com.depromeet.checkout.core.item.Platform
+import com.depromeet.checkout.core.item.SavedItem
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonProperty
 import crawlercommons.robots.BaseRobotRules

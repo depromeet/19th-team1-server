@@ -1,13 +1,13 @@
-package com.depromeet.team1.core.item
+package com.depromeet.checkout.core.item
 
-import com.depromeet.team1.core.common.KoreanDay
-import com.depromeet.team1.core.common.error.AppException
-import com.depromeet.team1.core.job.JobReason
-import com.depromeet.team1.core.job.JobType
-import com.depromeet.team1.core.job.ProcessingJob
-import com.depromeet.team1.core.job.ProcessingJobRepository
-import com.depromeet.team1.core.member.AuthError
-import com.depromeet.team1.core.member.MemberRepository
+import com.depromeet.checkout.core.common.KoreanDay
+import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.job.JobReason
+import com.depromeet.checkout.core.job.JobType
+import com.depromeet.checkout.core.job.ProcessingJob
+import com.depromeet.checkout.core.job.ProcessingJobRepository
+import com.depromeet.checkout.core.member.AuthError
+import com.depromeet.checkout.core.member.MemberRepository
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.time.Instant

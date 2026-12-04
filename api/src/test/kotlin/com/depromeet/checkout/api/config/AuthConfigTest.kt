@@ -1,6 +1,6 @@
-package com.depromeet.team1.api.config
+package com.depromeet.checkout.api.config
 
-import com.depromeet.team1.core.member.AuthSettings
+import com.depromeet.checkout.core.member.AuthSettings
 import org.junit.jupiter.api.Test
 import org.springframework.boot.test.context.runner.ApplicationContextRunner
 import java.time.Duration

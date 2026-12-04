@@ -1,6 +1,6 @@
-package com.depromeet.team1.api.web.common
+package com.depromeet.checkout.api.web.common
 
-import com.depromeet.team1.core.member.AuthError
+import com.depromeet.checkout.core.member.AuthError
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
 import org.slf4j.LoggerFactory

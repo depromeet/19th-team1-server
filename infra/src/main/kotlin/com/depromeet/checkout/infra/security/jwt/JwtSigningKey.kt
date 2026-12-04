@@ -1,4 +1,4 @@
-package com.depromeet.team1.infra.security.jwt
+package com.depromeet.checkout.infra.security.jwt
 
 import java.security.SecureRandom
 import java.util.Base64

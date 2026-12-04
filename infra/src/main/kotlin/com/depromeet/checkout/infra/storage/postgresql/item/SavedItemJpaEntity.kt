@@ -1,11 +1,11 @@
-package com.depromeet.team1.infra.storage.postgresql.item
+package com.depromeet.checkout.infra.storage.postgresql.item
 
-import com.depromeet.team1.core.item.Category
-import com.depromeet.team1.core.item.CategorySource
-import com.depromeet.team1.core.item.CollectLevel
-import com.depromeet.team1.core.item.ItemFailReason
-import com.depromeet.team1.core.item.Platform
-import com.depromeet.team1.core.item.ProcessStatus
+import com.depromeet.checkout.core.item.Category
+import com.depromeet.checkout.core.item.CategorySource
+import com.depromeet.checkout.core.item.CollectLevel
+import com.depromeet.checkout.core.item.ItemFailReason
+import com.depromeet.checkout.core.item.Platform
+import com.depromeet.checkout.core.item.ProcessStatus
 import jakarta.persistence.Column
 import jakarta.persistence.Entity
 import jakarta.persistence.EnumType

@@ -1,4 +1,4 @@
-package com.depromeet.team1.core.llm
+package com.depromeet.checkout.core.llm
 
 import java.time.ZoneId
 

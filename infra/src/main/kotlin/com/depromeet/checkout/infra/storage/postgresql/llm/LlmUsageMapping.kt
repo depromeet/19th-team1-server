@@ -1,6 +1,6 @@
-package com.depromeet.team1.infra.storage.postgresql.llm
+package com.depromeet.checkout.infra.storage.postgresql.llm
 
-import com.depromeet.team1.core.llm.LlmUsage
+import com.depromeet.checkout.core.llm.LlmUsage
 
 internal fun LlmUsage.toEntity() = LlmUsageJpaEntity(
     id = id,

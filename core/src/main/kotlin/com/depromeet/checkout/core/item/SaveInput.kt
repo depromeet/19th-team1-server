@@ -1,6 +1,6 @@
-package com.depromeet.team1.core.item
+package com.depromeet.checkout.core.item
 
-import com.depromeet.team1.core.common.error.AppException
+import com.depromeet.checkout.core.common.error.AppException
 
 /** 링크 저장(I-1) 요청의 입력값. 길이는 Kotlin `String.length`(JS `length` 와 같다)로 센다. */
 object SaveInput {

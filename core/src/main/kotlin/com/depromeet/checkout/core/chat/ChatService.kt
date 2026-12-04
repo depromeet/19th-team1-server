@@ -1,9 +1,9 @@
-package com.depromeet.team1.core.chat
+package com.depromeet.checkout.core.chat
 
-import com.depromeet.team1.core.common.error.AppException
-import com.depromeet.team1.core.common.error.CommonError
-import com.depromeet.team1.core.member.AuthError
-import com.depromeet.team1.core.member.MemberRepository
+import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.common.error.CommonError
+import com.depromeet.checkout.core.member.AuthError
+import com.depromeet.checkout.core.member.MemberRepository
 import org.springframework.stereotype.Service
 import java.time.Clock
 import java.time.Instant

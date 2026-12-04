@@ -1,4 +1,4 @@
-package com.depromeet.team1.core.common.error
+package com.depromeet.checkout.core.common.error
 
 /** 특정 기능에 속하지 않는 공통 에러 코드. */
 enum class CommonError(override val message: String, override val category: ErrorCategory) : ErrorCode {

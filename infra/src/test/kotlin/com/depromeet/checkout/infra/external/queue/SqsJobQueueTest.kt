@@ -1,7 +1,7 @@
-package com.depromeet.team1.infra.external.queue
+package com.depromeet.checkout.infra.external.queue
 
-import com.depromeet.team1.core.job.JobMessage
-import com.depromeet.team1.core.job.JobQueueException
+import com.depromeet.checkout.core.job.JobMessage
+import com.depromeet.checkout.core.job.JobQueueException
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows

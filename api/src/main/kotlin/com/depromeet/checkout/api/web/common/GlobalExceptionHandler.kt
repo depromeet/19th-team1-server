@@ -1,9 +1,9 @@
-package com.depromeet.team1.api.web.common
+package com.depromeet.checkout.api.web.common
 
-import com.depromeet.team1.core.common.error.AppException
-import com.depromeet.team1.core.common.error.CommonError
-import com.depromeet.team1.core.common.error.ErrorCategory
-import com.depromeet.team1.core.common.error.ErrorCode
+import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.common.error.CommonError
+import com.depromeet.checkout.core.common.error.ErrorCategory
+import com.depromeet.checkout.core.common.error.ErrorCode
 import org.slf4j.LoggerFactory
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity

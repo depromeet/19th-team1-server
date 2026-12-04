@@ -1,6 +1,6 @@
-package com.depromeet.team1.worker.schedule
+package com.depromeet.checkout.worker.schedule
 
-import com.depromeet.team1.core.chat.ChatAnswerService
+import com.depromeet.checkout.core.chat.ChatAnswerService
 import org.springframework.context.annotation.Conditional
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Component

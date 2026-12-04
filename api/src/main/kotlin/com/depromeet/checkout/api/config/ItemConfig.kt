@@ -1,7 +1,7 @@
-package com.depromeet.team1.api.config
+package com.depromeet.checkout.api.config
 
-import com.depromeet.team1.core.item.ItemLimitSettings
-import com.depromeet.team1.core.item.ItemSearchSettings
+import com.depromeet.checkout.core.item.ItemLimitSettings
+import com.depromeet.checkout.core.item.ItemSearchSettings
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean

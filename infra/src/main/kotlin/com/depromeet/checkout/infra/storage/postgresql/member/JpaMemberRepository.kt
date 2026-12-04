@@ -1,10 +1,10 @@
-package com.depromeet.team1.infra.storage.postgresql.member
+package com.depromeet.checkout.infra.storage.postgresql.member
 
-import com.depromeet.team1.core.member.AuthProvider
-import com.depromeet.team1.core.member.Member
-import com.depromeet.team1.core.member.MemberCredential
-import com.depromeet.team1.core.member.MemberRepository
-import com.depromeet.team1.core.member.TermsAgreement
+import com.depromeet.checkout.core.member.AuthProvider
+import com.depromeet.checkout.core.member.Member
+import com.depromeet.checkout.core.member.MemberCredential
+import com.depromeet.checkout.core.member.MemberRepository
+import com.depromeet.checkout.core.member.TermsAgreement
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Transactional
 import java.time.Instant

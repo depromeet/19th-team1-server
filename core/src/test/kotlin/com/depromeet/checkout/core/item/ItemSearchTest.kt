@@ -1,10 +1,10 @@
-package com.depromeet.team1.core.item
+package com.depromeet.checkout.core.item
 
-import com.depromeet.team1.core.common.FixedClock
-import com.depromeet.team1.core.llm.EmbeddingTask
-import com.depromeet.team1.core.llm.FakeEmbeddingClient
-import com.depromeet.team1.core.llm.FakeLlmUsageRepository
-import com.depromeet.team1.core.llm.LlmPurpose
+import com.depromeet.checkout.core.common.FixedClock
+import com.depromeet.checkout.core.llm.EmbeddingTask
+import com.depromeet.checkout.core.llm.FakeEmbeddingClient
+import com.depromeet.checkout.core.llm.FakeLlmUsageRepository
+import com.depromeet.checkout.core.llm.LlmPurpose
 import org.junit.jupiter.api.Test
 import java.time.Instant
 import kotlin.test.assertEquals

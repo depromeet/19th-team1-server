@@ -1,4 +1,4 @@
-package com.depromeet.team1.worker.schedule
+package com.depromeet.checkout.worker.schedule
 
 import org.springframework.context.annotation.Condition
 import org.springframework.context.annotation.ConditionContext

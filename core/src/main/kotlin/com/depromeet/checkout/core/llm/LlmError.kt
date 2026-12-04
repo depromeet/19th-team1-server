@@ -1,7 +1,7 @@
-package com.depromeet.team1.core.llm
+package com.depromeet.checkout.core.llm
 
-import com.depromeet.team1.core.common.error.ErrorCategory
-import com.depromeet.team1.core.common.error.ErrorCode
+import com.depromeet.checkout.core.common.error.ErrorCategory
+import com.depromeet.checkout.core.common.error.ErrorCode
 
 enum class LlmError(override val message: String, override val category: ErrorCategory) : ErrorCode {
     /** 팀이 정한 사용량 상한(사용자별·전체)을 넘었다. 다시 해도 소용없는 실패다. */

@@ -1,4 +1,4 @@
-package com.depromeet.team1.core.llm
+package com.depromeet.checkout.core.llm
 
 /**
  * 정해 둔 벡터를 돌려주는 [EmbeddingClient]. [vectorOf] 로 문장마다 다른 벡터를 줄 수 있다.

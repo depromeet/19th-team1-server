@@ -1,10 +1,10 @@
-package com.depromeet.team1.infra.external.llm
+package com.depromeet.checkout.infra.external.llm
 
-import com.depromeet.team1.core.common.error.AppException
-import com.depromeet.team1.core.llm.LlmClient
-import com.depromeet.team1.core.llm.LlmError
-import com.depromeet.team1.core.llm.LlmRequest
-import com.depromeet.team1.infra.external.llm.gemini.GeminiLlmClient
+import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.llm.LlmClient
+import com.depromeet.checkout.core.llm.LlmError
+import com.depromeet.checkout.core.llm.LlmRequest
+import com.depromeet.checkout.infra.external.llm.gemini.GeminiLlmClient
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import org.junit.jupiter.api.Test

@@ -1,4 +1,4 @@
-package com.depromeet.team1.core.llm
+package com.depromeet.checkout.core.llm
 
 /**
  * 정해 둔 응답을 돌려주는 [LlmClient]. [failWith] 를 주면 실제 구현이 외부 오류를 바꿔 던지듯 그 예외를 던진다.

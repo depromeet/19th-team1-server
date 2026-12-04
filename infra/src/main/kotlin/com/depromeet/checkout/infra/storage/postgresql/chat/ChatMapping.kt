@@ -1,9 +1,9 @@
-package com.depromeet.team1.infra.storage.postgresql.chat
+package com.depromeet.checkout.infra.storage.postgresql.chat
 
-import com.depromeet.team1.core.chat.Chat
-import com.depromeet.team1.core.chat.ChatAnswerReference
-import com.depromeet.team1.core.chat.ChatMessage
-import com.depromeet.team1.core.chat.ChatMessageReference
+import com.depromeet.checkout.core.chat.Chat
+import com.depromeet.checkout.core.chat.ChatAnswerReference
+import com.depromeet.checkout.core.chat.ChatMessage
+import com.depromeet.checkout.core.chat.ChatMessageReference
 
 internal fun Chat.toEntity() = ChatJpaEntity(
     id = id,

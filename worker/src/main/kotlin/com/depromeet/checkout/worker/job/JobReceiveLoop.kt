@@ -1,4 +1,4 @@
-package com.depromeet.team1.worker.job
+package com.depromeet.checkout.worker.job
 
 import org.slf4j.LoggerFactory
 import org.springframework.context.SmartLifecycle

@@ -1,4 +1,4 @@
-package com.depromeet.team1.core.job
+package com.depromeet.checkout.core.job
 
 /**
  * 작업 종류별 수행. [ProcessingJobService] 가 실행을 잡은 뒤 종류에 맞는 구현을 부른다.

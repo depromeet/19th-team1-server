@@ -46,7 +46,7 @@ tasks.register("ciModules") {
 
 // 모든 모듈에 공통으로 적용하는 설정. 모듈별 의존성은 각 모듈의 build.gradle.kts 에 둔다.
 subprojects {
-    group = "com.depromeet.team1"
+    group = "com.depromeet.checkout"
     version = "0.0.1-SNAPSHOT"
 
     apply(plugin = "org.jetbrains.kotlin.jvm")

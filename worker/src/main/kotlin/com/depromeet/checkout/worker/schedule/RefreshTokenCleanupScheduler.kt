@@ -1,6 +1,6 @@
-package com.depromeet.team1.worker.schedule
+package com.depromeet.checkout.worker.schedule
 
-import com.depromeet.team1.core.member.AuthService
+import com.depromeet.checkout.core.member.AuthService
 import org.slf4j.LoggerFactory
 import org.springframework.context.annotation.Conditional
 import org.springframework.scheduling.annotation.Scheduled

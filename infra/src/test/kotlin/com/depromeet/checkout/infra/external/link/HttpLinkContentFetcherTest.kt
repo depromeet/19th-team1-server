@@ -1,11 +1,11 @@
-package com.depromeet.team1.infra.external.link
+package com.depromeet.checkout.infra.external.link
 
-import com.depromeet.team1.core.common.FixedClock
-import com.depromeet.team1.core.common.error.AppException
-import com.depromeet.team1.core.item.CollectLevel
-import com.depromeet.team1.core.item.FetchMiss
-import com.depromeet.team1.core.item.LinkError
-import com.depromeet.team1.core.item.Platform
+import com.depromeet.checkout.core.common.FixedClock
+import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.item.CollectLevel
+import com.depromeet.checkout.core.item.FetchMiss
+import com.depromeet.checkout.core.item.LinkError
+import com.depromeet.checkout.core.item.Platform
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest

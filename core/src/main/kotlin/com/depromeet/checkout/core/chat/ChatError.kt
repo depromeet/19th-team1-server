@@ -1,7 +1,7 @@
-package com.depromeet.team1.core.chat
+package com.depromeet.checkout.core.chat
 
-import com.depromeet.team1.core.common.error.ErrorCategory
-import com.depromeet.team1.core.common.error.ErrorCode
+import com.depromeet.checkout.core.common.error.ErrorCategory
+import com.depromeet.checkout.core.common.error.ErrorCode
 
 enum class ChatError(override val message: String, override val category: ErrorCategory) : ErrorCode {
     CHAT_ANSWER_IN_PROGRESS("답변을 만드는 중입니다. 잠시 후 다시 시도해 주세요.", ErrorCategory.CONFLICT),

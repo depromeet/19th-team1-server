@@ -1,4 +1,4 @@
-package com.depromeet.team1.core.llm
+package com.depromeet.checkout.core.llm
 
 import java.time.Duration
 
@@ -6,7 +6,7 @@ import java.time.Duration
  * LLM 텍스트 생성. 벤더마다 구현을 두고, 벤더를 넘기는 처리까지 감싼 구현 하나만 빈으로 띄운다(`docs/architecture.md` 경계 인터페이스).
  *
  * 직접 부르지 않고 [LlmService] 를 거친다. 사용량 상한 검사와 사용량 기록이 거기서 이뤄진다.
- * 외부 오류는 [LlmError] 의 [com.depromeet.team1.core.common.error.AppException] 으로 바꿔 던진다.
+ * 외부 오류는 [LlmError] 의 [com.depromeet.checkout.core.common.error.AppException] 으로 바꿔 던진다.
  * 호출 한도 초과(429)는 [LlmError.LLM_RATE_LIMITED], 그 밖의 실패는 [LlmError.LLM_UNAVAILABLE] 이다.
  *
  * 텍스트는 없지만 사용량은 온 응답(안전 필터 등)은 던지지 않고 빈 텍스트의 [LlmResponse] 로 돌려준다.

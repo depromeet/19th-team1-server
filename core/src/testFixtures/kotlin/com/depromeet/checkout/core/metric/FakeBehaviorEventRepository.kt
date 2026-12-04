@@ -1,4 +1,4 @@
-package com.depromeet.team1.core.metric
+package com.depromeet.checkout.core.metric
 
 /** 메모리에 이벤트를 쌓는 [BehaviorEventRepository]. [failing] 이 참이면 저장할 때 예외를 던진다(DB 장애 흉내). */
 class FakeBehaviorEventRepository : BehaviorEventRepository {

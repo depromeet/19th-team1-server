@@ -1,4 +1,4 @@
-package com.depromeet.team1.infra.storage.postgresql.item
+package com.depromeet.checkout.infra.storage.postgresql.item
 
 import jakarta.persistence.Column
 import jakarta.persistence.Entity

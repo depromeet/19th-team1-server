@@ -1,4 +1,4 @@
-package com.depromeet.team1.core.chat
+package com.depromeet.checkout.core.chat
 
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals

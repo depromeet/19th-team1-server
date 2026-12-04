@@ -1,6 +1,6 @@
-package com.depromeet.team1.infra.storage.postgresql.member
+package com.depromeet.checkout.infra.storage.postgresql.member
 
-import com.depromeet.team1.core.member.AuthProvider
+import com.depromeet.checkout.core.member.AuthProvider
 import jakarta.persistence.Column
 import jakarta.persistence.Entity
 import jakarta.persistence.EnumType

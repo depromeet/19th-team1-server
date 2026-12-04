@@ -1,6 +1,6 @@
-package com.depromeet.team1.infra.storage.postgresql.job
+package com.depromeet.checkout.infra.storage.postgresql.job
 
-import com.depromeet.team1.core.job.ProcessingJob
+import com.depromeet.checkout.core.job.ProcessingJob
 
 internal fun ProcessingJobJpaEntity.toDomain() = ProcessingJob(
     id = id,

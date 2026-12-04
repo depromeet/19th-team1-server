@@ -1,8 +1,8 @@
-package com.depromeet.team1.infra.storage.postgresql.job
+package com.depromeet.checkout.infra.storage.postgresql.job
 
-import com.depromeet.team1.core.job.JobReason
-import com.depromeet.team1.core.job.JobStatus
-import com.depromeet.team1.core.job.JobType
+import com.depromeet.checkout.core.job.JobReason
+import com.depromeet.checkout.core.job.JobStatus
+import com.depromeet.checkout.core.job.JobType
 import jakarta.persistence.Column
 import jakarta.persistence.Entity
 import jakarta.persistence.EnumType

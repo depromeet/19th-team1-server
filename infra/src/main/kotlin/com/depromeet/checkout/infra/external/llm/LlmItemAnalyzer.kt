@@ -1,14 +1,14 @@
-package com.depromeet.team1.infra.external.llm
+package com.depromeet.checkout.infra.external.llm
 
-import com.depromeet.team1.core.common.error.AppException
-import com.depromeet.team1.core.item.AnalysisRequest
-import com.depromeet.team1.core.item.Category
-import com.depromeet.team1.core.item.ItemAnalysis
-import com.depromeet.team1.core.item.ItemAnalyzer
-import com.depromeet.team1.core.llm.LlmError
-import com.depromeet.team1.core.llm.LlmPurpose
-import com.depromeet.team1.core.llm.LlmRequest
-import com.depromeet.team1.core.llm.LlmService
+import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.item.AnalysisRequest
+import com.depromeet.checkout.core.item.Category
+import com.depromeet.checkout.core.item.ItemAnalysis
+import com.depromeet.checkout.core.item.ItemAnalyzer
+import com.depromeet.checkout.core.llm.LlmError
+import com.depromeet.checkout.core.llm.LlmPurpose
+import com.depromeet.checkout.core.llm.LlmRequest
+import com.depromeet.checkout.core.llm.LlmService
 import org.springframework.stereotype.Component
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode

@@ -1,6 +1,6 @@
-package com.depromeet.team1.infra.external.kakao
+package com.depromeet.checkout.infra.external.kakao
 
-import com.depromeet.team1.core.member.OAuthClient
+import com.depromeet.checkout.core.member.OAuthClient
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import org.springframework.boot.context.properties.bind.Binder

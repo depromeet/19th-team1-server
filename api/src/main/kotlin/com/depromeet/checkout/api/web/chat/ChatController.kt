@@ -1,8 +1,8 @@
-package com.depromeet.team1.api.web.chat
+package com.depromeet.checkout.api.web.chat
 
-import com.depromeet.team1.api.web.common.ApiResponse
-import com.depromeet.team1.api.web.common.CurrentMemberId
-import com.depromeet.team1.core.chat.ChatService
+import com.depromeet.checkout.api.web.common.ApiResponse
+import com.depromeet.checkout.api.web.common.CurrentMemberId
+import com.depromeet.checkout.core.chat.ChatService
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
 import io.swagger.v3.oas.annotations.tags.Tag

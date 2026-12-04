@@ -1,11 +1,11 @@
-package com.depromeet.team1.api.web.member
+package com.depromeet.checkout.api.web.member
 
-import com.depromeet.team1.core.member.AuthProvider
-import com.depromeet.team1.core.member.IssuedTokens
-import com.depromeet.team1.core.member.LoginResult
-import com.depromeet.team1.core.member.MyInfo
-import com.depromeet.team1.core.member.TermsAgreementStatus
-import com.depromeet.team1.core.member.TermsType
+import com.depromeet.checkout.core.member.AuthProvider
+import com.depromeet.checkout.core.member.IssuedTokens
+import com.depromeet.checkout.core.member.LoginResult
+import com.depromeet.checkout.core.member.MyInfo
+import com.depromeet.checkout.core.member.TermsAgreementStatus
+import com.depromeet.checkout.core.member.TermsType
 import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.NotEmpty

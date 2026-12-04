@@ -1,4 +1,4 @@
-package com.depromeet.team1.core.llm
+package com.depromeet.checkout.core.llm
 
 import org.junit.jupiter.api.Test
 import java.time.Instant

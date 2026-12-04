@@ -1,6 +1,6 @@
-package com.depromeet.team1.api.config
+package com.depromeet.checkout.api.config
 
-import com.depromeet.team1.infra.storage.postgresql.PostgreSqlContainerConfiguration
+import com.depromeet.checkout.infra.storage.postgresql.PostgreSqlContainerConfiguration
 import org.hamcrest.Matchers.contains
 import org.hamcrest.Matchers.hasItem
 import org.junit.jupiter.api.Test

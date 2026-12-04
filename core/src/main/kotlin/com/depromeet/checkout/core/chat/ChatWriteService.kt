@@ -1,6 +1,6 @@
-package com.depromeet.team1.core.chat
+package com.depromeet.checkout.core.chat
 
-import com.depromeet.team1.core.common.error.AppException
+import com.depromeet.checkout.core.common.error.AppException
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.time.Instant

@@ -1,4 +1,4 @@
-package com.depromeet.team1.core.chat
+package com.depromeet.checkout.core.chat
 
 /** 화면에 보일 메시지 하나(조회 모델). [references] 는 완료된 답변에만 있다. */
 data class ChatMessageView(val message: ChatMessage, val retryable: Boolean, val references: List<ChatAnswerReference>)

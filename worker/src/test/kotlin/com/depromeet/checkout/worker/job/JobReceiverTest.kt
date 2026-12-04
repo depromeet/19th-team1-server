@@ -1,15 +1,15 @@
-package com.depromeet.team1.worker.job
+package com.depromeet.checkout.worker.job
 
-import com.depromeet.team1.core.common.FixedClock
-import com.depromeet.team1.core.common.awaitUntil
-import com.depromeet.team1.core.job.FakeJobQueue
-import com.depromeet.team1.core.job.FakeProcessingJobRepository
-import com.depromeet.team1.core.job.JobHandler
-import com.depromeet.team1.core.job.JobReason
-import com.depromeet.team1.core.job.JobResult
-import com.depromeet.team1.core.job.JobType
-import com.depromeet.team1.core.job.ProcessingJob
-import com.depromeet.team1.core.job.processingJobService
+import com.depromeet.checkout.core.common.FixedClock
+import com.depromeet.checkout.core.common.awaitUntil
+import com.depromeet.checkout.core.job.FakeJobQueue
+import com.depromeet.checkout.core.job.FakeProcessingJobRepository
+import com.depromeet.checkout.core.job.JobHandler
+import com.depromeet.checkout.core.job.JobReason
+import com.depromeet.checkout.core.job.JobResult
+import com.depromeet.checkout.core.job.JobType
+import com.depromeet.checkout.core.job.ProcessingJob
+import com.depromeet.checkout.core.job.processingJobService
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import java.time.Instant

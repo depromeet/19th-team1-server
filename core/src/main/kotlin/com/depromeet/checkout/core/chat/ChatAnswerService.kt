@@ -1,10 +1,10 @@
-package com.depromeet.team1.core.chat
+package com.depromeet.checkout.core.chat
 
-import com.depromeet.team1.core.common.error.AppException
-import com.depromeet.team1.core.item.ItemService
-import com.depromeet.team1.core.llm.LlmError
-import com.depromeet.team1.core.member.AuthError
-import com.depromeet.team1.core.member.AuthService
+import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.item.ItemService
+import com.depromeet.checkout.core.llm.LlmError
+import com.depromeet.checkout.core.member.AuthError
+import com.depromeet.checkout.core.member.AuthService
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import java.time.Clock

@@ -1,0 +1,179 @@
+name: Claude review
+
+# main·develop 대상 PR 을 Claude 가 적대적으로 리뷰해 PR 댓글로 남긴다. 머지를 막지 않는다. 규칙과 이유: docs/ci.md 6장
+#   - 자동 리뷰: PR 당 한 번. Claude review trigger 워크플로(PR 열림, draft → ready)가 끝나면 돈다. 이미 리뷰 댓글이 있으면 건너뛴다.
+#   - 다시 리뷰: 쓰기 권한이 있는 사람이 PR 에 `/claude-review` 댓글을 쓰면 돈다. 이전 리뷰 댓글에서 지적한 것은 모두 빼고 새 문제만 찾아 새 댓글로 단다.
+# 인증 (저장한 키 없음): GitHub OIDC 토큰을 Anthropic Workload Identity Federation 으로 바꾼다.
+#   Console 의 federation rule 은 기본 브랜치(main)에 있는 이 파일(job_workflow_ref)만 받는다.
+#   workflow_run·issue_comment 는 항상 기본 브랜치의 워크플로로 돈다. 브랜치에서 이 파일을 고쳐도 토큰을 받지 못한다.
+#   rule·서비스 계정·workspace ID 는 비밀값이 아니라 레포 Variables 에 둔다.
+# PR 코드는 실행하지 않는다. diff 와 파일 내용을 git 객체에서 텍스트로만 읽고, Claude 에게 도구를 주지 않는다.
+on:
+  workflow_run:
+    workflows: [Claude review trigger]
+    types: [completed]
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+# 같은 PR 의 리뷰는 하나씩 돈다. 앞 리뷰를 취소하지 않는다. 취소해도 이미 쓴 토큰 비용은 돌아오지 않는다.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.issue.number || github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+env:
+  # 리뷰 모델과 effort. 바꾸면 docs/ci.md 6장도 고친다.
+  CLAUDE_MODEL: claude-opus-5-5
+  CLAUDE_EFFORT: high
+  ANTHROPIC_SDK_VERSION: "2.17.0"
+
+jobs:
+  # Claude 는 이 잡에서만 부른다. 레포 읽기 권한과 OIDC 토큰만 갖고, 댓글은 다음 잡이 쓴다.
+  review:
+    if: >-
+      (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success')
+      || (github.event_name == 'issue_comment' && github.event.issue.pull_request && startsWith(github.event.comment.body, '/claude-review'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+      id-token: write
+    outputs:
+      run: ${{ steps.target.outputs.run }}
+      number: ${{ steps.target.outputs.number }}
+    steps:
+      # 리뷰할 PR 과 리뷰할지를 정한다. 이벤트 값은 모두 환경변수로 넘긴다(명령 주입 방지).
+      - name: 대상 PR
+        id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_PRS: ${{ toJSON(github.event.workflow_run.pull_requests) }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          COMMENTER: ${{ github.event.comment.user.login }}
+        run: |
+          skip() { echo "리뷰하지 않음: $1" | tee -a "$GITHUB_STEP_SUMMARY"; echo "run=false" >> "$GITHUB_OUTPUT"; exit 0; }
+
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_run" ]]; then
+            mode=auto
+            # 외부 포크 PR 은 이 목록이 비어 있다.
+            number=$(jq -r '[.[] | select(.base.ref == "main" or .base.ref == "develop")][0].number // empty' <<< "$RUN_PRS")
+            [[ -n "$number" ]] || skip "main·develop 대상인 같은 레포의 PR 이 아니다"
+          else
+            mode=manual
+            number="$ISSUE_NUMBER"
+            perm=$(gh api "repos/$REPO/collaborators/$COMMENTER/permission" --jq .permission 2> /dev/null || echo none)
+            [[ "$perm" == "admin" || "$perm" == "maintain" || "$perm" == "write" ]] || skip "$COMMENTER 는 쓰기 권한이 없다 ($perm)"
+          fi
+
+          pr=$(gh api "repos/$REPO/pulls/$number")
+          [[ $(jq -r .state <<< "$pr") == "open" ]] || skip "#$number 가 열려 있지 않다"
+          base=$(jq -r .base.ref <<< "$pr")
+          [[ "$base" == "main" || "$base" == "develop" ]] || skip "#$number 는 $base 대상이다"
+          [[ $(jq -r .head.repo.full_name <<< "$pr") == "$REPO" ]] || skip "#$number 는 외부 포크 PR 이다"
+
+          # 이 PR 에 남긴 리뷰 댓글 전부. 봇이 쓴 것만 본다(사람이 표시를 흉내 내도 무시). 있으면 다시 리뷰다.
+          gh api --paginate "repos/$REPO/issues/$number/comments" \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- claude-review -->"))) | .body + "\n\n---\n"' \
+            > "$RUNNER_TEMP/previous.md"
+          if [[ "$mode" == "auto" ]]; then
+            [[ $(jq -r .draft <<< "$pr") == "false" ]] || skip "#$number 는 draft 다"
+            [[ ! -s "$RUNNER_TEMP/previous.md" ]] || skip "#$number 는 이미 리뷰했다. 다시 리뷰는 /claude-review 댓글로"
+          fi
+          [[ -s "$RUNNER_TEMP/previous.md" ]] || rm -f "$RUNNER_TEMP/previous.md"
+
+          jq '{number, title, body, base: {ref: .base.ref}, head: {sha: .head.sha}}' <<< "$pr" > "$RUNNER_TEMP/pr.json"
+          {
+            echo "run=true"
+            echo "number=$number"
+            echo "base=$base"
+          } >> "$GITHUB_OUTPUT"
+          echo "PR #$number ($mode)" >> "$GITHUB_STEP_SUMMARY"
+
+      # 기본 브랜치(main)를 받는다. 리뷰 지시문, 레포 규칙, 스크립트는 여기 것을 쓴다.
+      - if: steps.target.outputs.run == 'true'
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # PR head 를 git 객체로만 받는다. 체크아웃하지 않으므로 PR 의 파일이 실행되지 않는다.
+      - name: PR 받기
+        if: steps.target.outputs.run == 'true'
+        env:
+          NUMBER: ${{ steps.target.outputs.number }}
+        run: git fetch --no-tags origin "+refs/pull/$NUMBER/head:refs/remotes/pr/head"
+
+      - if: steps.target.outputs.run == 'true'
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: SDK 설치
+        if: steps.target.outputs.run == 'true'
+        run: pip install --quiet "anthropic==$ANTHROPIC_SDK_VERSION"
+
+      # 토큰은 리뷰 직전에 받는다. 파일에만 쓰고 로그에는 가린다. 서명이 없는 claim 일부는 rule 확인용으로 남긴다.
+      - name: OIDC 토큰
+        if: steps.target.outputs.run == 'true'
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const fs = require('fs');
+            const token = await core.getIDToken('https://api.anthropic.com');
+            core.setSecret(token);
+            fs.writeFileSync(`${process.env.RUNNER_TEMP}/oidc.jwt`, token, { mode: 0o600 });
+            const claims = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString());
+            const shown = ['sub', 'ref', 'event_name', 'job_workflow_ref', 'repository_id', 'repository_owner_id'];
+            core.info(JSON.stringify(Object.fromEntries(shown.map((k) => [k, claims[k]])), null, 2));
+
+      - name: Claude 리뷰
+        if: steps.target.outputs.run == 'true'
+        env:
+          ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
+          ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+          ANTHROPIC_SERVICE_ACCOUNT_ID: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
+          ANTHROPIC_WORKSPACE_ID: ${{ vars.ANTHROPIC_WORKSPACE_ID }}
+          ANTHROPIC_IDENTITY_TOKEN_FILE: ${{ runner.temp }}/oidc.jwt
+          BASE: ${{ steps.target.outputs.base }}
+        run: |
+          trap 'rm -f "$ANTHROPIC_IDENTITY_TOKEN_FILE"' EXIT
+          python3 scripts/ci/claude-review.py --base "origin/$BASE" --head pr/head \
+            --pr "$RUNNER_TEMP/pr.json" --previous "$RUNNER_TEMP/previous.md" --out "$RUNNER_TEMP/result.json"
+
+      # 파이프(| tee)를 쓰지 않는다. shell 을 정하지 않은 단계는 pipefail 없이 돌아 스크립트의 실패가 가려진다.
+      - name: 결과
+        if: always() && steps.target.outputs.run == 'true'
+        env:
+          REPO: ${{ github.repository }}
+        run: |
+          scripts/ci/claude-review-report.sh "$RUNNER_TEMP/result.json" > "$RUNNER_TEMP/report.md"
+          cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - if: always() && steps.target.outputs.run == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: claude-review
+          path: ${{ runner.temp }}/report.md
+          if-no-files-found: ignore
+
+  # 리뷰마다 댓글을 새로 단다. 이전 댓글은 고치지 않는다. 다시 리뷰는 새 문제만 담으므로 이전 지적이 지워지면 안 된다.
+  comment:
+    needs: review
+    if: always() && needs.review.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: claude-review
+          path: ${{ runner.temp }}
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ needs.review.outputs.number }}
+        run: gh api --method POST "repos/$REPO/issues/$PR/comments" -F "body=@$RUNNER_TEMP/report.md" > /dev/null

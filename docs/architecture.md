@@ -368,7 +368,7 @@ erDiagram
 | created_at | timestamptz | N | 가입 시각 |
 | updated_at | timestamptz | N | |
 | withdrawn_at | timestamptz | Y | 탈퇴 시각 |
-| terms_agreements | jsonb | N | 약관 동의·철회 이력. 기본값 `[]`. 원소는 `{"type": 약관 종류, "version": 버전, "action": "AGREED" 또는 "WITHDRAWN", "at": 시각(UTC)}`이고 쌓기만 한다. 종류·버전별 마지막 원소가 지금 상태다. "지금 버전의 필수 약관에 동의했는지"는 그 종류·지금 버전의 마지막 원소가 `AGREED`인지로 본다. 더할 때는 회원 행을 통째로 저장하지 않고 `terms_agreements = terms_agreements \|\| 원소` UPDATE로 뒤에 붙인다(동시에 와도 하나가 사라지지 않음). 회원 행 저장은 이 컬럼을 바꾸지 않는다. 종류(`core`의 `TermsType`)와 지금 버전은 코드가 갖고, 종류·필수 여부는 `scope.md` 결정 대기 11. 버전이 바뀌면 다시 동의받는다. 철회할 수 있는 종류는 외부 AI 전송 동의(`AI_TRANSFER`) 하나이고, 철회도 `WITHDRAWN` 원소로 뒤에 붙인다 |
+| terms_agreements | jsonb | N | 약관 동의·철회 이력. 기본값 `[]`. 원소는 `{"type": 약관 종류, "version": 버전, "action": "AGREED" 또는 "WITHDRAWN", "at": 시각(UTC)}`이고 쌓기만 한다. 종류·버전별 마지막 원소가 지금 상태다. 외부 AI 전송 동의(`AI_TRANSFER`)를 철회했는지만은 버전과 관계없이 그 종류의 마지막 원소로 본다(예전 버전에서 철회한 뒤 다시 동의하지 않았으면 철회 상태). "지금 버전의 필수 약관에 동의했는지"는 그 종류·지금 버전의 마지막 원소가 `AGREED`인지로 본다. 더할 때는 회원 행을 통째로 저장하지 않고 `terms_agreements = terms_agreements \|\| 원소` UPDATE로 뒤에 붙인다(동시에 와도 하나가 사라지지 않음). 회원 행 저장은 이 컬럼을 바꾸지 않는다. 종류(`core`의 `TermsType`)와 지금 버전은 코드가 갖고, 종류·필수 여부는 `scope.md` 결정 대기 11. 버전이 바뀌면 다시 동의받는다. 철회할 수 있는 종류는 외부 AI 전송 동의(`AI_TRANSFER`) 하나이고, 철회도 `WITHDRAWN` 원소로 뒤에 붙인다 |
 
 #### member_credential
 
@@ -669,7 +669,7 @@ stateDiagram-v2
 | 28 | 카테고리 직접 고르기는 정리 완료 · 실패에서만, 다시 분석하지 않음 | 사용자 값만 바꾸면 된다. 정리 전 · 정리 중에는 받지 않고(409), 재분류 중에 고른 값은 `version` 규칙으로 재분류 결과에 덮이지 않는다 |
 | 29 | 임베딩 실패는 재생성 | 완료로 보이는데 검색 안 되는 저장물 방지 |
 | 30 | saved_item 컬럼 최소화 | item_type, resolved_url, description, site_name, categorized_at, analysis_model, analyzed_at은 두지 않음. 필요하면 컬럼 추가 |
-| 31 | 약관 동의는 테이블 대신 `member.terms_agreements` json | 약관 둘, 회원 100명 규모라 테이블로 나눌 이유가 없고, 로그인 때 회원 조회 한 번으로 동의 여부를 판단해 조회가 하나 준다. 동의·철회를 쌓기만 하고 마지막 원소를 지금 상태로 본다. SQL로 뒤에 붙여 동시 요청에도 기록이 사라지지 않는다 |
+| 31 | 약관 동의는 테이블 대신 `member.terms_agreements` json | 약관 셋, 회원 100명 규모라 테이블로 나눌 이유가 없고, 로그인 때 회원 조회 한 번으로 동의 여부를 판단해 조회가 하나 준다. 동의·철회를 쌓기만 하고 마지막 원소를 지금 상태로 본다. SQL로 뒤에 붙여 동시 요청에도 기록이 사라지지 않는다 |
 | 32 | 드물게 쓰는 조회에는 인덱스를 두지 않음 | 탈퇴·탈취 감지 때만 쓰는 회원별 조회는 프리런칭 규모(회원 100명)에서 인덱스 없이 충분하다 |
 | 33 | 채팅 테이블은 `chat_` 접두 | 대화·메시지·관련 저장물이 한 기능임을 이름으로 묶는다. PK·인덱스·시퀀스 이름도 테이블 이름에 맞춘다 |
 | 34 | 다시 묻기는 같은 답변 행의 `attempt`를 올림 | 새 행을 만들지 않아 대화 순서와 하루 질문 수가 흔들리지 않는다. 늦게 끝난 옛 시도는 `attempt` 조건에 걸려 결과를 버린다 |

@@ -56,6 +56,12 @@ data class SavedItem(
     /** 사용자가 카테고리를 직접 고를 수 있는지. 정리 완료 · 정리 실패만 된다(PRD PROCESS-02). */
     fun canChooseCategory(): Boolean = processStatus == ProcessStatus.DONE || processStatus == ProcessStatus.FAILED
 
+    /**
+     * 재분류(S-9)를 요청할 수 있는지. 정리가 끝난 미분류 저장물만 된다('링크만' 포함, PRD PROCESS-02).
+     * 이미 재분류 중인지는 처리 작업으로 본다.
+     */
+    fun canReclassify(): Boolean = processStatus == ProcessStatus.DONE && category == null
+
     /** 사용자가 메모를 쓸 수 있는지. 정리 완료 · 정리 실패만 된다(PRD INSIGHT-05). 정리 전 · 정리 중 상세는 원문만 연다. */
     fun canEditMemo(): Boolean = processStatus == ProcessStatus.DONE || processStatus == ProcessStatus.FAILED
 

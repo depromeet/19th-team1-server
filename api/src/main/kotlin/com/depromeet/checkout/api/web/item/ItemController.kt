@@ -21,7 +21,7 @@ import org.springframework.web.bind.annotation.RestController
 
 /**
  * 컬렉션 · 저장물 상세 API (spec `be/api-collection.md` S-1 ~ S-11).
- * S-6 · S-9 는 계약만 열어 두고 501 이고, E3-5 · E4-7에서 서비스 호출로 바꾼다. 나머지는 동작한다.
+ * 모두 동작한다.
  */
 @Tag(
     name = "컬렉션",
@@ -30,7 +30,6 @@ import org.springframework.web.bind.annotation.RestController
 )
 @RestController
 @RequestMapping("/api/v1")
-@Suppress("UNUSED_PARAMETER")
 class ItemController(private val itemService: ItemService) {
     @Operation(
         summary = "S-1 현황 카드",
@@ -140,9 +139,9 @@ class ItemController(private val itemService: ItemService) {
 
     @Operation(
         summary = "S-9 재분류 요청",
-        description = NOT_IMPLEMENTED_NOTE +
-            "요청 본문은 없다. 정리가 끝난 미분류 저장물('링크만' 포함)의 카테고리를 AI 가 다시 고른다. " +
-            "못 찾으면 category 는 그대로 null 이다. 403 AUTH_TERMS_AGREEMENT_REQUIRED, 404 ITEM_NOT_FOUND, " +
+        description = "요청 본문은 없다. 정리가 끝난 미분류 저장물('링크만' 포함)의 카테고리를 AI 가 다시 고른다. " +
+            "재분류 중에도 processStatus 는 DONE 이다. 못 찾으면 category 는 그대로 null 이다. " +
+            "받아들인 요청을 하루 5번까지 센다(찾았는지와 관계없다). 403 AUTH_TERMS_AGREEMENT_REQUIRED, 404 ITEM_NOT_FOUND, " +
             "409 ITEM_RECLASSIFY_NOT_ALLOWED(정리 전 · 정리 중, 정리 실패, 카테고리가 있음, 이미 재분류 중), " +
             "429 ITEM_RECLASSIFY_LIMIT_EXCEEDED.",
     )
@@ -151,7 +150,8 @@ class ItemController(private val itemService: ItemService) {
     fun reclassify(
         @Parameter(hidden = true) @CurrentMemberId memberId: Long,
         @PathVariable itemId: Long,
-    ): ApiResponse<ItemReclassifyResponse> = notImplemented("S-9")
+    ): ApiResponse<ItemReclassifyResponse> =
+        ApiResponse(ItemReclassifyResponse.from(itemService.reclassify(memberId, itemId)))
 
     @Operation(
         summary = "S-10 저장물 삭제",

@@ -1,5 +1,6 @@
 package com.depromeet.checkout.infra.storage.postgresql.item
 
+import com.depromeet.checkout.core.item.AnalysisResult
 import com.depromeet.checkout.core.item.Category
 import com.depromeet.checkout.core.item.CollectLevel
 import com.depromeet.checkout.core.item.ItemCard
@@ -36,6 +37,16 @@ class JpaSavedItemCollectionTest : StorageTest() {
         val cards = savedItemRepository.findCards(MEMBER, ItemFilter.ALL, after = null, limit = 50)
 
         assertEquals(listOf(done), cards.ids())
+    }
+
+    @Test
+    fun `카테고리를 정하지 못하고 정리가 끝난 저장물도 컬렉션 목록에 들어간다`() {
+        val id = item(status = ProcessStatus.PENDING)
+
+        finishWithoutCategory(id)
+
+        val cards = savedItemRepository.findCards(MEMBER, ItemFilter.ALL, after = null, limit = 50)
+        assertEquals(listOf(id), cards.ids())
     }
 
     @Test
@@ -245,6 +256,27 @@ class JpaSavedItemCollectionTest : StorageTest() {
         )
         if (deleted) markDeleted(id)
         return id
+    }
+
+    /** 분석 작업이 LLM 을 부르지 않았을 때처럼 카테고리 없이 결과를 저장하고 정리 완료로 둔다. */
+    private fun finishWithoutCategory(id: Long) {
+        savedItemRepository.saveAnalysisResult(
+            id = id,
+            expectedVersion = 0,
+            result = AnalysisResult(
+                title = null,
+                ogImageUrl = null,
+                platform = Platform.OTHER,
+                collectLevel = CollectLevel.LINK_MEMO,
+                category = null,
+                categorySource = null,
+                summary = null,
+                categoryData = null,
+                promptVersion = "none",
+            ),
+            now = NOW,
+        )
+        savedItemRepository.updateProcessStatus(id, ProcessStatus.DONE, null, NOW)
     }
 
     private fun markDeleted(id: Long) {

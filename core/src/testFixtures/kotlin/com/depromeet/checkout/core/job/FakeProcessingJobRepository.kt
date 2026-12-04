@@ -5,8 +5,11 @@ import java.time.Instant
 /**
  * [ProcessingJobRepository] 의 가짜 구현. 실제 구현(JpaProcessingJobRepository)의 조건부 UPDATE 와 같은 조건으로 상태를 바꾼다.
  * 워커 테스트에서 여러 스레드가 함께 쓰므로 메서드를 동기화한다.
+ *
+ * 실제 구현은 저장물 테이블과 이어 회원별로 센다. 가짜는 [memberOf] 로 저장물의 회원을 찾는다(지운 저장물도 찾아야 한다).
  */
-class FakeProcessingJobRepository : ProcessingJobRepository {
+class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> Long? = { null }) :
+    ProcessingJobRepository {
     private val jobs = linkedMapOf<Long, ProcessingJob>()
     private var nextId = 1L
 
@@ -94,6 +97,17 @@ class FakeProcessingJobRepository : ProcessingJobRepository {
         }
         .sortedBy { it.statusChangedAt }
         .take(limit)
+
+    @Synchronized
+    override fun findActiveReclassify(savedItemIds: Collection<Long>): List<ProcessingJob> =
+        jobs.values.filter { it.savedItemId in savedItemIds && it.isReclassify() && it.status in ACTIVE }
+
+    @Synchronized
+    override fun countReclassifySince(memberId: Long, since: Instant): Long = jobs.values.count {
+        it.isReclassify() && !it.createdAt.isBefore(since) && memberOf(it.savedItemId) == memberId
+    }.toLong()
+
+    private fun ProcessingJob.isReclassify() = jobType == JobType.ANALYZE && reason == JobReason.CATEGORY_CHANGED
 
     private fun ProcessingJob.isRunningAttempt(attempt: Int) = status == JobStatus.RUNNING && attemptCount == attempt
 

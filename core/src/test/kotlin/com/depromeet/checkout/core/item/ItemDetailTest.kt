@@ -8,7 +8,8 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ItemDetailTest {
-    private fun detailOf(item: SavedItem) = ItemDetail.of(item, FakeRegistrableDomains())
+    private fun detailOf(item: SavedItem, reclassifying: Boolean = false, reclassifyLimitReached: Boolean = false) =
+        ItemDetail.of(item, FakeRegistrableDomains(), reclassifying, reclassifyLimitReached)
 
     @Test
     fun `원문 주소의 도메인으로 플랫폼 이름을 정한다`() {
@@ -82,6 +83,25 @@ class ItemDetailTest {
 
         assertTrue(detail.linkOnly)
         assertEquals(ItemReclassifyState.AVAILABLE, detail.reclassify)
+    }
+
+    @Test
+    fun `재분류 중인 미분류 저장물은 재분류 버튼이 분류 중이고 처리 상태는 정리 완료다`() {
+        val item = savedItem(id = 1, category = null)
+
+        val detail = detailOf(item, reclassifying = true)
+
+        assertEquals(ItemReclassifyState.IN_PROGRESS, detail.reclassify)
+        assertEquals(ProcessStatus.DONE, detail.processStatus)
+    }
+
+    @Test
+    fun `오늘 재분류를 다 썼으면 재분류 버튼이 한도에 걸린다`() {
+        val item = savedItem(id = 1, category = null)
+
+        val detail = detailOf(item, reclassifyLimitReached = true)
+
+        assertEquals(ItemReclassifyState.LIMIT_REACHED, detail.reclassify)
     }
 
     companion object {

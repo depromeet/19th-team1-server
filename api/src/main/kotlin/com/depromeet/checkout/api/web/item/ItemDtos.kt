@@ -7,6 +7,7 @@ import com.depromeet.checkout.core.item.ItemCardType
 import com.depromeet.checkout.core.item.ItemCollectionSummary
 import com.depromeet.checkout.core.item.ItemDetail
 import com.depromeet.checkout.core.item.ItemFailReason
+import com.depromeet.checkout.core.item.ItemReclassifyResult
 import com.depromeet.checkout.core.item.ItemReclassifyState
 import com.depromeet.checkout.core.item.ItemRetryState
 import com.depromeet.checkout.core.item.Platform
@@ -231,9 +232,14 @@ data class ItemReclassifyResponse(
         allowableValues = ["IN_PROGRESS"],
     )
     val reclassify: ItemReclassifyState,
-    @Schema(description = "재분류 한도(하루 5번)")
+    @Schema(description = "재분류 한도(하루 5번). used 는 이 요청까지 센 값이다")
     val reclassifyLimit: ItemDailyLimitResponse,
-)
+) {
+    companion object {
+        fun from(result: ItemReclassifyResult) =
+            ItemReclassifyResponse(result.reclassify, ItemDailyLimitResponse.from(result.limit))
+    }
+}
 
 data class ItemViewRequest(
     @Schema(

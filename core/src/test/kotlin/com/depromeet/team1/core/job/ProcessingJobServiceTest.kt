@@ -161,6 +161,73 @@ class ProcessingJobServiceTest {
         assertEquals(JobStatus.PENDING, statusOf(fresh))
     }
 
+    @Test
+    fun `실행을 잡으면 수행 전에 시작을 알린다`() {
+        val job = publishedJob()
+
+        service.process(jobQueue.receive(1).single())
+
+        assertEquals(listOf(job.id), handler.started)
+    }
+
+    @Test
+    fun `실행을 잡지 못하면 시작을 알리지 않는다`() {
+        val job = publishedJob()
+        jobQueue.publish(job.id!!)
+        val (first, second) = jobQueue.receive(2)
+        service.process(first)
+
+        service.process(second)
+
+        assertEquals(listOf(job.id), handler.started)
+    }
+
+    @Test
+    fun `결과 저장이 이어지는 작업을 만들면 완료 뒤 발행한다`() {
+        val job = publishedJob()
+        handler.nextJob = { newJob().id }
+        jobQueue.published.clear()
+
+        service.process(jobQueue.receive(1).single())
+
+        val next = jobRepository.all().last()
+        assertEquals(listOf(next.id), jobQueue.published)
+        assertEquals(JobStatus.QUEUED, statusOf(next))
+        assertEquals(JobStatus.DONE, statusOf(job))
+    }
+
+    @Test
+    fun `이어지는 작업 발행이 실패해도 완료는 그대로다`() {
+        val job = publishedJob()
+        handler.nextJob = { newJob().id }
+        jobQueue.publishFailure = IllegalStateException("queue down")
+
+        service.process(jobQueue.receive(1).single())
+
+        assertEquals(JobStatus.DONE, statusOf(job))
+        assertEquals(JobStatus.PENDING, statusOf(jobRepository.all().last()))
+    }
+
+    @Test
+    fun `FAILED 로 끝나면 실패를 알린다`() {
+        val job = publishedJob()
+        handler.failure = JobFailure("LINK_NOT_FOUND", retryable = false)
+
+        service.process(jobQueue.receive(1).single())
+
+        assertEquals(listOf(job.id!! to "LINK_NOT_FOUND"), handler.failed)
+    }
+
+    @Test
+    fun `다시 시도할 실패면 실패를 알리지 않는다`() {
+        publishedJob()
+        handler.failure = JobFailure("LINK_TIMEOUT", retryable = true)
+
+        service.process(jobQueue.receive(1).single())
+
+        assertTrue(handler.failed.isEmpty())
+    }
+
     private var nextItemId = 1L
 
     private fun newJob(savedItemId: Long = nextItemId++): ProcessingJob =
@@ -177,13 +244,27 @@ class ProcessingJobServiceTest {
         var duringHandle: () -> Unit = {}
         var calls = 0
         var saved = 0
+        var nextJob: (() -> Long?)? = null
+        val started = mutableListOf<Long>()
+        val failed = mutableListOf<Pair<Long, String>>()
 
         override fun handle(job: ProcessingJob): JobResult {
             calls++
             duringHandle()
             failure?.let { throw it }
             unexpected?.let { throw it }
-            return JobResult { saved++ }
+            return JobResult {
+                saved++
+                nextJob?.invoke()
+            }
+        }
+
+        override fun onStart(job: ProcessingJob) {
+            started += job.id!!
+        }
+
+        override fun onFailed(job: ProcessingJob, failure: JobFailure) {
+            failed += job.id!! to failure.errorCode
         }
     }
 }

@@ -20,4 +20,5 @@ enum class BehaviorEventName(val code: String) {
     ITEM_VIEWED("item_viewed"),
     ITEM_ORIGINAL_OPENED("item_original_opened"),
     CHAT_QUESTION_SENT("chat_question_sent"),
+    MEMBER_WITHDRAWN("member_withdrawn"),
 }

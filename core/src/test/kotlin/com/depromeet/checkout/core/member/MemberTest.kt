@@ -124,6 +124,24 @@ class MemberTest {
     }
 
     @Test
+    fun `탈퇴하면 탈퇴 상태와 탈퇴 시각을 가진 회원을 돌려준다`() {
+        val member = Member.create("나현", null, NOW)
+
+        val withdrawn = member.withdraw(LATER)
+
+        assertEquals(MemberStatus.WITHDRAWN, withdrawn.status)
+        assertEquals(LATER, withdrawn.withdrawnAt)
+        assertEquals(LATER, withdrawn.updatedAt)
+    }
+
+    @Test
+    fun `이미 탈퇴한 회원은 다시 탈퇴할 수 없다`() {
+        val withdrawn = Member.create("나현", null, NOW).withdraw(LATER)
+
+        assertFailsWith<IllegalStateException> { withdrawn.withdraw(LATER) }
+    }
+
+    @Test
     fun `탈퇴한 회원은 외부 AI 로 보낼 수 없다`() {
         val member = Member.create("나현", null, NOW)
             .copy(termsAgreements = requiredAgreed(NOW), status = MemberStatus.WITHDRAWN, withdrawnAt = LATER)

@@ -34,6 +34,14 @@ interface MemberJpaRepository : JpaRepository<MemberJpaEntity, Long> {
 interface MemberCredentialJpaRepository : JpaRepository<MemberCredentialJpaEntity, Long> {
     fun findByMemberId(memberId: Long): List<MemberCredentialJpaEntity>
 
+    /** 회원의 연결을 끊지 않은 로그인 수단을 [revokedAt] 으로 끊고 끊은 수를 돌려준다. */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(
+        "update MemberCredentialJpaEntity c set c.revokedAt = :revokedAt " +
+            "where c.memberId = :memberId and c.revokedAt is null",
+    )
+    fun revokeActiveByMemberId(@Param("memberId") memberId: Long, @Param("revokedAt") revokedAt: Instant): Int
+
     fun findByProviderAndProviderUserIdAndRevokedAtIsNull(
         provider: AuthProvider,
         providerUserId: String,

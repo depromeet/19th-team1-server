@@ -13,6 +13,12 @@ interface OAuthClient {
      * 환경별 허용 목록에 글자 그대로 있는 주소만 쓰고, 없으면 제공자를 부르지 않고 거절한다.
      */
     fun fetchUser(authorizationCode: String, redirectUri: String): OAuthUser
+
+    /**
+     * 탈퇴할 때 제공자 계정과 앱의 연결을 끊는다. [providerUserId] 는 로그인 수단의 제공자 사용자 ID 다.
+     * 이미 끊긴 계정이면 성공으로 본다. 그 밖의 실패는 [AuthError.AUTH_OAUTH_UNAVAILABLE] 로 던진다.
+     */
+    fun unlink(providerUserId: String)
 }
 
 /** 제공자가 알려 준 사용자. 닉네임과 이메일은 사용자가 제공에 동의하지 않으면 없다. */

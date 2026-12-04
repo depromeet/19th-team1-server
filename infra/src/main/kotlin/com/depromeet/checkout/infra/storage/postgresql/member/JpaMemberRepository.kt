@@ -29,6 +29,13 @@ class JpaMemberRepository(
         credentialJpaRepository.findByMemberId(memberId).map { it.toDomain() }
 
     @Transactional
+    override fun withdraw(member: Member) {
+        val withdrawnAt = checkNotNull(member.withdrawnAt) { "탈퇴한 회원만 저장한다 id=${member.id}" }
+        memberJpaRepository.save(member.toEntity())
+        credentialJpaRepository.revokeActiveByMemberId(member.id!!, withdrawnAt)
+    }
+
+    @Transactional
     override fun appendTermsAgreements(memberId: Long, agreements: List<TermsAgreement>, now: Instant): Int =
         memberJpaRepository.appendTermsAgreements(memberId, agreements.toJsonArray(), now)
 

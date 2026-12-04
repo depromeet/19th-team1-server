@@ -11,6 +11,7 @@ import com.depromeet.checkout.core.member.AuthService
 import com.depromeet.checkout.core.member.MyInfo
 import com.depromeet.checkout.core.member.TermsAgreementStatus
 import com.depromeet.checkout.core.member.TermsType
+import com.depromeet.checkout.core.member.WithdrawalReason
 import org.junit.jupiter.api.Test
 import org.mockito.BDDMockito.given
 import org.mockito.BDDMockito.willThrow
@@ -181,6 +182,69 @@ class MemberControllerTest {
 
         verifyNoInteractions(authService)
     }
+
+    @Test
+    fun `탈퇴는 현재 사용자를 고른 사유로 탈퇴시키고 204 로 응답한다`() {
+        mockMvc
+            .perform(leave(TestJwt.token(42), """{"reasons":["CHAT_HARD_TO_FIND","USE_LESS_THAN_EXPECTED"]}"""))
+            .andExpect(status().isNoContent)
+
+        verify(authService).withdraw(
+            42,
+            setOf(WithdrawalReason.CHAT_HARD_TO_FIND, WithdrawalReason.USE_LESS_THAN_EXPECTED),
+        )
+    }
+
+    @Test
+    fun `탈퇴 사유가 비었거나 없으면 400 으로 응답한다`() {
+        for (body in listOf("""{"reasons":[]}""", "{}")) {
+            mockMvc
+                .perform(leave(TestJwt.token(42), body))
+                .andExpect(status().isBadRequest)
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+        }
+
+        verifyNoInteractions(authService)
+    }
+
+    @Test
+    fun `모르는 탈퇴 사유 코드면 400 으로 응답한다`() {
+        mockMvc
+            .perform(leave(TestJwt.token(42), """{"reasons":["TOO_EXPENSIVE"]}"""))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+
+        verifyNoInteractions(authService)
+    }
+
+    @Test
+    fun `카카오 연결 끊기에 실패하면 500 AUTH_OAUTH_UNAVAILABLE 로 응답한다`() {
+        willThrow(AppException(AuthError.AUTH_OAUTH_UNAVAILABLE, "test"))
+            .given(authService).withdraw(42, setOf(WithdrawalReason.OTHER))
+
+        mockMvc
+            .perform(leave(TestJwt.token(42), """{"reasons":["OTHER"]}"""))
+            .andExpect(status().isInternalServerError)
+            .andExpect(jsonPath("$.code").value("AUTH_OAUTH_UNAVAILABLE"))
+    }
+
+    @Test
+    fun `토큰 없이 탈퇴하면 401 로 응답한다`() {
+        mockMvc
+            .perform(
+                delete(
+                    "/api/v1/members/me",
+                ).contentType(MediaType.APPLICATION_JSON).content("""{"reasons":["OTHER"]}"""),
+            )
+            .andExpect(status().isUnauthorized)
+
+        verifyNoInteractions(authService)
+    }
+
+    private fun leave(token: String, body: String) = delete("/api/v1/members/me")
+        .header(HttpHeaders.AUTHORIZATION, "Bearer $token")
+        .contentType(MediaType.APPLICATION_JSON)
+        .content(body)
 
     private fun withdraw(token: String, type: String) = delete("/api/v1/members/me/terms-agreements/$type")
         .header(HttpHeaders.AUTHORIZATION, "Bearer $token")

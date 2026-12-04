@@ -32,6 +32,22 @@ class MemberController(private val authService: AuthService) {
         ApiResponse(MyInfoResponse.from(authService.myInfo(memberId)))
 
     @Operation(
+        summary = "A-8 회원 탈퇴",
+        description = "탈퇴 사유를 하나 이상 받아 탈퇴한다. 카카오 연결을 끊고 모든 기기의 리프레시 토큰을 지운다. " +
+            "탈퇴한 뒤에는 남은 액세스 토큰도 401 AUTH_UNAUTHORIZED 이고, 같은 카카오 계정으로 로그인하면 새 회원으로 가입된다. " +
+            "데이터는 30일 보관한 뒤 지운다. 사유가 비었거나 모르는 코드면 400 INVALID_INPUT. " +
+            "카카오 연결 끊기에 실패하면 아무것도 바뀌지 않고 500 AUTH_OAUTH_UNAVAILABLE 이며, 그대로 다시 요청할 수 있다.",
+    )
+    @DeleteMapping
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun withdraw(
+        @Parameter(hidden = true) @CurrentMemberId memberId: Long,
+        @Valid @RequestBody request: WithdrawalRequest,
+    ) {
+        authService.withdraw(memberId, request.reasons)
+    }
+
+    @Operation(
         summary = "A-6 약관 동의 상태",
         description = "'개인정보 및 데이터 관리' 화면이 쓴다. 약관 종류마다 필수 여부, 지금 버전, 동의 여부, 마지막 동의 시각을 준다. " +
             "spec 초안 모양이다.",

@@ -27,12 +27,13 @@ class KakaoOAuthClientTest {
         client = clientWithReadTimeout(Duration.ofSeconds(5))
     }
 
-    private fun clientWithReadTimeout(readTimeout: Duration): KakaoOAuthClient {
+    private fun clientWithReadTimeout(readTimeout: Duration, adminKey: String = ADMIN_KEY): KakaoOAuthClient {
         val baseUrl = server.url("/").toString().removeSuffix("/")
         return KakaoOAuthClient(
             KakaoProperties(
                 clientId = "test-client-id",
                 clientSecret = "test-client-secret",
+                adminKey = adminKey,
                 allowedRedirectUris = listOf(REDIRECT_URI, LOCAL_REDIRECT_URI),
                 authBaseUrl = baseUrl,
                 apiBaseUrl = baseUrl,
@@ -192,6 +193,75 @@ class KakaoOAuthClientTest {
         assertEquals(0, server.requestCount)
     }
 
+    @Test
+    fun `어드민 키로 카카오 회원번호의 연결을 끊는다`() {
+        server.enqueue(json(200, """{"id":4012345678}"""))
+
+        client.unlink("4012345678")
+
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/v1/user/unlink", request.url.encodedPath)
+        assertEquals("KakaoAK $ADMIN_KEY", request.headers["Authorization"])
+        assertEquals(
+            mapOf("target_id_type" to "user_id", "target_id" to "4012345678"),
+            formOf(request.body!!.utf8()),
+        )
+    }
+
+    @Test
+    fun `앱과 연결되지 않은 계정(-101)이면 이미 끊긴 것으로 보고 성공한다`() {
+        server.enqueue(json(400, """{"msg":"user not linked","code":-101}"""))
+
+        client.unlink("4012345678")
+
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun `연결 끊기를 카카오가 다른 이유로 거절하면 연동 실패로 바꾼다`() {
+        server.enqueue(json(401, """{"msg":"this access token does not exist","code":-401}"""))
+
+        val error = assertFailsWith<AppException> { client.unlink("4012345678") }
+
+        assertEquals(AuthError.AUTH_OAUTH_UNAVAILABLE, error.errorCode)
+    }
+
+    @Test
+    fun `연결 끊기 중 카카오 서버 오류는 연동 실패로 바꾼다`() {
+        server.enqueue(json(500, """{"msg":"internal","code":-1}"""))
+
+        val error = assertFailsWith<AppException> { client.unlink("4012345678") }
+
+        assertEquals(AuthError.AUTH_OAUTH_UNAVAILABLE, error.errorCode)
+    }
+
+    @Test
+    fun `연결 끊기 응답 시간을 넘기면 연동 실패로 바꾼다`() {
+        val slowClient = clientWithReadTimeout(Duration.ofMillis(200))
+        server.enqueue(
+            MockResponse.Builder()
+                .code(200)
+                .addHeader("Content-Type", "application/json")
+                .body("""{"id":1}""")
+                .headersDelay(1, TimeUnit.SECONDS)
+                .build(),
+        )
+
+        val error = assertFailsWith<AppException> { slowClient.unlink("1") }
+
+        assertEquals(AuthError.AUTH_OAUTH_UNAVAILABLE, error.errorCode)
+    }
+
+    @Test
+    fun `어드민 키가 없으면 카카오를 부르지 않고 연결 끊기를 건너뛴다`() {
+        val noKeyClient = clientWithReadTimeout(Duration.ofSeconds(5), adminKey = "")
+
+        noKeyClient.unlink("4012345678")
+
+        assertEquals(0, server.requestCount)
+    }
+
     private fun json(code: Int, body: String): MockResponse = MockResponse.Builder()
         .code(code)
         .addHeader("Content-Type", "application/json;charset=UTF-8")
@@ -199,6 +269,7 @@ class KakaoOAuthClientTest {
         .build()
 
     companion object {
+        private const val ADMIN_KEY = "test-admin-key"
         private const val REDIRECT_URI = "https://web.example.com/auth/kakao/callback"
         private const val LOCAL_REDIRECT_URI = "http://localhost:3000/auth/kakao/callback"
     }

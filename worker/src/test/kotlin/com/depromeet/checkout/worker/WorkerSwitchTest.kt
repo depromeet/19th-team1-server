@@ -26,6 +26,8 @@ import com.depromeet.checkout.core.member.FakeMemberRepository
 import com.depromeet.checkout.core.member.FakeRefreshTokenRepository
 import com.depromeet.checkout.core.member.MemberConsentService
 import com.depromeet.checkout.core.member.RefreshToken
+import com.depromeet.checkout.core.metric.BehaviorEventService
+import com.depromeet.checkout.core.metric.FakeBehaviorEventRepository
 import com.depromeet.checkout.worker.job.ChatAnswerRunnerConfig
 import com.depromeet.checkout.worker.job.JobReceiveLoop
 import com.depromeet.checkout.worker.job.JobWorkerConfig
@@ -59,6 +61,7 @@ class WorkerSwitchTest {
         AuthSettings(refreshTokenReuseGrace = Duration.ofSeconds(30)),
         itemService(),
         clock,
+        BehaviorEventService(FakeBehaviorEventRepository(), clock),
     )
     private val chatRepository = FakeChatRepository()
     private val chatMessageRepository = FakeChatMessageRepository(chatRepository, clock)

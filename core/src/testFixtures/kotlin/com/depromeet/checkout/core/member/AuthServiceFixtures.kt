@@ -2,6 +2,8 @@ package com.depromeet.checkout.core.member
 
 import com.depromeet.checkout.core.item.ItemService
 import com.depromeet.checkout.core.item.itemService
+import com.depromeet.checkout.core.metric.BehaviorEventService
+import com.depromeet.checkout.core.metric.FakeBehaviorEventRepository
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -22,6 +24,7 @@ fun authService(
     AuthSettings(refreshTokenReuseGrace = Duration.ofSeconds(30)),
     itemService,
     clock,
+    BehaviorEventService(FakeBehaviorEventRepository(), clock),
 )
 
 /** 모든 약관(외부 AI 전송 포함)에 동의한 회원. 외부 AI 로 보낼 수 있다. */

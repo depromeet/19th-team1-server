@@ -4,6 +4,7 @@ import com.depromeet.checkout.core.member.AuthProvider
 import com.depromeet.checkout.core.member.Member
 import com.depromeet.checkout.core.member.MemberCredential
 import com.depromeet.checkout.core.member.MemberRepository
+import com.depromeet.checkout.core.member.MemberStatus
 import com.depromeet.checkout.core.member.TermsAction
 import com.depromeet.checkout.core.member.TermsAgreement
 import com.depromeet.checkout.core.member.TermsType
@@ -42,6 +43,29 @@ class JpaMemberRepositoryTest : StorageTest() {
         assertFailsWith<DataIntegrityViolationException> {
             memberRepository.saveCredential(MemberCredential.create(memberId, AuthProvider.KAKAO, "kakao-1", NOW))
         }
+    }
+
+    @Test
+    fun `탈퇴를 저장하면 회원은 탈퇴 상태가 되고 로그인 수단은 연결을 끊은 상태가 된다`() {
+        val member = memberRepository.signUp(Member.create("나현", null, NOW), AuthProvider.KAKAO, "kakao-withdraw")
+
+        memberRepository.withdraw(member.withdraw(LATER))
+
+        val found = assertNotNull(memberRepository.findById(member.id!!))
+        assertEquals(MemberStatus.WITHDRAWN, found.status)
+        assertEquals(LATER, found.withdrawnAt)
+        assertEquals(listOf(LATER), memberRepository.findCredentials(member.id!!).map { it.revokedAt })
+        assertNull(memberRepository.findActiveCredential(AuthProvider.KAKAO, "kakao-withdraw"))
+    }
+
+    @Test
+    fun `탈퇴한 회원의 카카오 계정으로 새 회원이 가입할 수 있다`() {
+        val old = memberRepository.signUp(Member.create("나현", null, NOW), AuthProvider.KAKAO, "kakao-rejoin")
+        memberRepository.withdraw(old.withdraw(LATER))
+
+        val rejoined = memberRepository.signUp(Member.create("나현", null, LATER), AuthProvider.KAKAO, "kakao-rejoin")
+
+        assertEquals(rejoined.id, memberRepository.findActiveCredential(AuthProvider.KAKAO, "kakao-rejoin")?.memberId)
     }
 
     @Test

@@ -26,6 +26,12 @@ interface MemberRepository {
     fun signUp(member: Member, provider: AuthProvider, providerUserId: String): Member
 
     /**
+     * 탈퇴한 회원([Member.withdraw] 의 결과)을 저장하고, 그 회원의 연결을 끊지 않은 로그인 수단을 탈퇴 시각으로 끊는다.
+     * 둘을 함께 커밋한다. 끊은 로그인 수단의 제공자 계정으로는 새로 가입할 수 있다.
+     */
+    fun withdraw(member: Member)
+
+    /**
      * 약관 동의 이력 뒤에 [agreements] 를 붙이고 수정 시각을 [now] 로 바꾼다. 행을 읽지 않고 DB 에서 붙여,
      * 동시에 와도 한쪽 기록이 사라지지 않는다. 갱신한 행 수(회원이 없으면 0)를 돌려준다.
      */

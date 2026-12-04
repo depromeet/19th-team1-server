@@ -15,10 +15,11 @@ import org.springframework.util.LinkedMultiValueMap
 import org.springframework.web.client.RestClient
 import org.springframework.web.client.RestClientException
 import org.springframework.web.client.RestClientResponseException
+import tools.jackson.databind.json.JsonMapper
 import java.net.http.HttpClient
 
 /**
- * 카카오 로그인. 인가 코드 → 카카오 토큰 → 사용자 정보 순서로 호출한다.
+ * 카카오 로그인. 인가 코드 → 카카오 토큰 → 사용자 정보 순서로 호출한다. 탈퇴할 때는 어드민 키로 연결을 끊는다.
  * 카카오 응답 DTO 는 이 파일 밖으로 내보내지 않고 [OAuthUser] 로 바꿔 돌려준다.
  */
 class KakaoOAuthClient(private val properties: KakaoProperties) : OAuthClient {
@@ -42,6 +43,38 @@ class KakaoOAuthClient(private val properties: KakaoProperties) : OAuthClient {
         }
         val accessToken = requestToken(authorizationCode, redirectUri)
         return requestUser(accessToken).toOAuthUser()
+    }
+
+    /**
+     * 어드민 키로 연결을 끊는다(`POST /v1/user/unlink`). 어드민 키가 없으면(local) 부르지 않고 경고만 남긴다.
+     * 앱과 연결되지 않은 계정(400, 카카오 코드 -101)은 이미 끊긴 것으로 보고 성공으로 끝낸다.
+     * 연결은 끊었는데 탈퇴 저장이 실패해 다시 요청한 경우가 여기에 걸린다.
+     */
+    override fun unlink(providerUserId: String) {
+        if (!properties.isUnlinkConfigured()) {
+            log.warn("카카오 어드민 키가 비어 있어 연결 끊기를 건너뛴다(KAKAO_ADMIN_KEY)")
+            return
+        }
+        val form = LinkedMultiValueMap<String, String>().apply {
+            add("target_id_type", "user_id")
+            add("target_id", providerUserId)
+        }
+        call("연결 끊기") {
+            restClient.post()
+                .uri("${properties.apiBaseUrl}/v1/user/unlink")
+                .header("Authorization", "KakaoAK ${properties.adminKey}")
+                .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                .body(form)
+                .retrieve()
+                .onStatus({ it.value() == 400 }) { _, res ->
+                    // 본문은 오류 코드만 읽고 남기지 않는다. 핸들러가 예외 없이 끝나면 정상 응답으로 처리된다.
+                    val code = runCatching { res.body.use { ERROR_JSON.readTree(it).get("code")?.asInt() } }
+                        .getOrNull()
+                    if (code != NOT_LINKED_USER) throw unavailable("연결 끊기", "status=400 code=$code")
+                    log.info("카카오 연결 끊기: 이미 앱과 연결되지 않은 계정이다(code={})", code)
+                }
+                .toBodilessEntity()
+        }
     }
 
     private fun requestToken(authorizationCode: String, redirectUri: String): String {
@@ -98,6 +131,11 @@ class KakaoOAuthClient(private val properties: KakaoProperties) : OAuthClient {
 
     companion object {
         private val log = LoggerFactory.getLogger(KakaoOAuthClient::class.java)
+
+        /** 카카오 오류 코드: 해당 앱에 카카오계정 연결이 완료되지 않은 사용자. */
+        private const val NOT_LINKED_USER = -101
+
+        private val ERROR_JSON: JsonMapper = JsonMapper.builder().build()
     }
 }
 

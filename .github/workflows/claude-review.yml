@@ -2,7 +2,9 @@ name: Claude review
 
 # main·develop 대상 PR 을 Claude 가 적대적으로 리뷰해 PR 댓글로 남긴다. 머지를 막지 않는다. 규칙과 이유: docs/ci.md 6장
 #   - 자동 리뷰: PR 당 한 번. Claude review trigger 워크플로(PR 열림, draft → ready)가 끝나면 돈다. 이미 리뷰 댓글이 있으면 건너뛴다.
-#   - 다시 리뷰: 쓰기 권한이 있는 사람이 PR 에 `/claude-review` 댓글을 쓰면 돈다. 이전 리뷰 댓글에서 지적한 것은 모두 빼고 새 문제만 찾아 새 댓글로 단다.
+#   - 다시 리뷰: 쓰기 권한이 있는 사람이 PR 에 `/claude-review` 댓글을 쓰면 돈다. 이전 리뷰 댓글에서 지적한 것은 모두 빼고 새 문제만 찾는다.
+#   - 리뷰를 시작하면 "리뷰 중" 댓글을 달고, 끝나면 그 댓글을 결과로 고쳐 쓴다. 리뷰 한 번에 댓글 하나.
+# 잡: target(읽기) → start(댓글 쓰기) → review(읽기 + OIDC 토큰) → comment(댓글 쓰기). Claude 토큰을 받는 잡은 댓글을 쓰지 못한다.
 # 인증 (저장한 키 없음): GitHub OIDC 토큰을 Anthropic Workload Identity Federation 으로 바꾼다.
 #   Console 의 federation rule 은 기본 브랜치(main)에 있는 이 파일(job_workflow_ref)만 받는다.
 #   workflow_run·issue_comment 는 항상 기본 브랜치의 워크플로로 돈다. 브랜치에서 이 파일을 고쳐도 토큰을 받지 못한다.
@@ -30,23 +32,23 @@ env:
   ANTHROPIC_SDK_VERSION: "2.17.0"
 
 jobs:
-  # Claude 는 이 잡에서만 부른다. 레포 읽기 권한과 OIDC 토큰만 갖고, 댓글은 다음 잡이 쓴다.
-  review:
+  # 리뷰할 PR 과 리뷰할지를 정하고, 리뷰에 넘길 PR 정보와 이전 리뷰를 모은다. 이벤트 값은 모두 환경변수로 넘긴다(명령 주입 방지).
+  target:
     if: >-
       (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success')
       || (github.event_name == 'issue_comment' && github.event.issue.pull_request && startsWith(github.event.comment.body, '/claude-review'))
     runs-on: ubuntu-latest
-    timeout-minutes: 30
     permissions:
       contents: read
       pull-requests: read
       issues: read
-      id-token: write
     outputs:
       run: ${{ steps.target.outputs.run }}
       number: ${{ steps.target.outputs.number }}
+      base: ${{ steps.target.outputs.base }}
+      head_sha: ${{ steps.target.outputs.head_sha }}
+      rereview: ${{ steps.target.outputs.rereview }}
     steps:
-      # 리뷰할 PR 과 리뷰할지를 정한다. 이벤트 값은 모두 환경변수로 넘긴다(명령 주입 방지).
       - name: 대상 PR
         id: target
         env:
@@ -76,50 +78,102 @@ jobs:
           [[ "$base" == "main" || "$base" == "develop" ]] || skip "#$number 는 $base 대상이다"
           [[ $(jq -r .head.repo.full_name <<< "$pr") == "$REPO" ]] || skip "#$number 는 외부 포크 PR 이다"
 
+          mkdir -p "$RUNNER_TEMP/input"
           # 이 PR 에 남긴 리뷰 댓글 전부. 봇이 쓴 것만 본다(사람이 표시를 흉내 내도 무시). 있으면 다시 리뷰다.
+          # "리뷰 중" 댓글은 다음 잡이 달므로, 이번 리뷰의 댓글은 여기 들어가지 않는다.
           gh api --paginate "repos/$REPO/issues/$number/comments" \
             --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- claude-review -->"))) | .body + "\n\n---\n"' \
-            > "$RUNNER_TEMP/previous.md"
+            > "$RUNNER_TEMP/input/previous.md"
           if [[ "$mode" == "auto" ]]; then
             [[ $(jq -r .draft <<< "$pr") == "false" ]] || skip "#$number 는 draft 다"
-            [[ ! -s "$RUNNER_TEMP/previous.md" ]] || skip "#$number 는 이미 리뷰했다. 다시 리뷰는 /claude-review 댓글로"
+            [[ ! -s "$RUNNER_TEMP/input/previous.md" ]] || skip "#$number 는 이미 리뷰했다. 다시 리뷰는 /claude-review 댓글로"
           fi
-          [[ -s "$RUNNER_TEMP/previous.md" ]] || rm -f "$RUNNER_TEMP/previous.md"
+          rereview=true
+          [[ -s "$RUNNER_TEMP/input/previous.md" ]] || { rm -f "$RUNNER_TEMP/input/previous.md"; rereview=false; }
 
-          jq '{number, title, body, base: {ref: .base.ref}, head: {sha: .head.sha}}' <<< "$pr" > "$RUNNER_TEMP/pr.json"
+          jq '{number, title, body, base: {ref: .base.ref}, head: {sha: .head.sha}}' <<< "$pr" > "$RUNNER_TEMP/input/pr.json"
           {
             echo "run=true"
             echo "number=$number"
             echo "base=$base"
+            echo "head_sha=$(jq -r .head.sha <<< "$pr")"
+            echo "rereview=$rereview"
           } >> "$GITHUB_OUTPUT"
           echo "PR #$number ($mode)" >> "$GITHUB_STEP_SUMMARY"
 
-      # 기본 브랜치(main)를 받는다. 리뷰 지시문, 레포 규칙, 스크립트는 여기 것을 쓴다.
       - if: steps.target.outputs.run == 'true'
-        uses: actions/checkout@v6
+        uses: actions/upload-artifact@v7
+        with:
+          name: claude-review-input
+          path: ${{ runner.temp }}/input/
+
+  # 리뷰를 시작했다고 바로 알린다. 이 댓글을 comment 잡이 결과로 고쳐 쓴다.
+  start:
+    needs: target
+    if: needs.target.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    outputs:
+      comment_id: ${{ steps.post.outputs.comment_id }}
+    steps:
+      - id: post
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ needs.target.outputs.number }}
+          BASE: ${{ needs.target.outputs.base }}
+          HEAD_SHA: ${{ needs.target.outputs.head_sha }}
+          REREVIEW: ${{ needs.target.outputs.rereview }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Claude 리뷰"
+          [[ "$REREVIEW" != "true" ]] || title="Claude 다시 리뷰"
+          body=$(printf '%s\n' \
+            "<!-- claude-review -->" \
+            "## $title (진행 중)" \
+            "" \
+            "기준 커밋 \`${HEAD_SHA:0:7}\` (\`$BASE\` 대상)으로 리뷰하고 있습니다. 보통 몇 분 걸리고, 끝나면 이 댓글이 결과로 바뀝니다." \
+            "" \
+            "[실행 보기]($RUN_URL)")
+          id=$(gh api --method POST "repos/$REPO/issues/$PR/comments" -f "body=$body" --jq .id)
+          echo "comment_id=$id" >> "$GITHUB_OUTPUT"
+
+  # Claude 는 이 잡에서만 부른다. 레포 읽기 권한과 OIDC 토큰만 갖고, 댓글은 쓰지 못한다.
+  review:
+    needs: [target, start]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: claude-review-input
+          path: ${{ runner.temp }}/input
+
+      # 기본 브랜치(main)를 받는다. 리뷰 지시문, 레포 규칙, 스크립트는 여기 것을 쓴다.
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 0
           persist-credentials: false
 
       # PR head 를 git 객체로만 받는다. 체크아웃하지 않으므로 PR 의 파일이 실행되지 않는다.
       - name: PR 받기
-        if: steps.target.outputs.run == 'true'
         env:
-          NUMBER: ${{ steps.target.outputs.number }}
+          NUMBER: ${{ needs.target.outputs.number }}
         run: git fetch --no-tags origin "+refs/pull/$NUMBER/head:refs/remotes/pr/head"
 
-      - if: steps.target.outputs.run == 'true'
-        uses: actions/setup-python@v6
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
       - name: SDK 설치
-        if: steps.target.outputs.run == 'true'
         run: pip install --quiet "anthropic==$ANTHROPIC_SDK_VERSION"
 
       # 토큰은 리뷰 직전에 받는다. 파일에만 쓰고 로그에는 가린다. 서명이 없는 claim 일부는 rule 확인용으로 남긴다.
       - name: OIDC 토큰
-        if: steps.target.outputs.run == 'true'
         uses: actions/github-script@v8
         with:
           script: |
@@ -132,22 +186,21 @@ jobs:
             core.info(JSON.stringify(Object.fromEntries(shown.map((k) => [k, claims[k]])), null, 2));
 
       - name: Claude 리뷰
-        if: steps.target.outputs.run == 'true'
         env:
           ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
           ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
           ANTHROPIC_SERVICE_ACCOUNT_ID: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
           ANTHROPIC_WORKSPACE_ID: ${{ vars.ANTHROPIC_WORKSPACE_ID }}
           ANTHROPIC_IDENTITY_TOKEN_FILE: ${{ runner.temp }}/oidc.jwt
-          BASE: ${{ steps.target.outputs.base }}
+          BASE: ${{ needs.target.outputs.base }}
         run: |
           trap 'rm -f "$ANTHROPIC_IDENTITY_TOKEN_FILE"' EXIT
           python3 scripts/ci/claude-review.py --base "origin/$BASE" --head pr/head \
-            --pr "$RUNNER_TEMP/pr.json" --previous "$RUNNER_TEMP/previous.md" --out "$RUNNER_TEMP/result.json"
+            --pr "$RUNNER_TEMP/input/pr.json" --previous "$RUNNER_TEMP/input/previous.md" --out "$RUNNER_TEMP/result.json"
 
       # 파이프(| tee)를 쓰지 않는다. shell 을 정하지 않은 단계는 pipefail 없이 돌아 스크립트의 실패가 가려진다.
       - name: 결과
-        if: always() && steps.target.outputs.run == 'true'
+        if: always()
         env:
           REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -161,27 +214,41 @@ jobs:
             cp "$RUNNER_TEMP/full.md" "$RUNNER_TEMP/report.md"
           fi
 
-      - if: always() && steps.target.outputs.run == 'true'
+      - if: always()
         uses: actions/upload-artifact@v7
         with:
           name: claude-review
           path: ${{ runner.temp }}/report.md
           if-no-files-found: ignore
 
-  # 리뷰마다 댓글을 새로 단다. 이전 댓글은 고치지 않는다. 다시 리뷰는 새 문제만 담으므로 이전 지적이 지워지면 안 된다.
+  # "리뷰 중" 댓글을 결과로 고쳐 쓴다. 리뷰 잡이 실패 · 취소돼 결과가 없으면 실패 안내로 바꾼다. "리뷰 중"으로 남기지 않는다.
   comment:
-    needs: review
-    if: always() && needs.review.outputs.run == 'true'
+    needs: [target, start, review]
+    if: always() && needs.start.outputs.comment_id != ''
     runs-on: ubuntu-latest
     permissions:
       pull-requests: write
     steps:
       - uses: actions/download-artifact@v8
+        continue-on-error: true
         with:
           name: claude-review
           path: ${{ runner.temp }}
       - env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          PR: ${{ needs.review.outputs.number }}
-        run: gh api --method POST "repos/$REPO/issues/$PR/comments" -F "body=@$RUNNER_TEMP/report.md" > /dev/null
+          COMMENT_ID: ${{ needs.start.outputs.comment_id }}
+          REVIEW_RESULT: ${{ needs.review.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          body="$RUNNER_TEMP/report.md"
+          if [[ ! -s "$body" ]]; then
+            printf '%s\n' \
+              "<!-- claude-review -->" \
+              "## Claude 리뷰" \
+              "" \
+              "리뷰하지 못했습니다: 리뷰 잡이 중간에 멈췄습니다 ($REVIEW_RESULT). [실행 보기]($RUN_URL)" \
+              "" \
+              "<sub>다시 리뷰받으려면 이 PR에 \`/claude-review\` 댓글을 쓰세요.</sub>" > "$body"
+          fi
+          gh api --method PATCH "repos/$REPO/issues/comments/$COMMENT_ID" -F "body=@$body" > /dev/null

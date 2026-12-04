@@ -3,7 +3,6 @@ package com.depromeet.checkout.core.item
 import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.job.JobFailure
 import com.depromeet.checkout.core.job.JobHandler
-import com.depromeet.checkout.core.job.JobReason
 import com.depromeet.checkout.core.job.JobResult
 import com.depromeet.checkout.core.job.JobType
 import com.depromeet.checkout.core.job.ProcessingJob
@@ -20,7 +19,7 @@ import java.time.Clock
  * EMBED 작업: 실행할 때의 저장물로 검색 벡터를 만들어 저장한다. 벡터는 제목 + 요약 + 주제어 + 메모로 만들고,
  * 요약도 메모도 없으면 만들지 않는다.
  *
- * 정리 중인 저장물은 벡터를 저장하는 트랜잭션에서 정리 완료로 바꾸고, 벡터를 끝내 만들지 못하면 정리 실패로 바꾼다([decidesScreenStatus]).
+ * 정리 중인 저장물은 벡터를 저장하는 트랜잭션에서 정리 완료로 바꾸고, 벡터를 끝내 만들지 못하면 정리 실패로 바꾼다([embedFinishesProcessing]).
  * 벡터를 만들 재료가 없으면 벡터 없이 완료가 된다. 정리 중이 아닌 저장물(메모 변경 등)의 화면 상태는 바꾸지 않는다.
  *
  * 외부 AI 로 보낼 수 없는 회원([MemberConsentService.canSendToExternalAi])이면 임베딩 호출 없이 작업만 끝낸다. 처음 정리 중이던 저장물은
@@ -53,7 +52,7 @@ class EmbedJobHandler(
             val current = itemRepository.findById(item.id)?.takeIf { it.deletedAt == null }
                 ?: throw JobFailure(ERROR_ITEM_DELETED, retryable = false)
             embedding?.let { itemRepository.saveEmbedding(it) }
-            if (decidesScreenStatus(job, current)) {
+            if (embedFinishesProcessing(job, current, jobRepository)) {
                 itemRepository.updateProcessStatus(item.id, ProcessStatus.DONE, null, now)
             }
             null
@@ -64,7 +63,7 @@ class EmbedJobHandler(
     override fun onFailed(job: ProcessingJob, failure: JobFailure) {
         if (failure.errorCode == ERROR_ITEM_DELETED) return
         val item = itemRepository.findById(job.savedItemId) ?: return
-        if (!decidesScreenStatus(job, item)) return
+        if (!embedFinishesProcessing(job, item, jobRepository)) return
         val reason = if (failure.errorCode == LlmError.LLM_LIMIT_EXCEEDED.name) {
             ItemFailReason.DAILY_LIMIT
         } else {
@@ -92,17 +91,6 @@ class EmbedJobHandler(
             savedItemVersion = item.version,
             createdAt = clock.instant(),
         )
-    }
-
-    /**
-     * 이 벡터 작업이 정리 중인 저장물의 정리 완료 · 실패를 정하는가. 처음 정리 · 다시 정리(INITIAL · RETRY)의 벡터 작업은 정한다.
-     * 메모 변경 · 재분류의 벡터 작업은 같은 저장물에 진행 중인 정리 작업이 없을 때만 정한다. 진행 중인 정리 작업이 있으면 그 작업이 정하고,
-     * 없으면 정리의 벡터 작업이 대기 중인 이 작업에 막혀 생기지 않았던 것이라 이 작업이 정하지 않으면 정리 중에서 멈춘다.
-     */
-    private fun decidesScreenStatus(job: ProcessingJob, item: SavedItem): Boolean {
-        if (item.processStatus != ProcessStatus.PROCESSING) return false
-        if (job.reason == JobReason.INITIAL || job.reason == JobReason.RETRY) return true
-        return !jobRepository.existsActiveAnalyze(item.id!!)
     }
 
     companion object {

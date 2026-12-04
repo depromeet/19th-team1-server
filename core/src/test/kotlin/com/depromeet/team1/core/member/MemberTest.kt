@@ -4,6 +4,8 @@ import org.junit.jupiter.api.Test
 import java.time.Instant
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class MemberTest {
     @Test
@@ -85,6 +87,50 @@ class MemberTest {
         assertEquals(setOf(TermsType.SERVICE, TermsType.PRIVACY), member.missingRequiredTerms())
         assertEquals(listOf(agreed(TermsType.SERVICE, LATER)), added)
     }
+
+    @Test
+    fun `필수 약관에 모두 동의한 회원은 외부 AI 로 보낼 수 있다`() {
+        val member = Member.create("나현", null, NOW).copy(termsAgreements = requiredAgreed(NOW))
+
+        assertTrue(member.canSendToExternalAi())
+    }
+
+    @Test
+    fun `필수 약관 동의가 남은 회원은 외부 AI 로 보낼 수 없다`() {
+        val member = Member.create("나현", null, NOW).copy(termsAgreements = listOf(agreed(TermsType.SERVICE, NOW)))
+
+        assertFalse(member.canSendToExternalAi())
+    }
+
+    @Test
+    fun `외부 AI 전송 동의를 철회한 회원은 외부 AI 로 보낼 수 없다`() {
+        val member = Member.create("나현", null, NOW).copy(
+            termsAgreements = requiredAgreed(NOW) + agreed(TermsType.AI_TRANSFER, NOW) +
+                withdrawn(TermsType.AI_TRANSFER, LATER),
+        )
+
+        assertFalse(member.canSendToExternalAi())
+    }
+
+    @Test
+    fun `외부 AI 전송 동의를 철회했다가 다시 동의하면 외부 AI 로 보낼 수 있다`() {
+        val member = Member.create("나현", null, NOW).copy(
+            termsAgreements = requiredAgreed(NOW) + withdrawn(TermsType.AI_TRANSFER, LATER) +
+                agreed(TermsType.AI_TRANSFER, LATER.plusSeconds(60)),
+        )
+
+        assertTrue(member.canSendToExternalAi())
+    }
+
+    @Test
+    fun `탈퇴한 회원은 외부 AI 로 보낼 수 없다`() {
+        val member = Member.create("나현", null, NOW)
+            .copy(termsAgreements = requiredAgreed(NOW), status = MemberStatus.WITHDRAWN, withdrawnAt = LATER)
+
+        assertFalse(member.canSendToExternalAi())
+    }
+
+    private fun requiredAgreed(at: Instant) = TermsType.entries.filter { it.required }.map { agreed(it, at) }
 
     private fun agreed(type: TermsType, at: Instant) = TermsAgreement(type, type.currentVersion, TermsAction.AGREED, at)
 

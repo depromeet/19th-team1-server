@@ -35,6 +35,17 @@ data class Member(
     /** 지금 버전에 아직 동의하지 않은 필수 약관. */
     fun missingRequiredTerms(): Set<TermsType> = TermsType.entries.filter { it.required }.toSet() - agreedCurrentTerms()
 
+    /**
+     * 외부 AI(LLM)로 회원의 정보를 보내도 되는지. 활성 회원이고, 필수 약관에 모두 동의했고, 외부 AI 전송 동의를 철회하지 않았어야 한다.
+     * 외부 AI 로 보내는 API 와 워커가 같은 기준으로 쓴다.
+     */
+    fun canSendToExternalAi(): Boolean =
+        status == MemberStatus.ACTIVE && missingRequiredTerms().isEmpty() && !aiTransferWithdrawn()
+
+    /** 외부 AI 전송 동의의 마지막 기록이 철회인지. 버전과 관계없이 마지막 기록을 본다. */
+    private fun aiTransferWithdrawn(): Boolean =
+        termsAgreements.lastOrNull { it.type == TermsType.AI_TRANSFER }?.action == TermsAction.WITHDRAWN
+
     /** [types] 의 지금 버전에 동의할 때 이력에 더할 기록. 이미 동의한 상태인 종류는 빼고, 더할 것이 없으면 빈 목록이다. */
     fun newTermsAgreements(types: Set<TermsType>, now: Instant): List<TermsAgreement> =
         (types - agreedCurrentTerms()).map { TermsAgreement(it, it.currentVersion, TermsAction.AGREED, now) }

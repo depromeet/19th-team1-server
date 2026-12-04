@@ -65,6 +65,25 @@ class AuthService(
     }
 
     /**
+     * 외부 AI 로 보내는 API 가 처음에 부르는 검사. 보낼 수 없는 회원이면 403 [AuthError.AUTH_TERMS_AGREEMENT_REQUIRED] 로 거절한다.
+     * 기준은 [Member.canSendToExternalAi] 다. 회원이 없으면(토큰은 유효하나 행이 없음) 로그인이 필요하다고 거절한다.
+     */
+    fun requireExternalAiAllowed(memberId: Long) {
+        val member = memberRepository.findById(memberId)
+            ?: throw AppException(AuthError.AUTH_UNAUTHORIZED, "memberId=$memberId")
+        if (!member.canSendToExternalAi()) {
+            throw AppException(
+                AuthError.AUTH_TERMS_AGREEMENT_REQUIRED,
+                "외부 AI 로 보낼 수 없는 회원 memberId=$memberId missing=${member.missingRequiredTerms()}",
+            )
+        }
+    }
+
+    /** 워커가 외부 AI 를 부르기 전에 확인한다. 회원이 없으면 거짓이다. 기준은 [Member.canSendToExternalAi] 다. */
+    fun canSendToExternalAi(memberId: Long): Boolean =
+        memberRepository.findById(memberId)?.canSendToExternalAi() ?: false
+
+    /**
      * 리프레시 토큰으로 새 토큰 쌍을 발급하고 쓴 토큰은 폐기한다(로테이션, revoked_at 기록). 새 토큰은 쓴 토큰의 묶음([RefreshToken.familyId])을 물려받는다.
      * 로테이션으로 폐기된 토큰이 다시 오면, 폐기된 지 유예 시간([AuthSettings.refreshTokenReuseGrace]) 안이면
      * 동시 재발급으로 보고 새 토큰 쌍을 주고, 지났으면 탈취로 보고 그 토큰의 로그인 묶음([RefreshToken.familyId]) 토큰을 모두 지운 뒤 거절한다.

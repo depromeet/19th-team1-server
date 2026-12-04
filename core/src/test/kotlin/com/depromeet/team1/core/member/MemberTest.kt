@@ -189,6 +189,27 @@ class MemberTest {
         assertEquals(TermsAgreementStatus(TermsType.AI_TRANSFER, false, "1", true, null), status)
     }
 
+    @Test
+    fun `외부 AI 전송 동의 기록이 없으면 동의한 상태로 본다`() {
+        assertTrue(Member.create("나현", null, NOW).aiTransferAgreed())
+    }
+
+    @Test
+    fun `외부 AI 전송 동의의 마지막 기록이 철회면 동의하지 않은 상태다`() {
+        val member = Member.create("나현", null, NOW)
+            .copy(termsAgreements = listOf(agreed(TermsType.AI_TRANSFER, NOW), withdrawn(TermsType.AI_TRANSFER, LATER)))
+
+        assertFalse(member.aiTransferAgreed())
+    }
+
+    @Test
+    fun `필수 약관 동의가 남아도 철회하지 않았으면 외부 AI 전송 동의 상태는 참이고 외부 AI 로는 보낼 수 없다`() {
+        val member = Member.create("나현", null, NOW).copy(termsAgreements = listOf(agreed(TermsType.SERVICE, NOW)))
+
+        assertTrue(member.aiTransferAgreed())
+        assertFalse(member.canSendToExternalAi())
+    }
+
     private fun requiredAgreed(at: Instant) = TermsType.entries.filter { it.required }.map { agreed(it, at) }
 
     private fun agreed(type: TermsType, at: Instant) = TermsAgreement(type, type.currentVersion, TermsAction.AGREED, at)

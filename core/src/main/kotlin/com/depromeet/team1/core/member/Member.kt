@@ -40,7 +40,7 @@ data class Member(
      * 외부 AI 로 보내는 API 와 워커가 같은 기준으로 쓴다.
      */
     fun canSendToExternalAi(): Boolean =
-        status == MemberStatus.ACTIVE && missingRequiredTerms().isEmpty() && !aiTransferWithdrawn()
+        status == MemberStatus.ACTIVE && missingRequiredTerms().isEmpty() && aiTransferAgreed()
 
     /**
      * [type] 을 철회할 때 이력에 더할 기록. 이미 철회한 상태면 null 이다. 동의 기록이 없어도 철회 기록을 남긴다.
@@ -54,7 +54,7 @@ data class Member(
 
     /**
      * 약관 종류마다 동의 상태. 동의 여부는 지금 버전의 마지막 기록이 동의인지다.
-     * 외부 AI 전송 동의만 기록이 없으면 동의한 상태로 본다([canSendToExternalAi] 와 같다). 이때 동의 시각은 없다.
+     * 외부 AI 전송 동의는 [aiTransferAgreed] 기준이라 기록이 없으면 동의한 상태로 본다. 이때 동의 시각은 없다.
      */
     fun termsAgreementStatuses(): List<TermsAgreementStatus> {
         val agreed = agreedCurrentTerms()
@@ -64,15 +64,18 @@ data class Member(
                 type = type,
                 required = type.required,
                 version = type.currentVersion,
-                agreed = if (type == TermsType.AI_TRANSFER) !aiTransferWithdrawn() else type in agreed,
+                agreed = if (type == TermsType.AI_TRANSFER) aiTransferAgreed() else type in agreed,
                 agreedAt = current.lastOrNull { it.action == TermsAction.AGREED }?.at,
             )
         }
     }
 
-    /** 외부 AI 전송 동의의 마지막 기록이 철회인지. 버전과 관계없이 마지막 기록을 본다. */
-    private fun aiTransferWithdrawn(): Boolean =
-        termsAgreements.lastOrNull { it.type == TermsType.AI_TRANSFER }?.action == TermsAction.WITHDRAWN
+    /**
+     * 외부 AI 전송 동의 상태(spec A-5 `aiTransferAgreed`, A-6 의 `AI_TRANSFER`). 마지막 기록이 철회가 아니면 참이고, 기록이 없어도 참이다.
+     * 버전과 관계없이 마지막 기록을 본다. 필수 약관 동의 여부와는 별개다. 외부 AI 로 보내도 되는지는 [canSendToExternalAi] 로 판단한다.
+     */
+    fun aiTransferAgreed(): Boolean =
+        termsAgreements.lastOrNull { it.type == TermsType.AI_TRANSFER }?.action != TermsAction.WITHDRAWN
 
     /** [types] 의 지금 버전에 동의할 때 이력에 더할 기록. 이미 동의한 상태인 종류는 빼고, 더할 것이 없으면 빈 목록이다. */
     fun newTermsAgreements(types: Set<TermsType>, now: Instant): List<TermsAgreement> =

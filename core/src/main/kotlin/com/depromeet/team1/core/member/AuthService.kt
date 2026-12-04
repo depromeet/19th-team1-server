@@ -81,7 +81,7 @@ class AuthService(
             email = member.email?.let(MyInfo::maskEmail),
             joinedAt = member.createdAt,
             termsAgreementRequired = member.missingRequiredTerms().isNotEmpty(),
-            aiTransferAgreed = member.canSendToExternalAi(),
+            aiTransferAgreed = member.aiTransferAgreed(),
         )
     }
 

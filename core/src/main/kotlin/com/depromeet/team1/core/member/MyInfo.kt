@@ -4,7 +4,7 @@ import java.time.Instant
 
 /**
  * 내 정보(spec be/api-auth.md A-5). [termsAgreementRequired] 는 로그인 응답과 같은 기준이고,
- * [aiTransferAgreed] 는 외부 AI 전송 검사([Member.canSendToExternalAi])와 같은 기준이다.
+ * [aiTransferAgreed] 는 외부 AI 전송 동의를 철회하지 않았는지([Member.aiTransferAgreed])이고 [termsAgreementRequired] 와 별개다.
  */
 data class MyInfo(
     val memberId: Long,

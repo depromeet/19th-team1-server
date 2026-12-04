@@ -240,14 +240,14 @@ class AuthServiceTest {
                 email = "hy****@kakao.com",
                 joinedAt = NOW,
                 termsAgreementRequired = true,
-                aiTransferAgreed = false,
+                aiTransferAgreed = true,
             ),
             info,
         )
     }
 
     @Test
-    fun `내 정보의 외부 AI 전송 동의는 외부 AI 전송 검사와 같은 기준이다`() {
+    fun `외부 AI 전송 동의를 철회하면 내 정보의 aiTransferAgreed 만 거짓이 되고 termsAgreementRequired 는 그대로다`() {
         val memberId = signedUpMemberId()
         authService.agreeToTerms(memberId, setOf(TermsType.SERVICE, TermsType.PRIVACY))
         val beforeWithdrawal = authService.myInfo(memberId)
@@ -259,6 +259,23 @@ class AuthServiceTest {
         assertFalse(beforeWithdrawal.termsAgreementRequired)
         assertFalse(afterWithdrawal.aiTransferAgreed)
         assertFalse(afterWithdrawal.termsAgreementRequired)
+    }
+
+    @Test
+    fun `필수 약관 동의가 남았고 철회하지 않은 회원은 aiTransferAgreed 가 참이고 termsAgreementRequired 도 참이다`() {
+        val memberId = signedUpMemberId()
+        authService.agreeToTerms(memberId, setOf(TermsType.SERVICE, TermsType.PRIVACY))
+        memberRepository.appendTermsAgreements(
+            memberId,
+            listOf(TermsAgreement(TermsType.PRIVACY, "1", TermsAction.WITHDRAWN, NOW)),
+            NOW,
+        )
+
+        val info = authService.myInfo(memberId)
+
+        assertTrue(info.aiTransferAgreed)
+        assertTrue(info.termsAgreementRequired)
+        assertFalse(authService.canSendToExternalAi(memberId))
     }
 
     @Test

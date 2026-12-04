@@ -623,12 +623,15 @@ private val IPV6_EMBEDDING_IPV4 = listOf(
 /** 요청하면 안 되는 주소. 해석기가 던질 수 있는 [UnknownHostException] 으로 둔다. */
 private class UnsafeAddressException(host: String) : UnknownHostException("요청하지 않는 주소: $host")
 
-/** 요청하지 않은 링크의 결과. 수집 수준은 경로로 정하므로 LINK_MEMO 다. */
+/**
+ * 요청하지 않은 링크의 결과. 수집 수준은 경로로 정하므로 LINK_MEMO 다.
+ * 지원하지 않는 링크면 사이트 이름을 제목으로 준다. 단축 주소에서 넘어온 링크는 저장할 때 이름을 몰랐으므로 여기서 붙는다.
+ */
 private fun notRequested(url: String, platform: Platform) = FetchedLink(
     finalUrl = url,
     platform = platform,
     collectLevel = CollectLevel.LINK_MEMO,
-    title = null,
+    title = LinkSites.siteTitle(url),
     author = null,
     description = null,
     body = null,

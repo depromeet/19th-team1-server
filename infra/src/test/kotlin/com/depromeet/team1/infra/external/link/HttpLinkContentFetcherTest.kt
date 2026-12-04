@@ -171,6 +171,7 @@ class HttpLinkContentFetcherTest {
         assertEquals(CollectLevel.LINK_MEMO, result.collectLevel)
         assertEquals(url, result.finalUrl)
         assertEquals(FetchMiss.NOT_REQUESTED, result.miss)
+        assertEquals("무신사", result.title)
     }
 
     @Test
@@ -1172,6 +1173,26 @@ class HttpLinkContentFetcherTest {
         assertEquals(FetchMiss.NOT_REQUESTED, result.miss)
         assertEquals(localUrl("www.instagram.com/p/abc"), result.finalUrl)
         assertEquals(1, pages.pageRequests)
+    }
+
+    @Test
+    fun `단축 주소가 지원하지 않는 링크로 넘기면 넘어간 곳의 사이트 이름을 제목으로 준다`() {
+        web.enqueue(redirect(localUrl("www.coupang.com/vp/products/1")))
+
+        val result = fetcher.fetch(localUrl("bit.ly/3abcXYZ"))
+
+        assertEquals(FetchMiss.NOT_REQUESTED, result.miss)
+        assertEquals("쿠팡", result.title)
+    }
+
+    @Test
+    fun `링크만 남는 인스타그램 · 유튜브 채널은 제목을 주지 않는다`() {
+        for (url in listOf("https://www.instagram.com/p/abc", "https://www.youtube.com/@someone")) {
+            val result = fetcher.fetch(url)
+
+            assertEquals(FetchMiss.NOT_REQUESTED, result.miss, url)
+            assertNull(result.title, url)
+        }
     }
 
     @Test

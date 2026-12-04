@@ -84,6 +84,10 @@ item:
     save-daily: 20
     retry-daily: 5
     reclassify-daily: 5
+  search:
+    # 채팅 검색 기준값. 질문과의 코사인 유사도가 이 값을 넘는 저장물만 관련 저장물로 본다.
+    # 기본값은 임베딩 실험(docs/llm-evaluation.md 9절)의 잠정값이다. 운영 전에 관련 없음 질문을 늘려 다시 잰다.
+    min-similarity: ${ITEM_SEARCH_MIN_SIMILARITY:0.62}
 
 chat:
   # 같은 프로세스에서 동시에 만드는 채팅 답변 수. 넘으면 칸이 빌 때까지 기다린다. WORKER_ENABLED 와 상관없이 쓴다.

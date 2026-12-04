@@ -6,6 +6,11 @@ import com.depromeet.team1.core.job.FakeProcessingJobRepository
 import com.depromeet.team1.core.job.JobCompletionService
 import com.depromeet.team1.core.job.ProcessingJobService
 import com.depromeet.team1.core.job.ProcessingJobSettings
+import com.depromeet.team1.core.llm.FakeEmbeddingClient
+import com.depromeet.team1.core.llm.FakeLlmClient
+import com.depromeet.team1.core.llm.FakeLlmUsageRepository
+import com.depromeet.team1.core.llm.LlmService
+import com.depromeet.team1.core.llm.LlmUsageSettings
 import com.depromeet.team1.core.member.FakeMemberRepository
 import com.depromeet.team1.core.metric.BehaviorEventService
 import com.depromeet.team1.core.metric.FakeBehaviorEventRepository
@@ -22,6 +27,9 @@ fun itemService(
     settings: ItemLimitSettings = ItemLimitSettings(saveDaily = 20, retryDaily = 5, reclassifyDaily = 5),
     domains: RegistrableDomains = FakeRegistrableDomains(),
     behaviorEvents: FakeBehaviorEventRepository = FakeBehaviorEventRepository(),
+    embeddingClient: FakeEmbeddingClient = FakeEmbeddingClient(),
+    usages: FakeLlmUsageRepository = FakeLlmUsageRepository(),
+    searchSettings: ItemSearchSettings = ItemSearchSettings(minSimilarity = 0.62),
     clock: Clock = FixedClock(Instant.parse("2026-12-12T03:00:00Z")),
 ): ItemService {
     val jobService = ProcessingJobService(
@@ -45,6 +53,14 @@ fun itemService(
         domains,
         members,
         BehaviorEventService(behaviorEvents, clock),
+        LlmService(
+            FakeLlmClient(),
+            embeddingClient,
+            usages,
+            LlmUsageSettings(memberDailyTokenLimit = 1_000_000, globalDailyTokenLimit = 10_000_000),
+            clock,
+        ),
+        searchSettings,
         clock,
     )
 }

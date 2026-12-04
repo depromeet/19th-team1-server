@@ -1,0 +1,110 @@
+package com.depromeet.checkout.core.item
+
+// 컬렉션 · 가져오기 화면이 그리는 저장물 상태(spec `be/api-collection.md`, `be/api-import.md`). 값을 정하는 규칙은 core 에 둔다.
+
+/** S-2 목록의 필터. 세 목록 모두 저장한 시각 순이다. */
+enum class ItemFilter { ALL, UNCONFIRMED, BOOKMARKED }
+
+/** I-2 정리 상태 목록의 필터. 두 목록 모두 저장한 시각 순이다. */
+enum class ImportFilter {
+    /** 정리와 분류가 정상으로 끝나지 않은 저장물: 정리 전, 정리 중, 정리 실패, 정리가 끝난 미분류(재분류 중 포함). */
+    ALL,
+
+    /** 정리가 끝났고 카테고리가 없는 저장물(재분류 중 포함). */
+    UNCLASSIFIED,
+}
+
+/** 저장물 카드 유형 (PRD 4-3). 서버가 정한다. */
+enum class ItemCardType {
+    /** 제목 + 썸네일 */
+    A,
+
+    /** 제목만 */
+    B,
+
+    /** 제목 없음 */
+    C,
+    ;
+
+    companion object {
+        fun of(title: String?, thumbnailUrl: String?): ItemCardType = when {
+            title.isNullOrBlank() -> C
+            thumbnailUrl.isNullOrBlank() -> B
+            else -> A
+        }
+    }
+}
+
+/**
+ * S-3 `linkOnly`("링크만 저장된 자료예요"). 정리가 끝난 [CollectLevel.LINK_MEMO] 저장물이다.
+ * 사이트 이름이 제목인 지원하지 않는 링크(B 카드)도 들어가서, 제목이 없는 C 카드와 기준이 다르다. 정리 실패는 정리 실패 화면을 따른다.
+ */
+fun isLinkOnly(processStatus: ProcessStatus, collectLevel: CollectLevel): Boolean =
+    processStatus == ProcessStatus.DONE && collectLevel == CollectLevel.LINK_MEMO
+
+/** 정리 실패 원인 (PRD 4-1 정리 실패). `saved_item.fail_code` 에 이 이름을 저장한다. */
+enum class ItemFailReason {
+    /** 일시적 오류. 저장하고 5분이 지나도 끝나지 않은 것도 들어간다. */
+    TEMPORARY,
+
+    /** 원문 접근 제한. 비공개 · 없는 페이지. 다시 정리할 수 없다. */
+    ACCESS_DENIED,
+
+    /** 하루 한도 초과(정리 한도). 실패한 날에는 다시 정리할 수 없다. */
+    DAILY_LIMIT,
+}
+
+/** S-3 [다시 정리하기] 버튼 상태. 위에 있는 값이 먼저다. */
+enum class ItemRetryState {
+    /** 버튼 없음: 정리 실패가 아님, 원문 접근 제한(ACCESS_DENIED) */
+    HIDDEN,
+
+    /** 비활성과 이유: 하루 한도 초과(DAILY_LIMIT)로 실패한 날. 한국 시간 자정에 풀린다 */
+    WAIT_NEXT_DAY,
+
+    /** 비활성과 이유: 오늘 다시 정리 5번을 다 씀 */
+    LIMIT_REACHED,
+
+    /** 누를 수 있음: 일시적 오류, 하루 한도 초과로 실패하고 날이 지남 */
+    AVAILABLE,
+    ;
+
+    companion object {
+        /**
+         * [WAIT_NEXT_DAY] · [LIMIT_REACHED] 는 다시 정리(E3-7)를 만들 때 더한다. 그때까지 주지 않는다.
+         * 하루 한도 초과(DAILY_LIMIT)도 그때까지는 [AVAILABLE] 이다.
+         */
+        fun of(failReason: ItemFailReason?): ItemRetryState = when (failReason) {
+            null, ItemFailReason.ACCESS_DENIED -> HIDDEN
+            ItemFailReason.TEMPORARY, ItemFailReason.DAILY_LIMIT -> AVAILABLE
+        }
+    }
+}
+
+/** S-3 재분류 버튼 상태. 위에 있는 값이 먼저다. */
+enum class ItemReclassifyState {
+    /** 버튼 없음: 카테고리를 직접 고름, AI 가 분류함, 정리 실패 */
+    HIDDEN,
+
+    /** 비활성과 안내: 정리 전 · 정리 중 */
+    NOT_READY,
+
+    /** 로딩 "분류 중", 비활성: 재분류 중 */
+    IN_PROGRESS,
+
+    /** 비활성과 이유: 오늘 재분류 5번을 다 씀 */
+    LIMIT_REACHED,
+
+    /** 누를 수 있음: 정리가 끝난 미분류 저장물('링크만' 포함) */
+    AVAILABLE,
+    ;
+
+    companion object {
+        /** [IN_PROGRESS] · [LIMIT_REACHED] 는 재분류(E4-7)를 만들 때 더한다. 그때까지 주지 않는다. */
+        fun of(processStatus: ProcessStatus, category: Category?): ItemReclassifyState = when {
+            processStatus == ProcessStatus.FAILED || category != null -> HIDDEN
+            processStatus == ProcessStatus.PENDING || processStatus == ProcessStatus.PROCESSING -> NOT_READY
+            else -> AVAILABLE
+        }
+    }
+}

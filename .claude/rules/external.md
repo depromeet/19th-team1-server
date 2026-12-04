@@ -1,6 +1,6 @@
 ---
 paths:
-  - "infra/src/main/kotlin/com/depromeet/team1/infra/external/**"
+  - "infra/src/main/kotlin/com/depromeet/checkout/infra/external/**"
 ---
 
 # 외부 연동 규칙

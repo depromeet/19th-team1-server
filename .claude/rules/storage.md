@@ -1,6 +1,6 @@
 ---
 paths:
-  - "infra/src/main/kotlin/com/depromeet/team1/infra/storage/**"
+  - "infra/src/main/kotlin/com/depromeet/checkout/infra/storage/**"
   - "infra/src/main/resources/db/migration/**"
 ---
 

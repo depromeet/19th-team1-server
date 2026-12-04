@@ -1,0 +1,19 @@
+package com.depromeet.checkout.core.item
+
+/**
+ * 가져오기 하루 한도. 한국 시간 자정에 새로 센다.
+ * 값은 실행 모듈이 설정(`item.limit.*`, application.yml)으로 채우고, 여기에는 기본값을 두지 않는다.
+ * 지금 값은 PRD 4-1 하루 한도(논의, scope.md 결정 대기 13)를 임시 가정으로 둔 것이다.
+ */
+data class ItemLimitSettings(
+    /** 저장(I-1). 새로 만든 저장물을 세고, 지운 것도 센다. */
+    val saveDaily: Int,
+    /** 다시 정리(I-3). E3-7 에서 센다. */
+    val retryDaily: Int,
+    /** 재분류(S-9). E4-7 에서 센다. */
+    val reclassifyDaily: Int,
+) {
+    init {
+        require(saveDaily >= 1 && retryDaily >= 1 && reclassifyDaily >= 1) { "하루 한도는 1 이상이다" }
+    }
+}

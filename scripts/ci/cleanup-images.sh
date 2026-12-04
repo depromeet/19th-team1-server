@@ -14,7 +14,7 @@
 #   DRY_RUN        true 면 지울 목록만 출력한다. 기본 true
 #   KEEP           브랜치마다 남길 수. 기본 5
 #   OWNER          패키지를 가진 조직. 기본 depromeet
-#   PACKAGE        패키지 이름. 기본 19th-team1-server
+#   PACKAGE        패키지 이름. 기본 checkout-server
 #   GH_TOKEN       패키지 읽기·지우기 권한이 있는 토큰 (CI 는 packages: write 의 GITHUB_TOKEN)
 #   VERSIONS_JSON  [{"id":1,"tags":["main",...]}, ...] 형식의 파일. 있으면 GHCR 대신 이 목록을 읽는다 (테스트용)
 set -euo pipefail
@@ -22,7 +22,7 @@ set -euo pipefail
 DRY_RUN=${DRY_RUN:-true}
 KEEP=${KEEP:-5}
 OWNER=${OWNER:-depromeet}
-PACKAGE=${PACKAGE:-19th-team1-server}
+PACKAGE=${PACKAGE:-checkout-server}
 BRANCHES='["main","develop"]'
 api="orgs/$OWNER/packages/container/$PACKAGE/versions"
 

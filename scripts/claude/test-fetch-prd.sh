@@ -30,9 +30,9 @@ fi
 [ "\${FAKE_GH_SLOW:-}" = 1 ] && sleep 5
 [ -n "\${FAKE_GH_FAIL:-}" ] && [[ "\$2" == *"\${FAKE_GH_FAIL}"* ]] && exit 1
 case "\$2" in
-  repos/depromeet/19th-team1-spec/commits*) echo "$sha 2026-12-01T13:51:37Z" ;;
-  repos/depromeet/19th-team1-spec/contents/PRD.md?ref=$sha) echo "# PRD 새 내용" ;;
-  repos/depromeet/19th-team1-spec/contents/AGENTS.md*) echo "# AGENTS 새 내용" ;;
+  repos/depromeet/checkout-spec/commits*) echo "$sha 2026-12-01T13:51:37Z" ;;
+  repos/depromeet/checkout-spec/contents/PRD.md?ref=$sha) echo "# PRD 새 내용" ;;
+  repos/depromeet/checkout-spec/contents/AGENTS.md*) echo "# AGENTS 새 내용" ;;
   *) exit 1 ;;
 esac
 SH

@@ -71,7 +71,7 @@ GitHub Actions(`.github/workflows/ci.yml`)가 테스트를 돌리고 서버 이�
 
 | 항목 | 내용 |
 | --- | --- |
-| 위치 | `ghcr.io/depromeet/19th-team1-server` |
+| 위치 | `ghcr.io/depromeet/checkout-server` |
 | 내용 | `api` 실행 jar 하나. `api`가 의존하는 `core`·`infra`·`worker` 모듈이 함께 들어간다 |
 | 태그 | `fp-<지문>`(jar, `Dockerfile`, `.dockerignore` 내용), `<브랜치>-<UTC 시각>-<커밋 7자리>`(브랜치 이력, 예: `develop-20261120-153000-abc1234`), `develop`·`main`(각 서버가 받는 최신) |
 | 권한 | `GITHUB_TOKEN` + `packages: write`. 따로 넣는 비밀값은 없다 |
@@ -111,7 +111,7 @@ GitHub Actions(`.github/workflows/ci.yml`)가 테스트를 돌리고 서버 이�
 대조하는 문서는 두 가지다.
 
 - 서버 문서: `CLAUDE.md`, `.claude/rules/`, `docs/` (`docs/plan/` 제외)
-- spec 레포(`depromeet/19th-team1-spec`) main의 `PRD.md`와 `be/*.md`. 기능의 원본은 PRD이고 웹 파트는 `be/` 스펙을 보고 구현한다. 서버 문서만 보면 코드가 둘과 어긋나도 잡지 못한다.
+- spec 레포(`depromeet/checkout-spec`) main의 `PRD.md`와 `be/*.md`. 기능의 원본은 PRD이고 웹 파트는 `be/` 스펙을 보고 구현한다. 서버 문서만 보면 코드가 둘과 어긋나도 잡지 못한다.
 
 지적하는 것은 아래와 같다. 지시문은 `.github/codex/doc-review.md`, 결과 형식은 `.github/codex/doc-review.schema.json`이다.
 
@@ -139,7 +139,7 @@ GitHub Actions(`.github/workflows/ci.yml`)가 테스트를 돌리고 서버 이�
   mkdir -p ~/.codex-ci
   printf 'cli_auth_credentials_store = "file"\n' > ~/.codex-ci/config.toml
   CODEX_HOME=~/.codex-ci codex login
-  jq -c . ~/.codex-ci/auth.json | gh secret set CODEX_AUTH_JSON -R depromeet/19th-team1-server
+  jq -c . ~/.codex-ci/auth.json | gh secret set CODEX_AUTH_JSON -R depromeet/checkout-server
   ```
 - 시크릿은 한 줄로 줄여 넣는다(`jq -c`). 여러 줄이면 GitHub이 로그에서 줄마다 가려 `{`, `}` 같은 짧은 줄까지 `***`로 바뀐다.
 - Codex는 로그인이 약 8일 지나면 토큰을 갱신하는데, CI는 갱신된 토큰을 시크릿에 다시 쓸 수 없다. 그래서 매주 위 명령으로 다시 로그인해 시크릿을 바꾼다. 같은 워크플로의 `auth-age` 잡이 매일 한 번 마지막 로그인 시각을 보고, 6일이 지났으면 실패로 표시한다.

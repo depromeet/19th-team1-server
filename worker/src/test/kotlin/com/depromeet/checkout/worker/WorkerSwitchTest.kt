@@ -1,0 +1,178 @@
+package com.depromeet.checkout.worker
+
+import com.depromeet.checkout.core.chat.Chat
+import com.depromeet.checkout.core.chat.ChatAnswerRunner
+import com.depromeet.checkout.core.chat.ChatAnswerService
+import com.depromeet.checkout.core.chat.ChatMessage
+import com.depromeet.checkout.core.chat.ChatMessageStatus
+import com.depromeet.checkout.core.chat.FakeChatAnswerer
+import com.depromeet.checkout.core.chat.FakeChatMessageRepository
+import com.depromeet.checkout.core.chat.FakeChatRepository
+import com.depromeet.checkout.core.common.FixedClock
+import com.depromeet.checkout.core.common.awaitUntil
+import com.depromeet.checkout.core.item.itemService
+import com.depromeet.checkout.core.job.FakeJobQueue
+import com.depromeet.checkout.core.job.FakeProcessingJobRepository
+import com.depromeet.checkout.core.job.JobReason
+import com.depromeet.checkout.core.job.JobType
+import com.depromeet.checkout.core.job.ProcessingJob
+import com.depromeet.checkout.core.job.ProcessingJobService
+import com.depromeet.checkout.core.job.TEST_PROCESSING_JOB_SETTINGS
+import com.depromeet.checkout.core.job.processingJobService
+import com.depromeet.checkout.core.member.AuthService
+import com.depromeet.checkout.core.member.AuthSettings
+import com.depromeet.checkout.core.member.FakeAccessTokenIssuer
+import com.depromeet.checkout.core.member.FakeMemberRepository
+import com.depromeet.checkout.core.member.FakeRefreshTokenRepository
+import com.depromeet.checkout.core.member.RefreshToken
+import com.depromeet.checkout.worker.job.ChatAnswerRunnerConfig
+import com.depromeet.checkout.worker.job.JobReceiveLoop
+import com.depromeet.checkout.worker.job.JobWorkerConfig
+import com.depromeet.checkout.worker.schedule.ChatStaleAnswerScheduler
+import com.depromeet.checkout.worker.schedule.JobRepublishScheduler
+import com.depromeet.checkout.worker.schedule.RefreshTokenCleanupScheduler
+import com.depromeet.checkout.worker.schedule.SchedulingConfig
+import org.junit.jupiter.api.Test
+import org.springframework.context.annotation.AnnotationConfigApplicationContext
+import org.springframework.core.env.MapPropertySource
+import java.time.Duration
+import java.time.Instant
+import java.util.UUID
+import java.util.function.Supplier
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+/** 설정 플래그로 받기 루프와 예약 작업을 켜고 끈다. */
+class WorkerSwitchTest {
+    private val clock = FixedClock(Instant.parse("2026-11-21T03:00:00Z"))
+    private val jobRepository = FakeProcessingJobRepository()
+    private val jobQueue = FakeJobQueue()
+    private val service = processingJobService(jobRepository, jobQueue, emptyList(), clock)
+    private val refreshTokenRepository = FakeRefreshTokenRepository()
+    private val authService = AuthService(
+        emptyList(),
+        FakeMemberRepository(),
+        refreshTokenRepository,
+        FakeAccessTokenIssuer(),
+        AuthSettings(refreshTokenReuseGrace = Duration.ofSeconds(30)),
+        clock,
+    )
+    private val chatRepository = FakeChatRepository()
+    private val chatMessageRepository = FakeChatMessageRepository(chatRepository, clock)
+    private val chatAnswerService = ChatAnswerService(
+        chatRepository,
+        chatMessageRepository,
+        itemService(clock = clock),
+        FakeChatAnswerer(),
+        authService,
+        clock,
+    )
+
+    @Test
+    fun `WORKER_ENABLED 가 false 여도 채팅 답변 실행기는 뜬다`() {
+        context("worker.enabled" to "false", "scheduler.enabled" to "false").use { context ->
+            assertEquals(1, context.getBeansOfType(ChatAnswerRunner::class.java).size)
+        }
+    }
+
+    @Test
+    fun `SCHEDULER_ENABLED 가 false 면 멈춘 답변 정리 예약 작업이 뜨지 않는다`() {
+        context("scheduler.enabled" to "false").use { context ->
+            assertTrue(context.getBeansOfType(ChatStaleAnswerScheduler::class.java).isEmpty())
+        }
+    }
+
+    @Test
+    fun `SCHEDULER_ENABLED 가 true 면 30초 넘게 만드는 중인 답변을 주기적으로 실패로 끝낸다`() {
+        val chatId = chatRepository.save(Chat.create(1, clock.instant())).id!!
+        val answer = chatMessageRepository.save(ChatMessage.answer(chatId, clock.instant()))
+        clock.advance(Duration.ofSeconds(31))
+
+        context("scheduler.enabled" to "true", "chat.stale-answer-check-interval" to "PT0.05S").use {
+            awaitUntil { chatMessageRepository.findById(answer.id!!)!!.status == ChatMessageStatus.FAILED }
+        }
+    }
+
+    @Test
+    fun `WORKER_ENABLED 가 false 면 받기 루프가 뜨지 않는다`() {
+        context("worker.enabled" to "false").use { context ->
+            assertTrue(context.getBeansOfType(JobReceiveLoop::class.java).isEmpty())
+            assertTrue(jobQueue.receiveRequests.isEmpty())
+        }
+    }
+
+    @Test
+    fun `WORKER_ENABLED 가 true 면 받기 루프가 큐에서 받는다`() {
+        context("worker.enabled" to "true", "worker.concurrency" to "2").use {
+            awaitUntil { jobQueue.receiveRequests.isNotEmpty() }
+        }
+    }
+
+    @Test
+    fun `SCHEDULER_ENABLED 가 false 면 재발행 예약 작업이 뜨지 않는다`() {
+        context("scheduler.enabled" to "false").use { context ->
+            assertTrue(context.getBeansOfType(JobRepublishScheduler::class.java).isEmpty())
+        }
+    }
+
+    @Test
+    fun `SCHEDULER_ENABLED 가 true 면 멈춘 작업을 주기적으로 다시 발행한다`() {
+        val job = jobRepository.create(ProcessingJob.create(1, JobType.ANALYZE, JobReason.INITIAL, clock.instant()))!!
+        clock.advance(TEST_PROCESSING_JOB_SETTINGS.republishAfter.plusSeconds(1))
+
+        context("scheduler.enabled" to "true", "job.republish-interval" to "PT0.05S").use {
+            awaitUntil { jobQueue.published.contains(job.id) }
+        }
+    }
+
+    @Test
+    fun `SCHEDULER_ENABLED 가 false 면 만료 토큰 정리 예약 작업이 뜨지 않는다`() {
+        context("scheduler.enabled" to "false").use { context ->
+            assertTrue(context.getBeansOfType(RefreshTokenCleanupScheduler::class.java).isEmpty())
+        }
+    }
+
+    @Test
+    fun `SCHEDULER_ENABLED 가 true 면 만료된 리프레시 토큰을 주기적으로 지운다`() {
+        val expired = refreshTokenRepository.save(
+            RefreshToken.create(1, "a".repeat(64), UUID.randomUUID(), clock.instant()),
+        )
+        clock.advance(RefreshToken.VALIDITY)
+        val live = refreshTokenRepository.save(
+            RefreshToken.create(1, "b".repeat(64), UUID.randomUUID(), clock.instant()),
+        )
+
+        context("scheduler.enabled" to "true", "auth.expired-refresh-token-cleanup-interval" to "PT0.05S").use {
+            awaitUntil { refreshTokenRepository.findByTokenHash(expired.tokenHash) == null }
+        }
+
+        assertNotNull(refreshTokenRepository.findByTokenHash(live.tokenHash))
+    }
+
+    private fun context(vararg properties: Pair<String, String>): AnnotationConfigApplicationContext =
+        AnnotationConfigApplicationContext().apply {
+            val defaults = mapOf(
+                "worker.enabled" to "false",
+                "scheduler.enabled" to "false",
+                "job.republish-interval" to "PT1H",
+                "auth.expired-refresh-token-cleanup-interval" to "PT1H",
+                "chat.answer-concurrency" to "2",
+                "chat.stale-answer-check-interval" to "PT1H",
+            )
+            environment.propertySources.addFirst(MapPropertySource("test", defaults + properties.toMap()))
+            registerBean(ProcessingJobService::class.java, Supplier { service })
+            registerBean(FakeJobQueue::class.java, Supplier { jobQueue })
+            registerBean(AuthService::class.java, Supplier { authService })
+            registerBean(ChatAnswerService::class.java, Supplier { chatAnswerService })
+            register(
+                ChatAnswerRunnerConfig::class.java,
+                ChatStaleAnswerScheduler::class.java,
+                JobWorkerConfig::class.java,
+                SchedulingConfig::class.java,
+                JobRepublishScheduler::class.java,
+                RefreshTokenCleanupScheduler::class.java,
+            )
+            refresh()
+        }
+}

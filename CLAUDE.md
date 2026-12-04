@@ -32,7 +32,7 @@
 | [docs/ci.md](docs/ci.md) | CI 실행 범위, 영향받는 테스트를 고르는 규칙, 이미지를 새로 만드는 조건과 그 이유. CI·`scripts/ci/`를 바꿀 때 읽는다 |
 | [docs/plan/](docs/plan/roadmap.md) | 프리런칭 범위(`scope.md`), 에픽·스토리 순서와 진행 방법(`roadmap.md`), 진행 중인 스토리의 세부 작업(`stories/`). 일감을 고르거나 시작할 때 읽는다 |
 | [docs/metrics.md](docs/metrics.md) | 프리런칭 지표, 지표에 쓰는 이벤트와 속성, 기록 위치. 이벤트를 기록하거나 지표를 바꿀 때 읽는다 |
-| `.spec/PRD.md`, `.spec/AGENTS.md` | 기능의 원본인 spec 레포(`depromeet/19th-team1-spec`) main의 PRD와 그 상태·표기 규칙. 세션 시작 때 자동으로 받는다. 다시 받으려면 `scripts/claude/fetch-prd.sh`를 실행한다. 커밋하지 않는다 |
+| `.spec/PRD.md`, `.spec/AGENTS.md` | 기능의 원본인 spec 레포(`depromeet/checkout-spec`) main의 PRD와 그 상태·표기 규칙. 세션 시작 때 자동으로 받는다. 다시 받으려면 `scripts/claude/fetch-prd.sh`를 실행한다. 커밋하지 않는다 |
 
 ## 빌드·실행
 
@@ -41,7 +41,7 @@ docker compose up -d            # 로컬 PostgreSQL (처음엔 cp .env.example .
 ./gradlew build                 # 전체 빌드 + 테스트 (Docker 필요)
 ./gradlew :api:bootRun          # 애플리케이션 실행
 ./gradlew :core:test            # 모듈별 테스트
-./gradlew :core:test --tests "com.depromeet.team1.core.SomeTest"   # 테스트 클래스 하나
+./gradlew :core:test --tests "com.depromeet.checkout.core.SomeTest"   # 테스트 클래스 하나
 ```
 
 - 모듈: `core`(도메인·서비스·경계 인터페이스), `infra`(DB·외부 연동 구현), `api`(컨트롤러, 실행 모듈), `worker`(작업 큐 수신·스케줄러)

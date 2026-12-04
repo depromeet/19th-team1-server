@@ -122,11 +122,13 @@ core        com.depromeet.team1.core
 │   ├── SaveInput.kt, SavedLink.kt         저장 입력값(링크 뽑기, 메모), 링크 정규화 · 저장 때 정하는 값
 │   ├── LinkSites.kt, LinkUrl.kt           도메인 표(플랫폼, 요청하지 않는 곳, 화면 이름)와 주소 읽기. 수집기도 쓴다
 │   ├── OriginalUrl.kt                     원문 주소 규칙 (유튜브 시작 시점)
+│   ├── AnalyzeJobHandler.kt, EmbedJobHandler.kt  ANALYZE · EMBED 작업 수행(수집 → 분석, 벡터 저장과 정리 완료)
+│   ├── ItemAnalyzer.kt, ItemSearch.kt     분석기 인터페이스, 채팅 검색 기준값 · 검색 결과
 │   └── LinkError.kt, ItemError.kt         기능별 에러 코드
 ├── job/                처리 작업, 작업 큐 · 작업 수행 인터페이스, 처리 작업 서비스
 ├── chat/               대화, 메시지, 관련 저장물, 하루 질문 한도, 채팅 서비스, 답변기 · 답변 실행기 인터페이스
 ├── member/             회원, 로그인 수단, 리프레시 토큰, 약관 동의, 인증 서비스
-├── llm/                LLM 호출 인터페이스, 사용량 상한
+├── llm/                LLM · 임베딩 호출 인터페이스, 사용량 상한
 ├── metric/             지표용 행동 이벤트
 └── common/             공통 에러 타입(error/), 한국 시간 하루 경계(KoreanDay)
 
@@ -135,13 +137,13 @@ infra       com.depromeet.team1.infra
 │   ├── item/           SavedItemJpaEntity, Spring Data 저장소, JpaSavedItemRepository(구현), 변환 함수
 │   └── chat/ job/ llm/ member/ metric/   (core 의 기능 이름과 맞춘다)
 ├── external/
-│   ├── llm/            LlmClient 빈 구성, Claude 크레딧 소진 시 Gemini 로 넘기는 FallbackLlmClient
+│   ├── llm/            LlmClient · EmbeddingClient 빈 구성, Claude 크레딧 소진 시 Gemini 로 넘기는 FallbackLlmClient,
+│   │                   저장물 분석기(LlmItemAnalyzer), 채팅 답변기(LlmChatAnswerer)
 │   │   ├── claude/     Claude LLM 클라이언트(기본)
-│   │   └── gemini/     Gemini LLM 클라이언트(대체)
+│   │   └── gemini/     Gemini LLM 클라이언트(대체), Gemini 임베딩 클라이언트
 │   ├── link/           링크 본문·메타데이터 수집 구현
 │   ├── item/           등록 도메인 계산(GuavaRegistrableDomains, 연동 대상이 없어 core 의 기능 이름을 쓴다)
 │   ├── queue/          SQS 작업 큐 구현
-│   ├── chat/           임시 답변기(LLM 없이 최근 저장물로 답함, E6-4에서 실제 구현으로 바꾼다)
 │   └── kakao/          카카오 로그인 구현(OAuthClient)
 ├── security/
 │   └── jwt/            액세스 토큰 발급 구현(AccessTokenIssuer), JWT 서명 키, 검증용 JwtDecoder 빈
@@ -155,7 +157,7 @@ api         com.depromeet.team1.api    (실행 클래스 ApiApplication 만 com.
 └── config/             보안, Swagger, LLM 등 설정
 
 worker      com.depromeet.team1.worker
-├── job/                작업 큐 수신, 작업 실행, 채팅 답변 실행기
+├── job/                작업 큐 수신, 작업 실행, 작업 수행 구현 빈 구성(JobHandlerConfig), 채팅 답변 실행기
 └── schedule/           정해진 시각에 도는 작업
 ```
 
@@ -566,10 +568,10 @@ stateDiagram-v2
 | --- | --- | --- | --- | --- |
 | 1 | 없음 → PENDING | 저장 · 다시 정리 · 재분류 요청 API, 메모 쓰기(EMBED) | 같은 저장물에 PENDING·QUEUED·RUNNING인 ANALYZE 작업이 없음. 부분 유일 인덱스 + `ON CONFLICT ... DO NOTHING`으로 막고, 삽입되지 않으면 API가 409. EMBED는 이 인덱스 대상이 아님. 메모 쓰기는 대기 중(PENDING·QUEUED)인 EMBED 작업이 있으면 새로 만들지 않고 200이다. 그 작업이 실행될 때 최신 메모를 읽는다 | 저장물과 한 트랜잭션 |
 | 2 | PENDING → QUEUED | 발행자(커밋 후) | `status = 'PENDING'` | |
-| 3 | PENDING·QUEUED → RUNNING | 워커(메시지 수신) | `status IN ('PENDING','QUEUED')` 또는 `status = 'RUNNING' AND status_changed_at < now() - 가시성 제한 시간` | `attempt_count + 1`, 워커는 올린 값을 자기 차례 번호로 기억. INITIAL·RETRY ANALYZE면 저장물 `process_status = PROCESSING` |
-| 4 | RUNNING → DONE | 워커 | `status = 'RUNNING' AND attempt_count = 내 차례 번호` | 결과 저장, ANALYZE면 EMBED 작업 생성과 저장물 `process_status = DONE`을 한 트랜잭션으로 |
+| 3 | PENDING·QUEUED → RUNNING | 워커(메시지 수신) | `status IN ('PENDING','QUEUED')` 또는 `status = 'RUNNING' AND status_changed_at < now() - 가시성 제한 시간` | `attempt_count + 1`, 워커는 올린 값을 자기 차례 번호로 기억. INITIAL·RETRY ANALYZE면 저장물 `process_status = PROCESSING`(따로 커밋) |
+| 4 | RUNNING → DONE | 워커 | `status = 'RUNNING' AND attempt_count = 내 차례 번호` | 한 트랜잭션으로: ANALYZE면 분석 결과 · 주제어 저장과 EMBED 작업 생성(커밋 뒤 발행). EMBED면 벡터 저장과, 저장물이 `PROCESSING`이면 `process_status = DONE`. 처음 정리는 벡터가 저장된 순간 완료이고, 벡터를 만들 재료(요약 · 메모)가 없으면 벡터 없이 완료다 |
 | 5 | RUNNING → QUEUED | 워커(재시도할 수 있는 실패, 상한 미만) | 4와 같음 | 메시지를 지우지 않아 가시성 제한 시간 뒤 재전송 |
-| 6 | RUNNING → FAILED | 워커(재시도 불가 실패, 또는 attempt_count 상한) | 4와 같음 | 메시지 삭제. INITIAL·RETRY ANALYZE면 저장물 `process_status = FAILED`, `fail_code` |
+| 6 | RUNNING → FAILED | 워커(재시도 불가 실패, 또는 attempt_count 상한) | 4와 같음 | 메시지 삭제. INITIAL·RETRY ANALYZE이거나, 저장물이 `PROCESSING`인 EMBED면 저장물 `process_status = FAILED`, `fail_code`(따로 커밋). 원인이 없는 글 · 볼 수 없는 글이면 `ACCESS_DENIED`, LLM 사용량 상한이면 `DAILY_LIMIT`, 그 밖은 `TEMPORARY`. 저장물이 지워졌으면(`ITEM_DELETED`) 바꾸지 않는다 |
 | 7 | PENDING·QUEUED·RUNNING → FAILED | DLQ 처리 | `status NOT IN ('DONE','FAILED')` | 원래 오지 않는 경로라 알람도 보냄 |
 | 8 | (상태 그대로) 재발행 | 스케줄러 | PENDING·QUEUED가 N분 넘게 그대로, 또는 RUNNING이 가시성 제한 시간 넘게 그대로 | 메시지가 중복돼도 3번 조건이 하나만 통과시킴 |
 
@@ -580,8 +582,8 @@ stateDiagram-v2
 - 카테고리 직접 고르기는 `process_status`가 DONE · FAILED일 때만 허용한다(정리 전 · 정리 중이면 409). 처리 작업을 만들지 않는다. UPDATE는 `category` · `category_source = USER`를 바꾸고 `category_data`를 비우고 `version`을 올린다. 재분류 중에 고르면 고른 값을 따르고 재분류 결과는 버린다(아래 `version` 규칙).
 - 다시 정리 API는 `process_status`가 DONE · FAILED이고 진행 중 ANALYZE 작업이 없을 때만 허용한다(아니면 409).
 - 결과 저장은 작업 시작 때 읽은 `version`으로 하는 조건부 UPDATE(`WHERE id = ? AND version = ? AND deleted_at IS NULL`, `version + 1`, `updated_at` 갱신). 삭제는 `version`을 올리지 않으므로 `deleted_at` 조건을 함께 건다. 저장할 때 엔티티를 새로 읽어 필드를 복사하지 않는다.
-- `version`이 어긋나면 다시 읽어, 삭제됐으면 버리고, 아니면 사용자가 정한 값(`category_source = USER`인 `category`, `memo`)을 빼고 LLM 결과를 반영한다.
-- 임베딩 실패는 저장물 화면 상태를 바꾸지 않는다. 최종 실패하면 스케줄러가 "DONE인데 임베딩 없는 저장물"을 찾아 EMBED를 다시 만든다.
+- `version`이 어긋나면 다시 읽어, 삭제됐으면 `ITEM_DELETED`로 끝내고, 아니면 다시 시도할 실패(`ITEM_VERSION_CONFLICT`)로 돌려 다음 실행이 새로 읽은 저장물로 다시 분석한다. 분석 결과는 사용자가 정한 값(`category_source = USER`인 `category`, `memo`)을 덮지 않는다.
+- 정리가 끝난 저장물의 임베딩 실패는 화면 상태를 바꾸지 않는다. 처음 정리 중(`PROCESSING`)에 벡터를 끝내 만들지 못하면 정리 실패로 끝낸다. 그대로 두면 정리 중에서 멈추기 때문이다.
 - 재분석도 링크를 다시 수집한다(본문을 저장하지 않으므로). 카테고리를 직접 고르면 다시 분석하지 않는다.
 - LLM 사용량은 호출마다 별도 커밋으로 기록한다. 상한은 호출 전 합계로 검사하는 느슨한 상한이다.
 - 상태가 마지막으로 바뀐 지 30초가 지난 GENERATING 메시지는 FAILED로 본다(아래 채팅 · 저장물 구현 규칙).
@@ -607,7 +609,9 @@ stateDiagram-v2
 - 질문과 답변 두 행은 한 트랜잭션으로 넣는다(`ChatWriteService`). 그 트랜잭션에서 회원의 살아 있는 대화 행을 `for update`로 잠근다. 대화가 없으면 `insert … on conflict do nothing`으로 만든 뒤 잠가, 동시에 와도 대화는 하나만 생긴다. 새 대화 시작과 다시 묻기도 같은 행을 잠근다.
 - 답변을 만드는 동안에는 새 질문을 보내거나 새 대화를 시작할 수 없다(409). 새 대화 시작이 동시에 두 번 오면 뒤의 요청은 지울 대화가 없어 그대로 성공한다.
 - 답변은 커밋 뒤 같은 프로세스에서 비동기로 만든다(`ChatAnswerRunner`, 작업 큐를 거치지 않는다). 동시에 만드는 수는 `chat.answer-concurrency`를 넘지 않고, 넘은 답변은 칸이 빌 때까지 기다린다. 실행기는 `WORKER_ENABLED`와 상관없이 켠다(4장). 웹은 답변을 폴링한다.
-- 답변기(`ChatAnswerer`)는 트랜잭션 밖에서 부른다. 지금은 임시 답변기(`infra/external/chat`)가 최근 저장물 최대 2개로 답한다. 검색(E6-2)과 답변 생성(E6-4)에서 바꾼다.
+- 답변 만들기(`ChatAnswerService`)는 질문 벡터로 내 저장물을 찾고(`ItemService.searchRelated`), 기준값(`item.search.min-similarity`)을 넘는 것이 없으면 LLM을 부르지 않고 "찾지 못했어요"로 답한다. 있으면 관련도순 최대 5개를 답변기(`ChatAnswerer`, `infra/external/llm`의 `LlmChatAnswerer`)에 준다. 검색과 답변기는 트랜잭션 밖에서 부른다.
+- 검색은 회원의 지우지 않은 저장물의 벡터만 읽고(`SavedItemRepository.findEmbeddings`, 저장물 행과 조인) 코사인 유사도를 앱에서 계산한다. 다른 회원의 저장물과 지운 저장물은 나오지 않는다.
+- LLM 사용량 상한(`LLM_LIMIT_EXCEEDED`)에 걸린 답변은 `LIMIT_EXCEEDED`, 그 밖의 실패는 `ERROR`로 끝낸다. 채팅 LLM 호출의 응답 타임아웃은 `llm.chat-timeout`(기본 25초)이다.
 - 답변을 저장할 때는 `chat_message`를 `status = 'GENERATING' and attempt = :받은 번호` 조건으로 먼저 갱신하고, 1건일 때만 같은 트랜잭션에서 관련 저장물을 넣는다. 0건이면 버려진 시도로 보고 결과를 버린다. 스스로 실패 처리할 때도 같은 조건을 쓴다.
 - 30초 실패 처리는 조회 없이 UPDATE 한 문장으로 한다: `where status = 'GENERATING' and updated_at < now() - interval '30 seconds'`. 시각은 DB 기준이다. 예약 작업(`ChatStaleAnswerScheduler`)이 모든 대화에 돌리고, 채팅 화면 불러오기(C-1) · 답변 하나(C-3)를 읽을 때와 질문(C-2) · 다시 묻기(C-4) · 새 대화(C-5) 전에도 그 대화에 돌린다. 예약 작업이 꺼져 있어도 멈춘 답변이 응답에 `GENERATING`으로 남거나 409를 계속 내지 않게 하기 위해서다.
 - LLM 호출 제한 시간은 30초보다 짧게(20초 안팎) 둔다.
@@ -703,20 +707,21 @@ stateDiagram-v2
 | `XxxRepository` | 도메인 모델 저장·조회 | PostgreSQL 구현. 필요하면 다른 DB 구현을 더한다 |
 | `OAuthClient` | 소셜 로그인 인가 코드 + 웹 콜백 주소 → 제공자 사용자 정보 | 제공자별 구현. 지금은 카카오만 (구글은 결정 대기 5) |
 | `AccessTokenIssuer` | 액세스 토큰 발급 | HS256 JWT. 검증은 같은 키의 `JwtDecoder` 빈으로 api 의 Resource Server 가 한다 |
-| `ItemAnalyzer` | 저장물 → 요약·카테고리·주제어 | 텍스트 LLM 분석기 |
+| `ItemAnalyzer` | 수집한 내용 · 메모 → 카테고리 · 요약 · 주제어 · 상세 정보. 수집한 텍스트가 없으면 메모로만 분석하고 요약은 비운다. 텍스트도 메모도 없으면 부르지 않고 기타(출처 AI)로 둔다(`AnalyzeJobHandler`) | `external/llm`의 `LlmItemAnalyzer`. 프롬프트는 실험(`scripts/llm-eval/eval.py`)을 옮긴 것이고 JSON으로 받는다. `LlmService`를 거친다 |
 | `LlmClient` | LLM 텍스트 생성 | 기본 Claude(`external/llm/claude`), Claude 크레딧이 소진되면 Gemini(`external/llm/gemini`)로 넘어간다. 넘기는 처리는 두 클라이언트를 감싼 `FallbackLlmClient`(`external/llm`)가 한다. 빈은 키로 정해 하나만 띄운다(`LlmClientConfiguration`). 둘 다 있으면 `FallbackLlmClient`, 하나만 있으면 그 벤더만 쓰고(Claude만이면 소진돼도 넘기지 않고 `LLM_UNAVAILABLE`) 비어 있는 키 이름을 경고로 남긴다. 둘 다 없으면 `dev`·`prod`는 기동하지 않는다 |
+| `EmbeddingClient` | 문장 → 검색 벡터. 저장물(`DOCUMENT`)과 질문(`QUERY`)을 나눠 모델에 맞는 형식으로 보낸다. `LlmService.embed`를 거쳐 상한 검사와 사용량 기록(EMBED)을 한다 | `external/llm/gemini`의 `GeminiEmbeddingClient`(`gemini-embedding-2`, 768차원). 받은 벡터 차원이 다르면 실패다. 응답에 토큰 수가 없으면 0으로 기록한다 |
 | `JobQueue` | 작업 발행·받기·메시지 삭제 | SQS |
-| `JobHandler` | 작업 종류(ANALYZE, EMBED)별 수행. 외부 호출만 하고 저장할 것은 결과로 돌려준다. 작업 완료와 결과 저장은 서비스가 한 트랜잭션으로 묶는다 | E4-6(`ANALYZE`), E6-2(`EMBED`)에서 만든다. 둘 곳은 그때 정한다 |
+| `JobHandler` | 작업 종류(ANALYZE, EMBED)별 수행. 외부 호출만 하고 저장할 것은 결과로 돌려준다. 작업 완료와 결과 저장은 서비스가 한 트랜잭션으로 묶는다. 결과 저장이 만든 다음 작업은 서비스가 커밋 뒤 발행한다. 시작(`onStart`) · 최종 실패(`onFailed`) 때 저장물 화면 상태를 바꾼다 | `core/item`의 `AnalyzeJobHandler`(ANALYZE), `EmbedJobHandler`(EMBED). 외부 연동은 경계 인터페이스로만 하므로 core에 둔다. 서비스가 아니라 Spring 애너테이션을 붙이지 않고, 빈은 `worker/job/JobHandlerConfig`가 만든다 |
 | `LinkContentFetcher` | 링크 → 제목·작성자·설명·본문·대표 이미지와 플랫폼·수집 수준. 외부 오류(시간 초과, 오류 응답, 호출 한도 초과, 원문 페이지의 도메인이 없음)는 `LinkError` 예외로 던지고, 받지 않기로 한 경우(요청 안 함, 비공개 노션, robots.txt 금지, 위험한 주소, HTML 아님, 리다이렉트 초과)는 수집 누락으로 돌려준다. robots.txt만 없는 도메인으로 넘어가면 robots.txt가 없는 것으로 보고 계속 받는다. 카테고리는 정하지 않는다 | `external/link`의 HTTP 수집기. 유튜브는 oEmbed, 그 외는 웹 페이지 HTML |
 | `RegistrableDomains` | 호스트 → 등록 도메인(`blog.example.co.kr` → `example.co.kr`). 화면 이름(`platformName`)에 쓴다. 공용 접미사 자체이거나 모르는 접미사면 null | `external/item`의 Guava 구현(Public Suffix List). 목록은 Guava 버전에 묶인다 |
-| `ChatAnswerer` | 질문 → 답변 글 + 관련 저장물(답변에 쓴 것 · 관련 자료) | 지금은 임시 답변기(`external/chat`). 검색 · LLM 답변은 E6-2 · E6-4 |
+| `ChatAnswerer` | 질문 + 찾은 저장물 → 답변 글 + 답변에 쓴 저장물 번호. 후보 밖의 번호는 버린다. 검색 · 찾지 못함 · 최대 5개는 `ChatAnswerService`가 정한다 | `external/llm`의 `LlmChatAnswerer`. `LlmService`를 거치고 응답 타임아웃은 `llm.chat-timeout` |
 | `ChatAnswerRunner` | 커밋된 답변을 같은 프로세스에서 비동기로 만든다 | `worker/job/ExecutorChatAnswerRunner`(가상 스레드, 동시 실행 수 상한) |
 
 - **LLM 사용량 상한**(`core`의 `LlmUsageGuard`): LLM 호출은 `LlmService`를 거친다. 상한 검사 → 호출 → 사용량 기록 순서다. 사용자별 상한과 전체 상한을 따로 두고, 단위는 하루(한국 시간 자정 기준)의 입력·출력 토큰 합이다. 넘으면 호출하지 않고 `LLM_LIMIT_EXCEEDED`를 던진다. 상한은 Claude와 Gemini의 토큰을 합쳐 센다. 벤더 호출 한도 초과(429)는 `LLM_RATE_LIMITED`, 그 밖의 호출 실패는 `LLM_UNAVAILABLE`로 구분하고, 이런 일시 오류는 Gemini로 넘기지 않는다. Claude 크레딧 소진은 Anthropic 오류 문서 기준으로 HTTP 402(오류 유형과 상관없이), 429 중 `error.details.error_code`가 `enforced_spend_limit_reached`인 것(월 지출 한도), 400 `invalid_request_error` 중 Console에서 정한 지출 한도에 닿았다는 메시지이거나 선불 잔액이 부족하다는 메시지("credit balance is too low", 공식 문서에는 없다)인 것으로 판정하고 Gemini로 다시 호출한다. 사용량 기록의 모델은 실제로 응답한 모델이다. 응답에 텍스트가 없어도 사용량이 왔으면 쓴 토큰을 기록한 뒤 `LLM_UNAVAILABLE`로 끝낸다. 상한에 걸린 처리 작업은 재시도하지 않고 실패로 끝낸다(아래 비동기 처리 흐름).
 - **현재 사용자**: 컨트롤러는 `@CurrentMemberId memberId: Long`으로 "현재 사용자 ID"만 받는다. 해석은 `api`의 `web/common/CurrentMemberIdArgumentResolver` 한 곳에서 액세스 토큰의 회원 번호(sub)로 한다. 프로필별 헤더 방식은 두지 않는다. `local`도 카카오 로그인으로 토큰을 받는다.
 - **카카오 로그인**: 웹은 인가 코드와 그 코드를 받은 콜백 주소(`redirectUri`)를 함께 보낸다. 서버는 그 주소가 환경별 허용 목록(`KAKAO_ALLOWED_REDIRECT_URIS`)의 값과 글자 그대로 같을 때만 그 주소로 카카오와 교환한다. 앞부분 일치나 패턴 일치는 쓰지 않는다. 목록에 없으면 카카오를 부르지 않고 400 `AUTH_REDIRECT_URI_NOT_ALLOWED`다. 로컬 웹이 개발 서버로 로그인할 수 있게 하려는 것이다.
 - **인증**: 웹은 `Authorization: Bearer <액세스 토큰>`으로 요청한다. 검증은 Spring Security Resource Server(`api/config/SecurityConfig`)가 infra 의 `JwtDecoder` 빈으로 한다. `/actuator/health`, Swagger, `POST /api/v1/auth/**`(로그인·재발급·로그아웃)만 토큰 없이 부르고, 인증 API 에서는 Authorization 헤더를 읽지 않는다. 인증 실패는 401 이고, 만료는 `AUTH_TOKEN_EXPIRED`, 없음·위조는 `AUTH_UNAUTHORIZED`다(`web/common/AuthenticationErrorEntryPoint`). 웹은 만료 코드를 받으면 재발급하고, 재발급이 `AUTH_INVALID_REFRESH_TOKEN`이면 재로그인을 안내한다. 리프레시 토큰은 해시로 찾고(`RefreshTokenRepository.findByTokenHash`), 재발급한 토큰은 쓰던 토큰의 묶음(`familyId`)을 물려받는다. 로그인하면 새 묶음을 시작한다. 재발급으로 폐기된 리프레시 토큰이 다시 오면, 폐기된 지 유예 시간(기본 30초, `AUTH_REFRESH_TOKEN_REUSE_GRACE`) 안이면 동시 재발급으로 보고 새 토큰 쌍을 주고, 지났으면 탈취로 보고 그 토큰과 같은 묶음의 리프레시 토큰을 모두 지운 뒤 401 이다. 다른 묶음(다른 기기의 로그인)은 그대로 둔다. 로그아웃하면 그 토큰 행을 지우고, 지워진 토큰은 모르는 토큰과 같게 401 이다. 탈퇴한 회원의 리프레시 토큰이 오면 그 회원의 토큰을 모두 지우고 401 이다. 약관 동의·철회 이력은 회원 모델(`Member.termsAgreements`)이 갖고, 로그인 응답의 약관 동의 필요 여부는 회원을 읽어 지금 버전의 필수 약관마다 마지막 기록이 동의인지로 정한다. 동의 기록은 `MemberRepository.appendTermsAgreements`로 뒤에 붙인다. 외부 AI 전송 동의(`AI_TRANSFER`)는 철회(`DELETE /api/v1/members/me/terms-agreements/{type}`)할 수 있고, 다시 동의는 약관 동의 API로 받는다. 지금은 필수 약관이 아니어서 동의 기록이 없으면 막지 않고, 웹이 가입 약관 화면에 항목을 붙이면 필수로 바꾼다. 외부 AI로 보내도 되는지는 `Member.canSendToExternalAi`(활성 회원, 필수 약관 모두 동의, 외부 AI 전송 동의를 철회하지 않음) 하나로 판단한다. 외부 AI로 보내는 API(저장, 메모, 카테고리 고르기, 채팅 질문·다시 묻기)는 이 기준이 거짓이면 403 `AUTH_TERMS_AGREEMENT_REQUIRED`이고, 철회 전용 코드는 두지 않는다. 보기 API(목록·상세·원문 열기·북마크·삭제·조회 기록·채팅 불러오기·새 대화)는 검사하지 않는다. 내 정보(`GET /api/v1/members/me`)는 `termsAgreementRequired`(로그인과 같은 기준)와 `aiTransferAgreed`(외부 AI 전송 동의의 마지막 기록이 철회가 아니면 참, 기록이 없어도 참. 약관 동의 상태의 `AI_TRANSFER`와 같은 기준)를 따로 주고, 이메일은 `@` 앞 두 글자만 남겨 가린다. 약관 동의 상태(`GET /api/v1/members/me/terms-agreements`)는 종류마다 지금 버전의 동의 여부와 마지막 동의 시각을 준다. 외부 AI 전송 동의(`AI_TRANSFER`)만 예외로, 버전과 관계없이 마지막 기록이 철회가 아니면 동의(`agreed`)이고, 기록이 없으면 동의이며 `agreedAt`은 null이다.
-- **꺼내기**: 인사이트(대시보드 · 컬렉션)와 채팅 검색이다. 둘 다 저장물 조회와 열람 로그 기록을 공통으로 쓴다. 채팅 검색의 임베딩은 PostgreSQL에 `bytea`로 저장하고 유사도는 앱에서 계산한다.
+- **꺼내기**: 인사이트(대시보드 · 컬렉션)와 채팅 검색이다. 둘 다 저장물 조회와 열람 로그 기록을 공통으로 쓴다. 채팅 검색의 임베딩은 PostgreSQL에 `bytea`로 저장하고 유사도는 앱에서 계산한다. 질문 벡터(`task: search result | query: …`)와 회원의 지우지 않은 저장물 벡터의 코사인 유사도가 기준값(`item.search.min-similarity`, 기본 0.62)을 넘는 것을 관련도순으로 쓴다. 질문 벡터 호출도 `LlmService`를 거쳐 사용량(EMBED, `chat_message_id`)을 남긴다.
 
 ### 비동기 처리 흐름
 
@@ -727,7 +732,7 @@ sequenceDiagram
     participant DB as PostgreSQL
     participant Q as SQS 작업 큐
     participant W as worker
-    participant L as ItemAnalyzer
+    participant L as ItemAnalyzer · 임베딩
 
     C->>A: 저장 요청
     A->>DB: 저장물 + 처리 작업(PENDING) — 한 트랜잭션
@@ -742,7 +747,8 @@ sequenceDiagram
         else 잡음
             W->>L: 분석 (상한 검사 후 호출)
             alt 성공
-                W->>DB: 분석 결과 저장 (저장물 낙관적 잠금) + DONE + 임베딩 작업 — 한 트랜잭션
+                W->>DB: 분석 결과 저장 (저장물 낙관적 잠금) + 작업 DONE + 임베딩 작업 — 한 트랜잭션
+                W->>Q: 커밋 뒤 임베딩 작업 발행
                 W->>Q: 메시지 삭제
             else 재시도할 수 있는 실패, 시도 횟수 상한 미만
                 W->>DB: QUEUED
@@ -769,10 +775,10 @@ sequenceDiagram
 - **바로 실패**: 열리지 않는 링크, 지원하지 않는 형식, LLM 사용량 상한 초과처럼 다시 해도 소용없는 실패는 재시도하지 않고 실패로 끝낸다.
 - **실패 판정은 DB의 시도 횟수**: 다시 발행한 메시지는 SQS 수신 횟수가 0부터 시작하므로 기준으로 쓰지 않는다. SQS 최대 수신 횟수는 DB 재시도 상한보다 크게 두고, DLQ는 경보용 안전망으로 쓴다. DLQ로 간 작업은 실패로 기록한다.
 - **재발행**: 커밋 뒤 발행이 빠졌거나(발행 실패, 재시작) 메시지를 잃은 작업은 스케줄러가 DB 상태를 보고 다시 발행한다. 메시지가 겹쳐도 실행을 잡는 조건이 하나만 통과시킨다.
-- **결과 저장**: 작업을 시작할 때 읽은 저장물의 버전으로 조건부 UPDATE를 한다. 버전이 어긋나면 다시 읽어, 삭제됐으면 버리고, 아니면 사용자가 정한 값(직접 고른 카테고리, 메모)은 빼고 분석 결과를 반영한다. 정리 전 · 정리 중 저장물의 카테고리 고르기와 다시 정리 요청은 거절한다(409). 카테고리 고르기는 처리 작업을 만들지 않는다.
+- **결과 저장**: 작업을 시작할 때 읽은 저장물의 버전으로 조건부 UPDATE를 한다. 버전이 어긋나면 다시 읽어, 삭제됐으면 버리고, 아니면 다시 시도해 새로 읽은 저장물로 분석한다. 분석 결과는 사용자가 정한 값(직접 고른 카테고리, 메모)을 덮지 않는다. 정리 전 · 정리 중 저장물의 카테고리 고르기와 다시 정리 요청은 거절한다(409). 카테고리 고르기는 처리 작업을 만들지 않는다.
 - **메모**: 메모가 바뀌면 메모 서비스는 임베딩 작업만 등록한다. 정리 실패 저장물도 같고, 분류할지는 E4-7에서 정한다(PRD PROCESS-02 논의, OQ-51).
-- **삭제**: 저장물 삭제 API는 소프트 딜리트만 하고 `version`을 올리지 않는다. 진행 중인 처리 작업은 워커(E4-6)가 메시지를 받거나 결과를 저장할 때 삭제를 보고 `ITEM_DELETED`로 끝낸다.
-- **임베딩**: 분석이 끝나면 같은 트랜잭션에서 임베딩 작업을 만든다. 임베딩 실패는 저장물의 화면 상태를 바꾸지 않고, 최종 실패하면 스케줄러가 다시 만든다.
+- **삭제**: 저장물 삭제 API는 소프트 딜리트만 하고 `version`을 올리지 않는다. 진행 중인 처리 작업은 워커가 작업을 수행하거나 결과를 저장할 때 삭제를 보고 `ITEM_DELETED`로 끝낸다.
+- **임베딩**: 분석이 끝나면 같은 트랜잭션에서 임베딩 작업을 만들고 커밋 뒤 발행한다. 벡터는 제목 + 요약 + 주제어 + 메모로 만들고(Gemini `gemini-embedding-2`, 768차원), 요약도 메모도 없으면 만들지 않는다. 처음 정리는 벡터를 저장하는 트랜잭션에서 정리 완료가 된다. 처음 정리 중에 벡터를 끝내 만들지 못하면 정리 실패다. 정리가 끝난 저장물의 임베딩 실패는 화면 상태를 바꾸지 않는다.
 - **동시 처리 수**: 워커의 동시 처리 수에 상한(`WORKER_CONCURRENCY`)을 두고, 한 번에 받는 메시지 수를 비어 있는 처리 칸 수로 제한한다. API와 같은 프로세스에서 돌고 DB 커넥션을 나눠 쓰기 때문이다.
 - 분석(LLM 호출)은 트랜잭션 밖에서 한다. 실행 잡기와 결과 저장이 각각 따로 커밋된다. ([.claude/rules/architecture.md](../.claude/rules/architecture.md)의 트랜잭션)
 - **처리 상태 전달**: 웹이 처리 상태를 폴링한다. 서버가 화면으로 밀어 주지 않는다.

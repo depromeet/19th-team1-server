@@ -59,20 +59,27 @@ esac
 SH
 chmod +x "$work/bin/gh"
 
-# 가짜 git: 원격 브랜치 조회만 흉내 내고 나머지는 실제 git 에 넘긴다.
+# 가짜 git: 원격 브랜치 조회와 현재 브랜치만 흉내 내고 나머지는 실제 git 에 넘긴다.
+# 현재 브랜치를 실제 git 에서 읽으면 결과가 테스트를 돌리는 브랜치에 따라 달라진다.
 #   FAKE_GIT_OFFLINE=1  ls-remote 실패 (로컬 origin/* 참조로 대신해야 함)
 #   FAKE_GIT_NOREFS=1   로컬 참조 조회도 실패 (원격 브랜치 검사를 건너뛰어야 함)
+#   FAKE_GIT_BRANCH=이름 현재 브랜치. 없으면 브랜치가 아닌 상태(detached HEAD)
 real_git="$(command -v git)"
 cat >"$work/bin/git" <<SH
 #!/usr/bin/env bash
+args=("\$@")
+[ "\$1" = -C ] && shift 2
 case "\$1" in
+  symbolic-ref)
+    [ -n "\${FAKE_GIT_BRANCH:-}" ] || exit 1
+    echo "\$FAKE_GIT_BRANCH" ;;
   ls-remote)
     [ "\${FAKE_GIT_OFFLINE:-}" = 1 ] && exit 128
     printf 'abc\trefs/heads/%s\n' main develop feat/112-remote-only ;;
   for-each-ref)
     [ "\${FAKE_GIT_NOREFS:-}" = 1 ] && exit 128
     printf '%s\n' origin/HEAD origin/main origin/feat/112-remote-only ;;
-  *) exec "$real_git" "\$@" ;;
+  *) exec "$real_git" "\${args[@]}" ;;
 esac
 SH
 chmod +x "$work/bin/git"
@@ -142,6 +149,10 @@ prd_only() { [ "$2" = 0 ] && [ "$(grep -vc '^\[PRD\] ' <<<"$1")" = 0 ] && [ "$(g
 out="$(PATH="$work/bin:$PATH" ROADMAP="$work/roadmap.md" "$here/session-start.sh")"
 expect_contains "$out" "E9-2" "세션 시작 요약에 다음 스토리"
 expect_missing "$out" "#110" "세션 시작 요약은 짧게"
+expect_missing "$out" "현재 브랜치" "브랜치가 아니면 현재 브랜치 줄이 없다"
+
+out="$(PATH="$work/bin:$PATH" FAKE_GIT_BRANCH=feat/102-next ROADMAP="$work/roadmap.md" "$here/session-start.sh")"
+expect_contains "$out" "현재 브랜치 feat/102-next → #102" "세션 시작 요약에 현재 브랜치의 이슈"
 
 nogh="$work/nogh"
 mkdir -p "$nogh"

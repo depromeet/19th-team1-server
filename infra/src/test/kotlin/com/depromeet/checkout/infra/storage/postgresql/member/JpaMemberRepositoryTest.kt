@@ -4,6 +4,7 @@ import com.depromeet.checkout.core.member.AuthProvider
 import com.depromeet.checkout.core.member.Member
 import com.depromeet.checkout.core.member.MemberCredential
 import com.depromeet.checkout.core.member.MemberRepository
+import com.depromeet.checkout.core.member.MemberStatus
 import com.depromeet.checkout.core.member.TermsAction
 import com.depromeet.checkout.core.member.TermsAgreement
 import com.depromeet.checkout.core.member.TermsType
@@ -18,8 +19,10 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class JpaMemberRepositoryTest : StorageTest() {
     @Autowired
@@ -42,6 +45,65 @@ class JpaMemberRepositoryTest : StorageTest() {
         assertFailsWith<DataIntegrityViolationException> {
             memberRepository.saveCredential(MemberCredential.create(memberId, AuthProvider.KAKAO, "kakao-1", NOW))
         }
+    }
+
+    @Test
+    fun `탈퇴를 저장하면 회원은 탈퇴 상태가 되고 로그인 수단은 연결을 끊은 상태가 된다`() {
+        val member = memberRepository.signUp(Member.create("나현", null, NOW), AuthProvider.KAKAO, "kakao-withdraw")
+
+        val withdrawn = memberRepository.withdraw(member.withdraw(LATER))
+
+        assertTrue(withdrawn)
+        val found = assertNotNull(memberRepository.findById(member.id!!))
+        assertEquals(MemberStatus.WITHDRAWN, found.status)
+        assertEquals(LATER, found.withdrawnAt)
+        assertEquals(listOf(LATER), memberRepository.findCredentials(member.id!!).map { it.revokedAt })
+        assertNull(memberRepository.findActiveCredential(AuthProvider.KAKAO, "kakao-withdraw"))
+    }
+
+    @Test
+    fun `이미 탈퇴한 회원이면 아무것도 바꾸지 않고 거짓을 돌려준다`() {
+        val member = memberRepository.signUp(Member.create("나현", null, NOW), AuthProvider.KAKAO, "kakao-twice")
+        memberRepository.withdraw(member.withdraw(LATER))
+
+        val withdrawn = memberRepository.withdraw(member.withdraw(LATER.plusSeconds(60)))
+
+        assertFalse(withdrawn)
+        assertEquals(LATER, memberRepository.findById(member.id!!)?.withdrawnAt)
+    }
+
+    @Test
+    fun `같은 회원의 탈퇴가 동시에 와도 하나만 탈퇴로 바꾼다`() {
+        val member = memberRepository.signUp(Member.create("나현", null, NOW), AuthProvider.KAKAO, "kakao-concurrent")
+        val ready = CountDownLatch(1)
+        val executor = Executors.newFixedThreadPool(2)
+
+        val results = try {
+            val futures = (1..2).map { i ->
+                executor.submit(
+                    Callable {
+                        ready.await()
+                        memberRepository.withdraw(member.withdraw(LATER.plusSeconds(i.toLong())))
+                    },
+                )
+            }
+            ready.countDown()
+            futures.map { it.get(20, TimeUnit.SECONDS) }
+        } finally {
+            executor.shutdownNow()
+        }
+
+        assertEquals(1, results.count { it })
+    }
+
+    @Test
+    fun `탈퇴한 회원의 카카오 계정으로 새 회원이 가입할 수 있다`() {
+        val old = memberRepository.signUp(Member.create("나현", null, NOW), AuthProvider.KAKAO, "kakao-rejoin")
+        memberRepository.withdraw(old.withdraw(LATER))
+
+        val rejoined = memberRepository.signUp(Member.create("나현", null, LATER), AuthProvider.KAKAO, "kakao-rejoin")
+
+        assertEquals(rejoined.id, memberRepository.findActiveCredential(AuthProvider.KAKAO, "kakao-rejoin")?.memberId)
     }
 
     @Test

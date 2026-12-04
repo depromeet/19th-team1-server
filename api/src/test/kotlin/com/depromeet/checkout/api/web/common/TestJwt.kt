@@ -1,6 +1,8 @@
 package com.depromeet.checkout.api.web.common
 
+import com.depromeet.checkout.core.member.MemberStatusService
 import com.nimbusds.jose.jwk.source.ImmutableSecret
+import org.mockito.Mockito
 import org.springframework.boot.test.context.TestConfiguration
 import org.springframework.context.annotation.Bean
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm
@@ -34,9 +36,16 @@ object TestJwt {
             .tokenValue
     }
 
-    /** [KEY] 로 검증하고 시각을 [NOW] 로 고정한 디코더. */
+    /**
+     * [KEY] 로 검증하고 시각을 [NOW] 로 고정한 디코더. 모든 컨트롤러·보안 테스트(`@WebMvcTest`)가 가져다 쓰는 공통 설정이라,
+     * 현재 사용자를 해석할 때마다 부르는 [MemberStatusService] 의 대역도 여기에 둔다. 대역은 모든 회원을 활성으로 본다.
+     * 탈퇴 회원을 다루는 테스트는 이 빈을 주입받아 거절하도록 바꾼다.
+     */
     @TestConfiguration
     class DecoderConfig {
+        @Bean
+        fun memberStatusService(): MemberStatusService = Mockito.mock(MemberStatusService::class.java)
+
         @Bean
         fun jwtDecoder(): JwtDecoder =
             NimbusJwtDecoder.withSecretKey(KEY).macAlgorithm(MacAlgorithm.HS256).build().apply {

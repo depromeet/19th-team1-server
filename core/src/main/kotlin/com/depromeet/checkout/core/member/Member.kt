@@ -77,6 +77,12 @@ data class Member(
     fun aiTransferAgreed(): Boolean =
         termsAgreements.lastOrNull { it.type == TermsType.AI_TRANSFER }?.action != TermsAction.WITHDRAWN
 
+    /** 탈퇴한 회원. 활성 회원만 탈퇴할 수 있다. 데이터는 지우지 않고 보관한다(PRD COMMON-04). */
+    fun withdraw(now: Instant): Member {
+        check(status == MemberStatus.ACTIVE) { "활성 회원만 탈퇴할 수 있다 id=$id status=$status" }
+        return copy(status = MemberStatus.WITHDRAWN, withdrawnAt = now, updatedAt = now)
+    }
+
     /** [types] 의 지금 버전에 동의할 때 이력에 더할 기록. 이미 동의한 상태인 종류는 빼고, 더할 것이 없으면 빈 목록이다. */
     fun newTermsAgreements(types: Set<TermsType>, now: Instant): List<TermsAgreement> =
         (types - agreedCurrentTerms()).map { TermsAgreement(it, it.currentVersion, TermsAction.AGREED, now) }

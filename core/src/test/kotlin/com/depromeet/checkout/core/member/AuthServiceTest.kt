@@ -3,6 +3,9 @@ package com.depromeet.checkout.core.member
 import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.common.error.CommonError
 import com.depromeet.checkout.core.item.itemService
+import com.depromeet.checkout.core.metric.BehaviorEventName
+import com.depromeet.checkout.core.metric.BehaviorEventService
+import com.depromeet.checkout.core.metric.FakeBehaviorEventRepository
 import org.junit.jupiter.api.Test
 import java.time.Clock
 import java.time.Duration
@@ -18,14 +21,18 @@ import kotlin.test.assertTrue
 class AuthServiceTest {
     private val memberRepository = FakeMemberRepository()
     private val kakao = FakeOAuthClient()
+    private val refreshTokenRepository = FakeRefreshTokenRepository()
+    private val events = FakeBehaviorEventRepository()
     private val authService = AuthService(
         listOf(kakao),
         memberRepository,
-        FakeRefreshTokenRepository(),
+        refreshTokenRepository,
         FakeAccessTokenIssuer(),
         AuthSettings(refreshTokenReuseGrace = Duration.ofSeconds(30)),
         itemService(),
         Clock.fixed(NOW, ZoneOffset.UTC),
+        BehaviorEventService(events, Clock.fixed(NOW, ZoneOffset.UTC)),
+        MemberWithdrawalService(memberRepository, refreshTokenRepository),
     )
     private val consentService = MemberConsentService(memberRepository)
 
@@ -330,6 +337,133 @@ class AuthServiceTest {
 
         assertEquals(AuthError.AUTH_UNAUTHORIZED, withdraw.errorCode)
         assertEquals(AuthError.AUTH_UNAUTHORIZED, statuses.errorCode)
+    }
+
+    @Test
+    fun `탈퇴하면 회원은 탈퇴 상태가 되고 로그인 수단은 연결을 끊은 상태가 된다`() {
+        val memberId = signedUpMemberId()
+
+        authService.withdraw(memberId, setOf(WithdrawalReason.OTHER))
+
+        val member = memberRepository.findById(memberId)!!
+        assertEquals(MemberStatus.WITHDRAWN, member.status)
+        assertEquals(NOW, member.withdrawnAt)
+        assertEquals(listOf(NOW), memberRepository.findCredentials(memberId).map { it.revokedAt })
+    }
+
+    @Test
+    fun `탈퇴하면 카카오 연결을 끊는다`() {
+        val memberId = signedUpMemberId()
+
+        authService.withdraw(memberId, setOf(WithdrawalReason.OTHER))
+
+        assertEquals(listOf("kakao-signup"), kakao.unlinkedUserIds)
+    }
+
+    @Test
+    fun `탈퇴하면 다른 기기의 것까지 회원의 리프레시 토큰을 모두 지운다`() {
+        val memberId = signedUpMemberId()
+        authService.login(AuthProvider.KAKAO, "signup", REDIRECT_URI)
+
+        authService.withdraw(memberId, setOf(WithdrawalReason.OTHER))
+
+        assertEquals(emptyList(), refreshTokenRepository.findAll(memberId))
+    }
+
+    @Test
+    fun `카카오 연결 끊기가 실패하면 아무것도 바꾸지 않고 실패한다`() {
+        val memberId = signedUpMemberId()
+        kakao.unlinkFails = true
+
+        val error = assertFailsWith<AppException> { authService.withdraw(memberId, setOf(WithdrawalReason.OTHER)) }
+
+        assertEquals(AuthError.AUTH_OAUTH_UNAVAILABLE, error.errorCode)
+        assertEquals(MemberStatus.ACTIVE, memberRepository.findById(memberId)!!.status)
+        assertNull(memberRepository.findCredentials(memberId).single().revokedAt)
+        assertEquals(1, refreshTokenRepository.findAll(memberId).size)
+        assertEquals(emptyList(), events.all())
+    }
+
+    @Test
+    fun `카카오 연결 끊기가 실패한 뒤 다시 요청하면 탈퇴한다`() {
+        val memberId = signedUpMemberId()
+        kakao.unlinkFails = true
+        assertFailsWith<AppException> { authService.withdraw(memberId, setOf(WithdrawalReason.OTHER)) }
+        kakao.unlinkFails = false
+
+        authService.withdraw(memberId, setOf(WithdrawalReason.OTHER))
+
+        assertEquals(MemberStatus.WITHDRAWN, memberRepository.findById(memberId)!!.status)
+    }
+
+    @Test
+    fun `탈퇴한 뒤 같은 카카오 계정으로 로그인하면 새 회원으로 가입한다`() {
+        val oldMemberId = signedUpMemberId()
+        authService.withdraw(oldMemberId, setOf(WithdrawalReason.OTHER))
+
+        val result = authService.login(AuthProvider.KAKAO, "signup", REDIRECT_URI)
+
+        assertTrue(result.newMember)
+        assertNotEquals(oldMemberId, result.memberId)
+    }
+
+    @Test
+    fun `탈퇴 사유를 코드로 행동 이벤트에 남긴다`() {
+        val memberId = signedUpMemberId()
+
+        authService.withdraw(
+            memberId,
+            setOf(WithdrawalReason.CHAT_HARD_TO_FIND, WithdrawalReason.USE_LESS_THAN_EXPECTED),
+        )
+
+        val event = events.all().single()
+        assertEquals(BehaviorEventName.MEMBER_WITHDRAWN, event.eventName)
+        assertEquals(memberId, event.memberId)
+        assertEquals(
+            mapOf("reasons" to listOf("CHAT_HARD_TO_FIND", "USE_LESS_THAN_EXPECTED")),
+            event.properties,
+        )
+    }
+
+    @Test
+    fun `카카오 연결을 끊는 동안 같은 회원의 다른 탈퇴가 먼저 끝나면 탈퇴 이벤트를 다시 남기지 않는다`() {
+        val memberId = signedUpMemberId()
+        kakao.duringNextUnlink = { authService.withdraw(memberId, setOf(WithdrawalReason.OTHER)) }
+
+        authService.withdraw(memberId, setOf(WithdrawalReason.CHAT_HARD_TO_FIND))
+
+        assertEquals(listOf(listOf("OTHER")), events.all().map { it.properties["reasons"] })
+    }
+
+    @Test
+    fun `탈퇴 이벤트를 남기지 못해도 탈퇴는 성공한다`() {
+        val memberId = signedUpMemberId()
+        events.failing = true
+
+        authService.withdraw(memberId, setOf(WithdrawalReason.OTHER))
+
+        assertEquals(MemberStatus.WITHDRAWN, memberRepository.findById(memberId)!!.status)
+        assertEquals(emptyList(), refreshTokenRepository.findAll(memberId))
+    }
+
+    @Test
+    fun `탈퇴 사유가 없으면 400 으로 거절한다`() {
+        val memberId = signedUpMemberId()
+
+        val error = assertFailsWith<AppException> { authService.withdraw(memberId, emptySet()) }
+
+        assertEquals(CommonError.INVALID_INPUT, error.errorCode)
+        assertEquals(MemberStatus.ACTIVE, memberRepository.findById(memberId)!!.status)
+    }
+
+    @Test
+    fun `이미 탈퇴한 회원이면 로그인이 필요하다고 거절한다`() {
+        val memberId = signedUpMemberId()
+        authService.withdraw(memberId, setOf(WithdrawalReason.OTHER))
+
+        val error = assertFailsWith<AppException> { authService.withdraw(memberId, setOf(WithdrawalReason.OTHER)) }
+
+        assertEquals(AuthError.AUTH_UNAUTHORIZED, error.errorCode)
     }
 
     private fun termsAgreements(memberId: Long): List<TermsAgreement> =

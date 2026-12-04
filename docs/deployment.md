@@ -160,6 +160,7 @@ CI가 `develop`·`main` 푸시에서 이미지를 만들어 GHCR에 올린다. �
 - 서버마다 다른 값은 `.env`로만 준다.
 - `.env`에는 `DB_URL`을 두지 않는다. Compose가 `DB_NAME`으로 `jdbc:postgresql://postgres:5432/<DB_NAME>`을 만들어 앱에 넘긴다.
 - Caddy가 받은 인증서는 이름 있는 볼륨(`caddy-data`)에 남는다.
+- 앱은 Caddy가 붙인 `X-Forwarded-Proto` · `X-Forwarded-Host`로 원래 요청 주소(https)를 안다(`server.forward-headers-strategy: native`). 읽지 않으면 Swagger 문서의 API 주소가 `http`가 되어 https로 연 Swagger 화면에서 API를 부를 수 없다. `native`는 Tomcat이 사설망 · 루프백에서 온 요청의 헤더만 믿는다. Caddy는 같은 Docker 네트워크에서 넘기고, 클라이언트가 보낸 `X-Forwarded-*`는 덮어쓴다. 출처와 관계없이 헤더를 믿는 `framework`는 쓰지 않는다.
 
 ### 컨테이너와 메모리
 

@@ -287,3 +287,48 @@ interface SavedItemEmbeddingJpaRepository : JpaRepository<SavedItemEmbeddingJpaE
     @Query("delete from SavedItemEmbeddingJpaEntity e where e.savedItemId = :savedItemId")
     fun deleteBySavedItemId(@Param("savedItemId") savedItemId: Long): Int
 }
+
+/**
+ * 가져오기 조회(I-2 · I-5). 지우지 않은 회원의 저장물만 본다.
+ * 전체 목록은 정리가 끝났고([done]) 카테고리가 있는 것을 뺀다. [unclassifiedOnly] 는 정리가 끝났고 카테고리가 없는 것만 남긴다.
+ * 순서는 저장한 시각, ID 내림차순이다. 인덱스 idx_saved_item_member_created 를 탄다.
+ */
+interface SavedItemImportJpaRepository : Repository<SavedItemJpaEntity, Long> {
+    @Query(
+        """
+        select e from SavedItemJpaEntity e
+        where e.memberId = :memberId and e.deletedAt is null
+          and (e.category is null or e.processStatus <> :done)
+          and (:unclassifiedOnly = false or (e.processStatus = :done and e.category is null))
+        order by e.createdAt desc, e.id desc
+        """,
+    )
+    fun findFirstPage(
+        @Param("memberId") memberId: Long,
+        @Param("done") done: ProcessStatus,
+        @Param("unclassifiedOnly") unclassifiedOnly: Boolean,
+        limit: Limit,
+    ): List<SavedItemJpaEntity>
+
+    @Query(
+        """
+        select e from SavedItemJpaEntity e
+        where e.memberId = :memberId and e.deletedAt is null
+          and (e.category is null or e.processStatus <> :done)
+          and (:unclassifiedOnly = false or (e.processStatus = :done and e.category is null))
+          and (e.createdAt < :afterSavedAt or (e.createdAt = :afterSavedAt and e.id < :afterId))
+        order by e.createdAt desc, e.id desc
+        """,
+    )
+    fun findPageAfter(
+        @Param("memberId") memberId: Long,
+        @Param("done") done: ProcessStatus,
+        @Param("unclassifiedOnly") unclassifiedOnly: Boolean,
+        @Param("afterSavedAt") afterSavedAt: Instant,
+        @Param("afterId") afterId: Long,
+        limit: Limit,
+    ): List<SavedItemJpaEntity>
+
+    @Query("select e from SavedItemJpaEntity e where e.memberId = :memberId and e.deletedAt is null and e.id in :ids")
+    fun findMineByIds(@Param("memberId") memberId: Long, @Param("ids") ids: Collection<Long>): List<SavedItemJpaEntity>
+}

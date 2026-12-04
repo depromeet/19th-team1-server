@@ -464,6 +464,154 @@ class ItemServiceTest {
         assertEquals(emptyList(), events.all())
     }
 
+    @Test
+    fun `정리 상태 목록은 정리와 분류가 끝나지 않은 내 저장물을 최근 저장순 카드로 준다`() {
+        val failed = put(savedAt = BASE.plusSeconds(2), status = ProcessStatus.FAILED, category = null)
+        val pending = put(savedAt = BASE.plusSeconds(1), status = ProcessStatus.PENDING, category = null)
+        val unclassified = put(savedAt = BASE, category = null)
+        put(savedAt = BASE.plusSeconds(3))
+        put(savedAt = BASE.plusSeconds(4), status = ProcessStatus.PENDING, category = null, deletedAt = NOW)
+        put(savedAt = BASE.plusSeconds(5), status = ProcessStatus.PENDING, category = null, memberId = OTHER_MEMBER)
+
+        val page = service.importList(MEMBER, ImportFilter.ALL, cursor = null, size = 20)
+
+        assertEquals(listOf(failed, pending, unclassified), page.items.map { it.itemId })
+        assertEquals(ImportChip.FAILED, page.items.first().chip)
+        assertNull(page.nextCursor)
+    }
+
+    @Test
+    fun `정리 상태 미분류 목록은 정리가 끝났고 카테고리가 없는 저장물만 준다`() {
+        val unclassified = put(category = null)
+        put(savedAt = BASE.plusSeconds(1), status = ProcessStatus.FAILED, category = null)
+        put(savedAt = BASE.plusSeconds(2), status = ProcessStatus.PENDING, category = null)
+
+        val page = service.importList(MEMBER, ImportFilter.UNCLASSIFIED, cursor = null, size = 20)
+
+        assertEquals(listOf(unclassified), page.items.map { it.itemId })
+    }
+
+    @Test
+    fun `정리 상태 목록 카드는 저장할 때 준 카드와 같다`() {
+        val saved = service.save(MEMBER, "https://www.coupang.com/vp/1", memo = null).card
+
+        val listed = service.importList(MEMBER, ImportFilter.ALL, cursor = null, size = 20).items.single()
+
+        assertEquals(saved, listed)
+    }
+
+    @Test
+    fun `정리 상태 목록에 더 남은 카드가 있으면 다음 커서로 이어 받는다`() {
+        val ids = (0L..2).map { put(savedAt = BASE.plusSeconds(it), status = ProcessStatus.PENDING, category = null) }
+            .reversed()
+
+        val first = service.importList(MEMBER, ImportFilter.ALL, cursor = null, size = 2)
+        val last = service.importList(MEMBER, ImportFilter.ALL, assertNotNull(first.nextCursor).encode(), size = 2)
+
+        assertEquals(ids.subList(0, 2), first.items.map { it.itemId })
+        assertEquals(ids.subList(2, 3), last.items.map { it.itemId })
+        assertNull(last.nextCursor)
+    }
+
+    @Test
+    fun `정리 상태 목록 크기가 1에서 50 사이가 아니거나 커서가 서버가 만든 것이 아니면 INVALID_INPUT 이다`() {
+        val calls = listOf(
+            { service.importList(MEMBER, ImportFilter.ALL, cursor = null, size = 0) },
+            { service.importList(MEMBER, ImportFilter.ALL, cursor = null, size = 51) },
+            { service.importList(MEMBER, ImportFilter.ALL, cursor = "abc", size = 20) },
+        )
+
+        calls.forEach { call ->
+            assertEquals(CommonError.INVALID_INPUT, assertFailsWith<AppException> { call() }.errorCode)
+        }
+    }
+
+    @Test
+    fun `정리 상태 확인은 목록에 남은 저장물을 카드로 주고 분류가 끝난 저장물은 완료로 준다`() {
+        val processing = put(status = ProcessStatus.PROCESSING, category = null)
+        val unclassified = put(category = null)
+        val classified = put()
+
+        val status = service.importStatus(MEMBER, listOf(processing, unclassified, classified))
+
+        assertEquals(listOf(processing, unclassified), status.items.map { it.itemId })
+        assertEquals(ImportChip.PROCESSING, status.items.first().chip)
+        assertEquals(listOf(classified), status.completedItemIds)
+    }
+
+    @Test
+    fun `미분류 저장물에 카테고리를 고르면 정리 상태 목록에서 빠지고 확인에서는 완료다`() {
+        val unclassified = put(status = ProcessStatus.DONE, category = null)
+
+        service.chooseCategory(MEMBER, unclassified, Category.PLACE)
+
+        assertEquals(emptyList(), service.importList(MEMBER, ImportFilter.ALL, cursor = null, size = 20).items)
+        assertEquals(listOf(unclassified), service.importStatus(MEMBER, listOf(unclassified)).completedItemIds)
+    }
+
+    @Test
+    fun `정리 실패 저장물은 카테고리를 골라도 정리 상태 목록에 남고 컬렉션에 들어가지 않는다`() {
+        val failed = put(status = ProcessStatus.FAILED, category = null)
+
+        service.chooseCategory(MEMBER, failed, Category.PLACE)
+
+        assertEquals(
+            listOf(failed),
+            service.importList(MEMBER, ImportFilter.ALL, cursor = null, size = 20).items.map { it.itemId },
+        )
+        assertEquals(listOf(failed), service.importStatus(MEMBER, listOf(failed)).items.map { it.itemId })
+        assertEquals(emptyList(), service.list(MEMBER, ItemFilter.ALL, cursor = null, size = 20).items)
+    }
+
+    @Test
+    fun `정리 상태 확인은 지운 저장물과 다른 회원의 저장물과 없는 ID 를 어디에도 넣지 않는다`() {
+        val deleted = put(status = ProcessStatus.PENDING, category = null, deletedAt = NOW)
+        val deletedClassified = put(deletedAt = NOW)
+        val others = put(status = ProcessStatus.PENDING, category = null, memberId = OTHER_MEMBER)
+        val othersClassified = put(memberId = OTHER_MEMBER)
+
+        val status = service.importStatus(MEMBER, listOf(deleted, deletedClassified, others, othersClassified, 999L))
+
+        assertEquals(emptyList(), status.items)
+        assertEquals(emptyList(), status.completedItemIds)
+    }
+
+    @Test
+    fun `정리 상태 확인은 같은 ID 를 여러 번 보내도 한 번만 준다`() {
+        val pending = put(status = ProcessStatus.PENDING, category = null)
+        val classified = put()
+
+        val status = service.importStatus(MEMBER, listOf(pending, classified, pending, classified))
+
+        assertEquals(listOf(pending), status.items.map { it.itemId })
+        assertEquals(listOf(classified), status.completedItemIds)
+    }
+
+    @Test
+    fun `정리 상태 확인의 ID 가 1개에서 50개 사이가 아니면 INVALID_INPUT 이다`() {
+        listOf(emptyList(), (1L..51).toList()).forEach { ids ->
+            val error = assertFailsWith<AppException> { service.importStatus(MEMBER, ids) }
+
+            assertEquals(CommonError.INVALID_INPUT, error.errorCode)
+        }
+    }
+
+    @Test
+    fun `필수 약관 동의가 남은 회원도 정리 상태 목록과 확인을 부를 수 있다`() {
+        val pending = put(status = ProcessStatus.PENDING, category = null)
+        memberRepository.appendTermsAgreements(
+            MEMBER,
+            listOf(TermsAgreement(TermsType.PRIVACY, TermsType.PRIVACY.currentVersion, TermsAction.WITHDRAWN, NOW)),
+            NOW,
+        )
+
+        val page = service.importList(MEMBER, ImportFilter.ALL, cursor = null, size = 20)
+        val status = service.importStatus(MEMBER, listOf(pending))
+
+        assertEquals(listOf(pending), page.items.map { it.itemId })
+        assertEquals(listOf(pending), status.items.map { it.itemId })
+    }
+
     private fun opened(entryPath: EntryPath) =
         BehaviorEvent(BehaviorEventName.ITEM_ORIGINAL_OPENED, MEMBER, mapOf("entryPath" to entryPath.name), NOW)
 

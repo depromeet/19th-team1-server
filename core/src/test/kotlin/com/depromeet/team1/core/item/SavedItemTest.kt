@@ -4,7 +4,9 @@ import org.junit.jupiter.api.Test
 import java.time.Instant
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class SavedItemTest {
     @Test
@@ -74,6 +76,60 @@ class SavedItemTest {
         memo = memo,
         now = NOW,
     )
+
+    @Test
+    fun `정리 전 정리 중 저장물은 카테고리와 관계없이 가져오기 전체 목록에 남는다`() {
+        val items = listOf(ProcessStatus.PENDING, ProcessStatus.PROCESSING).flatMap { status ->
+            listOf(savedItem(processStatus = status, category = null), savedItem(processStatus = status))
+        }
+
+        assertTrue(items.all { it.isInImportList(ImportFilter.ALL) })
+    }
+
+    @Test
+    fun `정리 실패 저장물은 카테고리를 골랐어도 가져오기 전체 목록에 남는다`() {
+        val failed =
+            savedItem(processStatus = ProcessStatus.FAILED, failCode = ItemFailReason.TEMPORARY, category = null)
+        val chosenOnFailed = savedItem(
+            processStatus = ProcessStatus.FAILED,
+            failCode = ItemFailReason.TEMPORARY,
+            categorySource = CategorySource.USER,
+        )
+
+        assertTrue(failed.isInImportList(ImportFilter.ALL))
+        assertTrue(chosenOnFailed.isInImportList(ImportFilter.ALL))
+    }
+
+    @Test
+    fun `정리가 끝난 미분류 저장물은 가져오기 전체 목록에 남는다`() {
+        val unclassified = savedItem(processStatus = ProcessStatus.DONE, category = null)
+
+        assertTrue(unclassified.isInImportList(ImportFilter.ALL))
+    }
+
+    @Test
+    fun `정리가 끝난 뒤 카테고리가 생기면 가져오기 두 목록에서 빠진다`() {
+        val classifiedByAi = savedItem(processStatus = ProcessStatus.DONE, categorySource = CategorySource.AI)
+        val chosenOnUnclassified = savedItem(processStatus = ProcessStatus.DONE, categorySource = CategorySource.USER)
+
+        for (item in listOf(classifiedByAi, chosenOnUnclassified)) {
+            assertFalse(item.isInImportList(ImportFilter.ALL))
+            assertFalse(item.isInImportList(ImportFilter.UNCLASSIFIED))
+        }
+    }
+
+    @Test
+    fun `가져오기 미분류 목록은 정리가 끝났고 카테고리가 없는 저장물만이다`() {
+        val unclassified = savedItem(processStatus = ProcessStatus.DONE, category = null)
+        val others = listOf(
+            savedItem(processStatus = ProcessStatus.PENDING, category = null),
+            savedItem(processStatus = ProcessStatus.PROCESSING, category = null),
+            savedItem(processStatus = ProcessStatus.FAILED, failCode = ItemFailReason.TEMPORARY, category = null),
+        )
+
+        assertTrue(unclassified.isInImportList(ImportFilter.UNCLASSIFIED))
+        assertTrue(others.none { it.isInImportList(ImportFilter.UNCLASSIFIED) })
+    }
 
     companion object {
         private val NOW = Instant.parse("2026-11-21T03:00:00Z")

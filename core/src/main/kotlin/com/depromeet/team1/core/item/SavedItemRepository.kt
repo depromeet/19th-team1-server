@@ -88,4 +88,15 @@ interface SavedItemRepository {
      * 기다린 뒤 새 행으로 조건을 다시 보고 0 을 받는다(PostgreSQL READ COMMITTED).
      */
     fun updateMemo(id: Long, memo: String?, now: Instant): Int
+
+    // 아래 가져오기 조회(I-2 · I-5)는 지우지 않은 [memberId] 의 저장물만 본다. 카드는 서비스가 [ImportCard.of] 로 만든다.
+
+    /**
+     * 정리 상태 목록(I-2). [filter] 에 들어가는 저장물([SavedItem.isInImportList])을 저장한 시각, ID 내림차순으로
+     * [after] 보다 뒤(오래된 것)부터 [limit] 개까지. [after] 가 null 이면 처음부터.
+     */
+    fun findImportItems(memberId: Long, filter: ImportFilter, after: ItemCursor?, limit: Int): List<SavedItem>
+
+    /** 정리 상태 확인(I-5). [ids] 중 지우지 않은 내 저장물을 처리 상태와 관계없이 준다. 순서는 정하지 않는다. */
+    fun findMineByIds(memberId: Long, ids: Collection<Long>): List<SavedItem>
 }

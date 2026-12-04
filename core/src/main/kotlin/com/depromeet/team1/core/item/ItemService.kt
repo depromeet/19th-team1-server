@@ -16,7 +16,7 @@ import java.time.Clock
 /**
  * 가져오기 API(spec `be/api-import.md`)와 컬렉션 · 저장물 상세 API(spec `be/api-collection.md`).
  *
- * 조회(S-1 · S-2 · S-3 · S-8 · I-4)는 외부 AI 로 보내지 않아 약관 동의를 검사하지 않는다(spec 공통 규칙, PRD COMMON-03).
+ * 조회(S-1 · S-2 · S-3 · S-8 · I-2 · I-4 · I-5)는 외부 AI 로 보내지 않아 약관 동의를 검사하지 않는다(spec 공통 규칙, PRD COMMON-03).
  */
 @Service
 class ItemService(
@@ -205,10 +205,41 @@ class ItemService(
         behaviorEventService.record(eventName, memberId, mapOf(ENTRY_PATH to entryPath.name))
     }
 
+    // 정리 상태 목록 · 확인(I-2 · I-5)은 외부 AI 로 보내지 않아 약관 동의를 검사하지 않는다(spec 공통 규칙).
+
+    /** I-2 정리 상태 목록. 카드는 링크 저장(I-1)과 같은 [ImportCard.of] 로 만든다. */
+    fun importList(memberId: Long, filter: ImportFilter, cursor: String?, size: Int): ImportCardPage {
+        if (size !in 1..PAGE_MAX) throw AppException(CommonError.INVALID_INPUT, "size=$size")
+        val after = cursor?.let { ItemCursor.parse(it) }
+        val items = savedItemRepository.findImportItems(memberId, filter, after, size + 1)
+        val page = items.take(size)
+        return ImportCardPage(
+            items = page.map { ImportCard.of(it, domains) },
+            nextCursor = if (items.size > size) page.last().let { ItemCursor(it.createdAt, it.id!!) } else null,
+        )
+    }
+
+    /**
+     * I-5 정리 상태 확인. 아직 전체 목록에 있으면 카드로, 빠졌으면 완료로 준다.
+     * 지운 · 다른 회원의 · 없는 저장물은 어디에도 넣지 않는다. 같은 ID 는 한 번만 본다.
+     */
+    fun importStatus(memberId: Long, ids: List<Long>): ImportStatus {
+        if (ids.size !in 1..STATUS_IDS_MAX) throw AppException(CommonError.INVALID_INPUT, "ids.size=${ids.size}")
+        val requested = ids.distinct()
+        val found = savedItemRepository.findMineByIds(memberId, requested).associateBy { it.id!! }
+        val mine = requested.mapNotNull { found[it] }
+        val (listed, completed) = mine.partition { it.isInImportList(ImportFilter.ALL) }
+        return ImportStatus(
+            items = listed.map { ImportCard.of(it, domains) },
+            completedItemIds = completed.map { it.id!! },
+        )
+    }
+
     companion object {
         const val RECENT_SIZE = 4
         const val UNCONFIRMED_THUMBNAIL_SIZE = 2
         const val PAGE_MAX = 50
+        const val STATUS_IDS_MAX = 50
         private const val ENTRY_PATH = "entryPath"
         private val OPEN_ENTRY_PATHS = setOf(EntryPath.DETAIL, EntryPath.CHAT)
         private val VIEW_ENTRY_PATHS = setOf(EntryPath.DASHBOARD, EntryPath.COLLECTION, EntryPath.IMPORT_DETAIL)

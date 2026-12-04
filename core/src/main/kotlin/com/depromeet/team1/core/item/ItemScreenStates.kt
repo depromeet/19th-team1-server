@@ -5,6 +5,15 @@ package com.depromeet.team1.core.item
 /** S-2 목록의 필터. 세 목록 모두 저장한 시각 순이다. */
 enum class ItemFilter { ALL, UNCONFIRMED, BOOKMARKED }
 
+/** I-2 정리 상태 목록의 필터. 두 목록 모두 저장한 시각 순이다. */
+enum class ImportFilter {
+    /** 정리와 분류가 정상으로 끝나지 않은 저장물: 정리 전, 정리 중, 정리 실패, 정리가 끝난 미분류(재분류 중 포함). */
+    ALL,
+
+    /** 정리가 끝났고 카테고리가 없는 저장물(재분류 중 포함). */
+    UNCLASSIFIED,
+}
+
 /** 저장물 카드 유형 (PRD 4-3). 서버가 정한다. */
 enum class ItemCardType {
     /** 제목 + 썸네일 */

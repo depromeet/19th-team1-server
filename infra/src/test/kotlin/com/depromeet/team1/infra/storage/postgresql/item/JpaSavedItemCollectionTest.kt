@@ -1,5 +1,6 @@
 package com.depromeet.team1.infra.storage.postgresql.item
 
+import com.depromeet.team1.core.item.Category
 import com.depromeet.team1.core.item.CollectLevel
 import com.depromeet.team1.core.item.ItemCard
 import com.depromeet.team1.core.item.ItemCursor
@@ -184,6 +185,25 @@ class JpaSavedItemCollectionTest : StorageTest() {
             assertEquals(listOf(kept), savedItemRepository.findCards(MEMBER, filter, after = null, limit = 50).ids())
             assertEquals(1, savedItemRepository.countCards(MEMBER, filter))
         }
+    }
+
+    @Test
+    fun `카테고리를 직접 고른 정리 실패 저장물은 현황과 목록과 개수에 들어가지 않는다`() {
+        val done = item()
+        val chosen = item(savedAt = NOW.plusSeconds(1), status = ProcessStatus.FAILED)
+        savedItemRepository.changeCategory(chosen, Category.PLACE, NOW.plusSeconds(2))
+
+        val summary = savedItemRepository.findCollectionSummary(MEMBER, recentLimit = 4, unconfirmedLimit = 2)
+
+        assertEquals(1, summary.totalCount)
+        assertEquals(1, summary.unconfirmedCount)
+        assertEquals(listOf(done), summary.recent.ids())
+        assertEquals(listOf(done), summary.latestUnconfirmed.ids())
+        assertEquals(
+            listOf(done),
+            savedItemRepository.findCards(MEMBER, ItemFilter.ALL, after = null, limit = 50).ids(),
+        )
+        assertEquals(1, savedItemRepository.countCards(MEMBER, ItemFilter.ALL))
     }
 
     private fun item(

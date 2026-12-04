@@ -59,6 +59,16 @@ data class SavedItem(
     /** 사용자가 메모를 쓸 수 있는지. 정리 완료 · 정리 실패만 된다(PRD INSIGHT-05). 정리 전 · 정리 중 상세는 원문만 연다. */
     fun canEditMemo(): Boolean = processStatus == ProcessStatus.DONE || processStatus == ProcessStatus.FAILED
 
+    /**
+     * 가져오기 정리 상태 목록(I-2)의 [filter] 에 들어가는지. 지웠는지 · 누구 것인지는 보지 않는다.
+     * 정리가 끝난 뒤 카테고리가 생기면(AI 분류 · 미분류에서 직접 고르기) 두 목록에서 빠진다.
+     * 정리 실패 저장물은 카테고리를 골라도 전체 목록에 남는다.
+     */
+    fun isInImportList(filter: ImportFilter): Boolean = when (filter) {
+        ImportFilter.ALL -> !(processStatus == ProcessStatus.DONE && category != null)
+        ImportFilter.UNCLASSIFIED -> processStatus == ProcessStatus.DONE && category == null
+    }
+
     companion object {
         const val MEMO_MAX = 200
         const val TITLE_MAX = 500

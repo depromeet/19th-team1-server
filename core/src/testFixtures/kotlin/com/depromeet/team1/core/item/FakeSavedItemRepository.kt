@@ -164,6 +164,24 @@ class FakeSavedItemRepository : SavedItemRepository {
             it.copy(memo = memo, version = it.version + 1, updatedAt = now)
         }
 
+    override fun findImportItems(
+        memberId: Long,
+        filter: ImportFilter,
+        after: ItemCursor?,
+        limit: Int,
+    ): List<SavedItem> = items.values
+        .filter { it.memberId == memberId && it.deletedAt == null && it.isInImportList(filter) }
+        .sortedWith(compareByDescending<SavedItem> { it.createdAt }.thenByDescending { it.id })
+        .filter {
+            after == null ||
+                it.createdAt < after.savedAt ||
+                (it.createdAt == after.savedAt && it.id!! < after.id)
+        }
+        .take(limit)
+
+    override fun findMineByIds(memberId: Long, ids: Collection<Long>): List<SavedItem> =
+        ids.toSet().mapNotNull { items[it]?.takeIf { item -> item.memberId == memberId && item.deletedAt == null } }
+
     companion object {
         private val MEMO_EDITABLE = setOf(ProcessStatus.DONE, ProcessStatus.FAILED)
         private val CATEGORY_CHANGEABLE = setOf(ProcessStatus.DONE, ProcessStatus.FAILED)

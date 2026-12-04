@@ -3,6 +3,7 @@ package com.depromeet.team1.infra.storage.postgresql.item
 import com.depromeet.team1.core.item.AnalysisResult
 import com.depromeet.team1.core.item.Category
 import com.depromeet.team1.core.item.CategorySource
+import com.depromeet.team1.core.item.ImportFilter
 import com.depromeet.team1.core.item.ItemCard
 import com.depromeet.team1.core.item.ItemCollectionSummary
 import com.depromeet.team1.core.item.ItemCursor
@@ -26,6 +27,7 @@ class JpaSavedItemRepository(
     private val keywordJpaRepository: SavedItemKeywordJpaRepository,
     private val embeddingJpaRepository: SavedItemEmbeddingJpaRepository,
     private val collectionJpaRepository: SavedItemCollectionJpaRepository,
+    private val importJpaRepository: SavedItemImportJpaRepository,
 ) : SavedItemRepository {
     /** 새 저장물만 받는다. 분석 결과(카테고리·상세 정보 등)는 [saveAnalysisResult] 로 채운다. */
     @Transactional
@@ -187,6 +189,38 @@ class JpaSavedItemRepository(
         savedItemJpaRepository.clearMemo(id, MEMO_EDITABLE, now)
     } else {
         savedItemJpaRepository.updateMemo(id, memo, MEMO_EDITABLE, now)
+    }
+
+    override fun findImportItems(
+        memberId: Long,
+        filter: ImportFilter,
+        after: ItemCursor?,
+        limit: Int,
+    ): List<SavedItem> {
+        val unclassifiedOnly = filter == ImportFilter.UNCLASSIFIED
+        val entities = if (after == null) {
+            importJpaRepository.findFirstPage(
+                memberId,
+                ProcessStatus.DONE,
+                unclassifiedOnly,
+                Limit.of(limit),
+            )
+        } else {
+            importJpaRepository.findPageAfter(
+                memberId,
+                ProcessStatus.DONE,
+                unclassifiedOnly,
+                after.savedAt,
+                after.id,
+                Limit.of(limit),
+            )
+        }
+        return entities.map { it.toDomain() }
+    }
+
+    override fun findMineByIds(memberId: Long, ids: Collection<Long>): List<SavedItem> {
+        if (ids.isEmpty()) return emptyList()
+        return importJpaRepository.findMineByIds(memberId, ids).map { it.toDomain() }
     }
 
     companion object {

@@ -31,8 +31,9 @@ class JobHandlerConfig {
     @Bean
     fun embedJobHandler(
         itemRepository: SavedItemRepository,
+        jobRepository: ProcessingJobRepository,
         llmService: LlmService,
         consentService: MemberConsentService,
         clock: Clock,
-    ): EmbedJobHandler = EmbedJobHandler(itemRepository, llmService, consentService, clock)
+    ): EmbedJobHandler = EmbedJobHandler(itemRepository, jobRepository, llmService, consentService, clock)
 }

@@ -14,8 +14,10 @@ import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class JpaProcessingJobRepositoryTest : StorageTest() {
     @Autowired
@@ -274,6 +276,29 @@ class JpaProcessingJobRepositoryTest : StorageTest() {
     @Test
     fun `저장물을 하나도 주지 않으면 정리 작업 시각도 없다`() {
         assertEquals(emptyMap(), jobRepository.findLatestAnalyzeCreatedAt(emptyList()))
+    }
+
+    @Test
+    fun `진행 중인 정리 작업은 사유와 상관없이 대기 · 실행 중인 정리 작업만 본다`() {
+        val running = SAVED_ITEM_ID + 10
+        val reclassifying = SAVED_ITEM_ID + 11
+        val finishedOrEmbed = SAVED_ITEM_ID + 12
+        jobRepository.start(jobRepository.create(analyze(savedItemId = running))!!.id!!, NOW, NOW)
+        jobRepository.markQueued(
+            jobRepository.create(analyze(JobReason.CATEGORY_CHANGED, savedItemId = reclassifying))!!.id!!,
+            NOW,
+        )
+        jobRepository.failUnfinished(
+            jobRepository.create(analyze(savedItemId = finishedOrEmbed))!!.id!!,
+            "TEST",
+            null,
+            NOW,
+        )
+        jobRepository.create(embed(savedItemId = finishedOrEmbed))
+
+        assertTrue(jobRepository.existsActiveAnalyze(running))
+        assertTrue(jobRepository.existsActiveAnalyze(reclassifying))
+        assertFalse(jobRepository.existsActiveAnalyze(finishedOrEmbed))
     }
 
     private fun analyze(reason: JobReason = JobReason.INITIAL, savedItemId: Long = SAVED_ITEM_ID, now: Instant = NOW) =

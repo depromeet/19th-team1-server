@@ -6,6 +6,7 @@ import com.depromeet.checkout.core.job.JobHandler
 import com.depromeet.checkout.core.job.JobResult
 import com.depromeet.checkout.core.job.JobType
 import com.depromeet.checkout.core.job.ProcessingJob
+import com.depromeet.checkout.core.job.ProcessingJobRepository
 import com.depromeet.checkout.core.llm.EmbeddingRequest
 import com.depromeet.checkout.core.llm.EmbeddingTask
 import com.depromeet.checkout.core.llm.LlmError
@@ -18,13 +19,16 @@ import java.time.Clock
  * EMBED 작업: 실행할 때의 저장물로 검색 벡터를 만들어 저장한다. 벡터는 제목 + 요약 + 주제어 + 메모로 만들고,
  * 요약도 메모도 없으면 만들지 않는다.
  *
- * 처음 정리(정리 중인 저장물)는 벡터를 저장하는 트랜잭션에서 정리 완료가 된다. 벡터를 만들 재료가 없으면 벡터 없이 완료가 된다.
- * 정리가 끝난 저장물(메모 변경 등)의 화면 상태는 바꾸지 않는다.
+ * 정리 중인 저장물은 벡터를 저장하는 트랜잭션에서 정리 완료로 바꾸고, 벡터를 끝내 만들지 못하면 정리 실패로 바꾼다([embedFinishesProcessing]).
+ * 벡터를 만들 재료가 없으면 벡터 없이 완료가 된다. 정리 중이 아닌 저장물(메모 변경 등)의 화면 상태는 바꾸지 않는다.
  *
- * 외부 AI 로 보낼 수 없는 회원([MemberConsentService.canSendToExternalAi])이면 임베딩 호출 없이 작업만 끝낸다. 저장물은 정리 중에 그대로 둔다.
+ * 외부 AI 로 보낼 수 없는 회원([MemberConsentService.canSendToExternalAi])이면 임베딩 호출 없이 작업만 끝낸다. 처음 정리 중이던 저장물은
+ * 정리 전(PENDING)으로 되돌리고, 그사이 다시 동의했으면 처음 정리 작업을 다시 넣는다([pauseForExternalAiWithdrawal]).
+ * 정리가 끝난 저장물(메모 변경 등)은 그대로 둔다.
  */
 class EmbedJobHandler(
     private val itemRepository: SavedItemRepository,
+    private val jobRepository: ProcessingJobRepository,
     private val llmService: LlmService,
     private val consentService: MemberConsentService,
     private val clock: Clock,
@@ -36,7 +40,9 @@ class EmbedJobHandler(
             ?: throw JobFailure(ERROR_ITEM_DELETED, retryable = false)
         if (!consentService.canSendToExternalAi(item.memberId)) {
             log.info("외부 AI 로 보낼 수 없는 회원이라 벡터 만들기를 건너뛴다: jobId={}, savedItemId={}", job.id, item.id)
-            return JobResult.NOTHING
+            return JobResult {
+                pauseForExternalAiWithdrawal(job, itemRepository, jobRepository, consentService, clock.instant())
+            }
         }
         val text = documentText(item, itemRepository.findKeywords(item.id!!).map { it.keyword })
 
@@ -46,18 +52,18 @@ class EmbedJobHandler(
             val current = itemRepository.findById(item.id)?.takeIf { it.deletedAt == null }
                 ?: throw JobFailure(ERROR_ITEM_DELETED, retryable = false)
             embedding?.let { itemRepository.saveEmbedding(it) }
-            if (current.processStatus == ProcessStatus.PROCESSING) {
+            if (embedFinishesProcessing(job, current, jobRepository)) {
                 itemRepository.updateProcessStatus(item.id, ProcessStatus.DONE, null, now)
             }
             null
         }
     }
 
-    /** 처음 정리 중에 벡터를 끝내 만들지 못하면 정리 실패로 끝낸다. 그대로 두면 정리 중에서 멈추기 때문이다. */
+    /** 정리를 마무리할 벡터 작업이 끝내 실패하면 정리 실패로 끝낸다. 그대로 두면 정리 중에서 멈추기 때문이다. */
     override fun onFailed(job: ProcessingJob, failure: JobFailure) {
         if (failure.errorCode == ERROR_ITEM_DELETED) return
         val item = itemRepository.findById(job.savedItemId) ?: return
-        if (item.processStatus != ProcessStatus.PROCESSING) return
+        if (!embedFinishesProcessing(job, item, jobRepository)) return
         val reason = if (failure.errorCode == LlmError.LLM_LIMIT_EXCEEDED.name) {
             ItemFailReason.DAILY_LIMIT
         } else {

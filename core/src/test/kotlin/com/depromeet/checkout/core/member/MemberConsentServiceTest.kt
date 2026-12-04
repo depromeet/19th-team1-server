@@ -46,6 +46,16 @@ class MemberConsentServiceTest {
         assertFalse(service.canSendToExternalAi(999))
     }
 
+    @Test
+    fun `회원 행을 잠그고 확인해도 같은 기준이다`() {
+        val agreed = members.save(agreedMember()).id!!
+        val withdrawn = members.save(aiTransferWithdrawnMember()).id!!
+
+        assertTrue(service.canSendToExternalAiLocked(agreed))
+        assertFalse(service.canSendToExternalAiLocked(withdrawn))
+        assertFalse(service.canSendToExternalAiLocked(999))
+    }
+
     companion object {
         private val NOW = Instant.parse("2026-12-04T03:00:00Z")
     }

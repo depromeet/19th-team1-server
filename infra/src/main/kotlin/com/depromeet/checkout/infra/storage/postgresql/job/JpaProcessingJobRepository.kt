@@ -57,6 +57,8 @@ class JpaProcessingJobRepository(private val jobJpaRepository: ProcessingJobJpaR
             jobJpaRepository.findLatestAnalyzeCreatedAt(savedItemIds).associate { it.savedItemId to it.createdAt }
         }
 
+    override fun existsActiveAnalyze(savedItemId: Long): Boolean = jobJpaRepository.existsActiveAnalyze(savedItemId)
+
     override fun findActiveReclassify(savedItemIds: Collection<Long>): List<ProcessingJob> =
         if (savedItemIds.isEmpty()) {
             emptyList()

@@ -17,9 +17,14 @@ import com.depromeet.checkout.core.llm.LlmService
 import com.depromeet.checkout.core.llm.LlmUsageSettings
 import com.depromeet.checkout.core.member.FakeMemberRepository
 import com.depromeet.checkout.core.member.MemberConsentService
+import com.depromeet.checkout.core.member.TermsAction
+import com.depromeet.checkout.core.member.TermsAgreement
+import com.depromeet.checkout.core.member.TermsType
 import com.depromeet.checkout.core.member.agreedMember
 import com.depromeet.checkout.core.member.aiTransferWithdrawnMember
+import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.TestFactory
 import org.junit.jupiter.api.assertThrows
 import java.time.Instant
 import kotlin.test.assertContentEquals
@@ -45,7 +50,7 @@ class EmbedJobHandlerTest {
         save(agreedMember(id = MEMBER))
         save(aiTransferWithdrawnMember(id = WITHDRAWN_MEMBER))
     }
-    private val handler = EmbedJobHandler(items, llmService, MemberConsentService(members), clock)
+    private val handler = EmbedJobHandler(items, jobs, llmService, MemberConsentService(members), clock)
 
     @Test
     fun `제목 · 요약 · 주제어 · 메모로 벡터를 만든다`() {
@@ -61,7 +66,7 @@ class EmbedJobHandlerTest {
     }
 
     @Test
-    fun `외부 AI 전송 동의를 철회한 회원이면 벡터 없이 건너뛰고 정리 중에 그대로 둔다`() {
+    fun `외부 AI 전송 동의를 철회한 회원이면 벡터 없이 건너뛰고 처음 정리 중이던 저장물을 정리 전으로 되돌린다`() {
         val item = analyzedItem(summary = "요약", memo = "메모", memberId = WITHDRAWN_MEMBER)
 
         val next = handler.handle(jobFor(item)).save()
@@ -71,8 +76,64 @@ class EmbedJobHandlerTest {
         assertTrue(usages.all().isEmpty())
         assertNull(items.findEmbedding(item.id!!))
         val saved = items.findById(item.id)!!
-        assertEquals(ProcessStatus.PROCESSING, saved.processStatus)
+        assertEquals(ProcessStatus.PENDING, saved.processStatus)
         assertNull(saved.failCode)
+    }
+
+    @Test
+    fun `철회로 건너뛴 벡터 작업을 완료하기 전에 다시 동의했으면 정리 중으로 둔 채 같은 벡터 작업을 다시 넣는다`() {
+        val item = analyzedItem(summary = "요약", memberId = WITHDRAWN_MEMBER)
+        val job = jobFor(item)
+        val result = handler.handle(job)
+        // 이어 가기(ItemService.resumePendingItems)는 이 저장물이 정리 중이라 찾지 않는다.
+        reagree(WITHDRAWN_MEMBER)
+        completeJob(job)
+
+        val nextJobId = result.save()
+
+        val next = jobs.findById(nextJobId!!)!!
+        assertEquals(item.id, next.savedItemId)
+        assertEquals(JobType.EMBED, next.jobType)
+        assertEquals(JobReason.INITIAL, next.reason)
+        assertEquals(ProcessStatus.PROCESSING, items.findById(item.id!!)!!.processStatus)
+    }
+
+    @Test
+    fun `다시 정리 중에 메모 벡터 작업을 철회로 건너뛰고 다시 동의해도 정리 전으로 되돌리지 않는다`() {
+        // 정리가 끝난 저장물에 메모를 바꾸고(EMBED 대기) 바로 다시 정리를 눌러 분석이 진행 중이다.
+        val item = items.put(
+            savedItem(
+                memberId = WITHDRAWN_MEMBER,
+                processStatus = ProcessStatus.PROCESSING,
+                summary = "요약",
+                memo = "메모",
+            ),
+        )
+        val memoJob = jobFor(item, JobReason.MEMO_CHANGED)
+        val retry = jobs.create(ProcessingJob.create(item.id!!, JobType.ANALYZE, JobReason.RETRY, clock.instant()))!!
+        val result = handler.handle(memoJob)
+        reagree(WITHDRAWN_MEMBER)
+        completeJob(memoJob)
+
+        result.save()
+
+        // 진행 중인 다시 정리가 벡터를 다시 만들고 정리 완료로 바꾸도록 정리 중에 둔다.
+        assertEquals(ProcessStatus.PROCESSING, items.findById(item.id)!!.processStatus)
+        assertEquals(listOf(retry.id), jobs.all().filter { it.jobType == JobType.ANALYZE }.map { it.id })
+    }
+
+    @Test
+    fun `철회 상태에서 메모를 바꿔 만드는 벡터 작업은 건너뛰고 화면 상태를 바꾸지 않는다`() {
+        val item = items.put(
+            savedItem(memberId = WITHDRAWN_MEMBER, processStatus = ProcessStatus.DONE, summary = "요약", memo = "메모"),
+        )
+
+        val next = handler.handle(jobFor(item, JobReason.MEMO_CHANGED)).save()
+
+        assertNull(next)
+        assertTrue(embeddingClient.requests.isEmpty())
+        assertEquals(ProcessStatus.DONE, items.findById(item.id!!)!!.processStatus)
+        assertEquals(1, jobs.all().size)
     }
 
     @Test
@@ -191,6 +252,94 @@ class EmbedJobHandlerTest {
         assertEquals(ItemFailReason.TEMPORARY, items.findById(broken.id)!!.failCode)
     }
 
+    /**
+     * 정리 중인 저장물에서 벡터 작업이 끝날 때의 화면 상태. 사유 × 같은 저장물에 진행 중인 정리 작업 × 결과의 모든 조합이다.
+     * 결과의 철회는 외부 AI 로 보낼 수 없어 건너뛴 경우([pauseForExternalAiWithdrawal])다. 성공 · 실패 · 철회가 같은 기준으로
+     * 정리를 마무리하는지 본다: 마무리하면 정리 완료 · 정리 실패 · 정리 전, 마무리하지 않으면 정리 중 유지.
+     * 정리 중으로 남기는 칸은 진행 중인 정리 작업이 있을 때뿐이고, 그 작업(처음 정리 · 다시 정리)이 마무리한다.
+     * 정리 중인 저장물에는 재분류를 요청할 수 없어서, 진행 중인 정리 작업은 처음 정리 · 다시 정리다.
+     */
+    @TestFactory
+    fun `정리 중인 저장물의 벡터 작업이 끝날 때의 화면 상태`(): List<DynamicTest> {
+        val cases = listOf(
+            row(JobReason.INITIAL, analyzeActive = false, Outcome.SUCCESS, ProcessStatus.DONE),
+            row(JobReason.INITIAL, analyzeActive = false, Outcome.FAILURE, ProcessStatus.FAILED),
+            row(JobReason.INITIAL, analyzeActive = false, Outcome.WITHDRAWN, ProcessStatus.PENDING),
+            row(JobReason.INITIAL, analyzeActive = true, Outcome.SUCCESS, ProcessStatus.DONE),
+            row(JobReason.INITIAL, analyzeActive = true, Outcome.FAILURE, ProcessStatus.FAILED),
+            row(JobReason.INITIAL, analyzeActive = true, Outcome.WITHDRAWN, ProcessStatus.PENDING),
+            row(JobReason.RETRY, analyzeActive = false, Outcome.SUCCESS, ProcessStatus.DONE),
+            row(JobReason.RETRY, analyzeActive = false, Outcome.FAILURE, ProcessStatus.FAILED),
+            row(JobReason.RETRY, analyzeActive = false, Outcome.WITHDRAWN, ProcessStatus.PENDING),
+            row(JobReason.RETRY, analyzeActive = true, Outcome.SUCCESS, ProcessStatus.DONE),
+            row(JobReason.RETRY, analyzeActive = true, Outcome.FAILURE, ProcessStatus.FAILED),
+            row(JobReason.RETRY, analyzeActive = true, Outcome.WITHDRAWN, ProcessStatus.PENDING),
+            row(JobReason.MEMO_CHANGED, analyzeActive = false, Outcome.SUCCESS, ProcessStatus.DONE),
+            row(JobReason.MEMO_CHANGED, analyzeActive = false, Outcome.FAILURE, ProcessStatus.FAILED),
+            row(JobReason.MEMO_CHANGED, analyzeActive = false, Outcome.WITHDRAWN, ProcessStatus.PENDING),
+            row(JobReason.MEMO_CHANGED, analyzeActive = true, Outcome.SUCCESS, ProcessStatus.PROCESSING),
+            row(JobReason.MEMO_CHANGED, analyzeActive = true, Outcome.FAILURE, ProcessStatus.PROCESSING),
+            row(JobReason.MEMO_CHANGED, analyzeActive = true, Outcome.WITHDRAWN, ProcessStatus.PROCESSING),
+            row(JobReason.CATEGORY_CHANGED, analyzeActive = false, Outcome.SUCCESS, ProcessStatus.DONE),
+            row(JobReason.CATEGORY_CHANGED, analyzeActive = false, Outcome.FAILURE, ProcessStatus.FAILED),
+            row(JobReason.CATEGORY_CHANGED, analyzeActive = false, Outcome.WITHDRAWN, ProcessStatus.PENDING),
+            row(JobReason.CATEGORY_CHANGED, analyzeActive = true, Outcome.SUCCESS, ProcessStatus.PROCESSING),
+            row(JobReason.CATEGORY_CHANGED, analyzeActive = true, Outcome.FAILURE, ProcessStatus.PROCESSING),
+            row(JobReason.CATEGORY_CHANGED, analyzeActive = true, Outcome.WITHDRAWN, ProcessStatus.PROCESSING),
+        )
+        return cases.map { case ->
+            val analyze = if (case.analyzeActive) "진행 중인 정리 작업 있음" else "진행 중인 정리 작업 없음"
+            DynamicTest.dynamicTest("${case.reason} · $analyze · ${case.outcome.label} → ${case.expected}") {
+                val memberId = if (case.outcome == Outcome.WITHDRAWN) WITHDRAWN_MEMBER else MEMBER
+                val item = analyzedItem(summary = "요약", memo = "메모", memberId = memberId)
+                if (case.analyzeActive) {
+                    jobs.create(ProcessingJob.create(item.id!!, JobType.ANALYZE, JobReason.RETRY, clock.instant()))
+                }
+                val job = jobFor(item, case.reason)
+
+                when (case.outcome) {
+                    Outcome.SUCCESS, Outcome.WITHDRAWN -> handler.handle(job).save()
+                    Outcome.FAILURE -> handler.onFailed(
+                        job,
+                        JobFailure(LlmError.LLM_UNAVAILABLE.name, retryable = true),
+                    )
+                }
+
+                assertEquals(case.expected, items.findById(item.id!!)!!.processStatus)
+            }
+        }
+    }
+
+    private enum class Outcome(val label: String) {
+        SUCCESS("성공"),
+        FAILURE("실패"),
+        WITHDRAWN("철회로 건너뜀"),
+    }
+
+    private data class Case(
+        val reason: JobReason,
+        val analyzeActive: Boolean,
+        val outcome: Outcome,
+        val expected: ProcessStatus,
+    )
+
+    private fun row(reason: JobReason, analyzeActive: Boolean, outcome: Outcome, expected: ProcessStatus) =
+        Case(reason, analyzeActive, outcome, expected)
+
+    @Test
+    fun `다시 정리의 벡터 작업이 대기 중인 메모 벡터 작업에 막혀도 메모 벡터 작업이 정리 완료로 끝낸다`() {
+        // 정리 완료 저장물에 메모를 바꿔 벡터 작업이 대기 중일 때 다시 정리가 먼저 끝나, 다시 정리의 벡터 작업이 생기지 않았다.
+        val item = analyzedItem(summary = "요약", memo = "메모")
+        val memoJob = jobFor(item, JobReason.MEMO_CHANGED)
+        val retry = jobs.create(ProcessingJob.create(item.id!!, JobType.ANALYZE, JobReason.RETRY, clock.instant()))!!
+        completeJob(retry)
+        assertNull(jobs.create(ProcessingJob.create(item.id, JobType.EMBED, JobReason.RETRY, clock.instant())))
+
+        handler.handle(memoJob).save()
+
+        assertEquals(ProcessStatus.DONE, items.findById(item.id)!!.processStatus)
+    }
+
     @Test
     fun `정리가 끝난 저장물의 벡터 만들기가 실패해도 화면 상태는 그대로다`() {
         val item = items.put(savedItem(processStatus = ProcessStatus.DONE, summary = "요약"))
@@ -220,6 +369,22 @@ class EmbedJobHandlerTest {
 
     private fun jobFor(item: SavedItem, reason: JobReason = JobReason.INITIAL): ProcessingJob =
         jobs.create(ProcessingJob.create(item.id!!, JobType.EMBED, reason, clock.instant()))!!
+
+    private fun completeJob(job: ProcessingJob) {
+        val attempt = jobs.start(job.id!!, clock.instant(), clock.instant())!!
+        jobs.complete(job.id, attempt, clock.instant())
+    }
+
+    private fun reagree(memberId: Long) {
+        val agreed =
+            TermsAgreement(
+                TermsType.AI_TRANSFER,
+                TermsType.AI_TRANSFER.currentVersion,
+                TermsAction.AGREED,
+                clock.instant(),
+            )
+        members.appendTermsAgreements(memberId, listOf(agreed), clock.instant())
+    }
 
     companion object {
         /** 저장물 픽스처의 기본 회원. 모든 약관에 동의했다. */

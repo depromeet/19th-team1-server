@@ -72,23 +72,13 @@ class AnalyzeJobHandlerTest {
     }
 
     @Test
-    fun `철회로 건너뛴 작업을 완료하기 전에 다시 동의했으면 같은 사유로 정리 작업을 다시 넣는다`() {
-        val item = pendingItem(memberId = WITHDRAWN_MEMBER)
+    fun `정리 실패 저장물의 다시 정리 작업을 철회로 건너뛰고 완료 전에 다시 동의했으면 처음 정리 작업을 넣는다`() {
+        val item = items.put(savedItem(memberId = WITHDRAWN_MEMBER, processStatus = ProcessStatus.FAILED))
         val job = jobFor(item, JobReason.RETRY)
+        handler.onStart(job)
         val result = handler.handle(job)
-        // 이어 가기(ItemService.resumePendingItems)는 이 작업이 아직 실행 중이라 작업을 넣지 못한 상태다.
-        members.appendTermsAgreements(
-            WITHDRAWN_MEMBER,
-            listOf(
-                TermsAgreement(
-                    TermsType.AI_TRANSFER,
-                    TermsType.AI_TRANSFER.currentVersion,
-                    TermsAction.AGREED,
-                    clock.instant(),
-                ),
-            ),
-            clock.instant(),
-        )
+        // 이어 가기(ItemService.resumePendingItems)는 정리 전 저장물만 보므로 이 저장물을 넣지 않는다.
+        reagree(WITHDRAWN_MEMBER)
         completeJob(job)
 
         val nextJobId = result.save()
@@ -96,8 +86,92 @@ class AnalyzeJobHandlerTest {
         val next = jobs.findById(nextJobId!!)!!
         assertEquals(item.id, next.savedItemId)
         assertEquals(JobType.ANALYZE, next.jobType)
-        assertEquals(JobReason.RETRY, next.reason)
+        // 다시 정리 횟수(I-3)에 세지 않도록 이어 가기와 같은 처음 정리로 넣는다. 시작할 때 정리 중이 된다.
+        assertEquals(JobReason.INITIAL, next.reason)
+        assertEquals(ProcessStatus.FAILED, items.findById(item.id!!)!!.processStatus)
+    }
+
+    @Test
+    fun `정리 실패 저장물의 다시 정리 작업을 철회로 건너뛰면 정리 전으로 두어 다시 동의할 때 이어 가게 한다`() {
+        val item = items.put(savedItem(memberId = WITHDRAWN_MEMBER, processStatus = ProcessStatus.FAILED))
+        val job = jobFor(item, JobReason.RETRY)
+        handler.onStart(job)
+        val result = handler.handle(job)
+        completeJob(job)
+
+        assertNull(result.save())
         assertEquals(ProcessStatus.PENDING, items.findById(item.id!!)!!.processStatus)
+        assertEquals(listOf(job.id), jobs.all().map { it.id })
+    }
+
+    @Test
+    fun `시작할 때는 철회였고 실행 전에 다시 동의했으면 실행할 때 정리 중으로 바꾼다`() {
+        val item = pendingItem(memberId = WITHDRAWN_MEMBER)
+        val job = jobFor(item)
+        handler.onStart(job)
+        // 이어 가기(ItemService.resumePendingItems)는 이 작업이 실행 중이라 작업을 넣지 못한다.
+        reagree(WITHDRAWN_MEMBER)
+
+        handler.handle(job).save()
+
+        // 이어지는 벡터 작업이 정리 완료로 바꿀 수 있도록 정리 중이어야 한다.
+        assertEquals(ProcessStatus.PROCESSING, items.findById(item.id!!)!!.processStatus)
+    }
+
+    @Test
+    fun `정리 실패 저장물의 다시 정리가 시작할 때는 철회였고 실행 전에 다시 동의했으면 정리 중으로 바꾼다`() {
+        val item = items.put(
+            savedItem(
+                memberId = WITHDRAWN_MEMBER,
+                processStatus = ProcessStatus.FAILED,
+                failCode = ItemFailReason.TEMPORARY,
+                category = null,
+            ),
+        )
+        val job = jobFor(item, JobReason.RETRY)
+        handler.onStart(job)
+        reagree(WITHDRAWN_MEMBER)
+
+        handler.handle(job).save()
+
+        val saved = items.findById(item.id!!)!!
+        assertEquals(ProcessStatus.PROCESSING, saved.processStatus)
+        assertNull(saved.failCode)
+    }
+
+    @Test
+    fun `재분류 작업은 실행할 때도 화면 상태를 바꾸지 않는다`() {
+        val item = items.put(savedItem(processStatus = ProcessStatus.DONE))
+
+        handler.handle(jobFor(item, JobReason.CATEGORY_CHANGED)).save()
+
+        assertEquals(ProcessStatus.DONE, items.findById(item.id!!)!!.processStatus)
+    }
+
+    @Test
+    fun `정리 중으로 바꾼 뒤 철회했으면 건너뛸 때 정리 전으로 되돌린다`() {
+        val item = pendingItem(memberId = WITHDRAWN_MEMBER)
+        items.updateProcessStatus(item.id!!, ProcessStatus.PROCESSING, null, clock.instant())
+        val job = jobFor(item)
+        val result = handler.handle(job)
+        completeJob(job)
+
+        assertNull(result.save())
+        val saved = items.findById(item.id)!!
+        assertEquals(ProcessStatus.PENDING, saved.processStatus)
+        assertNull(saved.failCode)
+    }
+
+    @Test
+    fun `철회 상태에서 건너뛴 재분류 작업은 화면 상태를 바꾸지 않는다`() {
+        val item = items.put(savedItem(memberId = WITHDRAWN_MEMBER, processStatus = ProcessStatus.DONE))
+        val job = jobFor(item, JobReason.CATEGORY_CHANGED)
+        val result = handler.handle(job)
+        completeJob(job)
+
+        assertNull(result.save())
+        assertEquals(ProcessStatus.DONE, items.findById(item.id!!)!!.processStatus)
+        assertEquals(1, jobs.all().size)
     }
 
     @Test
@@ -353,6 +427,17 @@ class AnalyzeJobHandlerTest {
 
     private fun jobFor(item: SavedItem, reason: JobReason = JobReason.INITIAL): ProcessingJob =
         jobs.create(ProcessingJob.create(item.id!!, JobType.ANALYZE, reason, clock.instant()))!!
+
+    private fun reagree(memberId: Long) {
+        val agreed =
+            TermsAgreement(
+                TermsType.AI_TRANSFER,
+                TermsType.AI_TRANSFER.currentVersion,
+                TermsAction.AGREED,
+                clock.instant(),
+            )
+        members.appendTermsAgreements(memberId, listOf(agreed), clock.instant())
+    }
 
     /** 작업 완료 트랜잭션([com.depromeet.checkout.core.job.JobCompletionService])이 결과를 저장하기 전에 DONE 으로 바꾸는 것을 흉내 낸다. */
     private fun completeJob(job: ProcessingJob) {

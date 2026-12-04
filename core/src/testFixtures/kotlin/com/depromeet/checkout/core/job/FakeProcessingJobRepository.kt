@@ -13,8 +13,12 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
     private val jobs = linkedMapOf<Long, ProcessingJob>()
     private var nextId = 1L
 
+    /** 있으면 [create] 가 이 예외를 던진다. DB 장애를 흉내 낸다. */
+    var createFailure: RuntimeException? = null
+
     @Synchronized
     override fun create(job: ProcessingJob): ProcessingJob? {
+        createFailure?.let { throw it }
         require(job.id == null && job.status == JobStatus.PENDING && job.attemptCount == 0) { "새 작업만 만든다" }
         // 실제 구현의 부분 유일 인덱스: ANALYZE 는 진행 중, EMBED 는 대기 중인 작업이 있으면 만들지 않는다.
         val blocking = if (job.jobType == JobType.ANALYZE) ACTIVE else WAITING
@@ -103,6 +107,10 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
         .filter { it.savedItemId in savedItemIds && it.jobType == JobType.ANALYZE }
         .groupBy { it.savedItemId }
         .mapValues { (_, jobs) -> jobs.maxOf { it.createdAt } }
+
+    @Synchronized
+    override fun existsActiveAnalyze(savedItemId: Long): Boolean =
+        jobs.values.any { it.savedItemId == savedItemId && it.jobType == JobType.ANALYZE && it.status in ACTIVE }
 
     @Synchronized
     override fun findActiveReclassify(savedItemIds: Collection<Long>): List<ProcessingJob> =

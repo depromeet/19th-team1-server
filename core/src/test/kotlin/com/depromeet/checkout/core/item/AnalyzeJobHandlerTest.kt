@@ -72,23 +72,13 @@ class AnalyzeJobHandlerTest {
     }
 
     @Test
-    fun `철회로 건너뛴 다시 정리 작업을 완료하기 전에 다시 동의했으면 처음 정리 작업을 넣는다`() {
-        val item = pendingItem(memberId = WITHDRAWN_MEMBER)
+    fun `정리 실패 저장물의 다시 정리 작업을 철회로 건너뛰고 완료 전에 다시 동의했으면 처음 정리 작업을 넣는다`() {
+        val item = items.put(savedItem(memberId = WITHDRAWN_MEMBER, processStatus = ProcessStatus.FAILED))
         val job = jobFor(item, JobReason.RETRY)
+        handler.onStart(job)
         val result = handler.handle(job)
-        // 이어 가기(ItemService.resumePendingItems)는 이 작업이 아직 실행 중이라 작업을 넣지 못한 상태다.
-        members.appendTermsAgreements(
-            WITHDRAWN_MEMBER,
-            listOf(
-                TermsAgreement(
-                    TermsType.AI_TRANSFER,
-                    TermsType.AI_TRANSFER.currentVersion,
-                    TermsAction.AGREED,
-                    clock.instant(),
-                ),
-            ),
-            clock.instant(),
-        )
+        // 이어 가기(ItemService.resumePendingItems)는 정리 전 저장물만 보므로 이 저장물을 넣지 않는다.
+        reagree(WITHDRAWN_MEMBER)
         completeJob(job)
 
         val nextJobId = result.save()
@@ -96,9 +86,22 @@ class AnalyzeJobHandlerTest {
         val next = jobs.findById(nextJobId!!)!!
         assertEquals(item.id, next.savedItemId)
         assertEquals(JobType.ANALYZE, next.jobType)
-        // 다시 정리 횟수(I-3)에 세지 않도록 이어 가기와 같은 처음 정리로 넣는다.
+        // 다시 정리 횟수(I-3)에 세지 않도록 이어 가기와 같은 처음 정리로 넣는다. 시작할 때 정리 중이 된다.
         assertEquals(JobReason.INITIAL, next.reason)
+        assertEquals(ProcessStatus.FAILED, items.findById(item.id!!)!!.processStatus)
+    }
+
+    @Test
+    fun `정리 실패 저장물의 다시 정리 작업을 철회로 건너뛰면 정리 전으로 두어 다시 동의할 때 이어 가게 한다`() {
+        val item = items.put(savedItem(memberId = WITHDRAWN_MEMBER, processStatus = ProcessStatus.FAILED))
+        val job = jobFor(item, JobReason.RETRY)
+        handler.onStart(job)
+        val result = handler.handle(job)
+        completeJob(job)
+
+        assertNull(result.save())
         assertEquals(ProcessStatus.PENDING, items.findById(item.id!!)!!.processStatus)
+        assertEquals(listOf(job.id), jobs.all().map { it.id })
     }
 
     @Test
@@ -380,6 +383,17 @@ class AnalyzeJobHandlerTest {
 
     private fun jobFor(item: SavedItem, reason: JobReason = JobReason.INITIAL): ProcessingJob =
         jobs.create(ProcessingJob.create(item.id!!, JobType.ANALYZE, reason, clock.instant()))!!
+
+    private fun reagree(memberId: Long) {
+        val agreed =
+            TermsAgreement(
+                TermsType.AI_TRANSFER,
+                TermsType.AI_TRANSFER.currentVersion,
+                TermsAction.AGREED,
+                clock.instant(),
+            )
+        members.appendTermsAgreements(memberId, listOf(agreed), clock.instant())
+    }
 
     /** 작업 완료 트랜잭션([com.depromeet.checkout.core.job.JobCompletionService])이 결과를 저장하기 전에 DONE 으로 바꾸는 것을 흉내 낸다. */
     private fun completeJob(job: ProcessingJob) {

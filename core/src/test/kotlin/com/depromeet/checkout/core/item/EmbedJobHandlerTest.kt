@@ -79,19 +79,45 @@ class EmbedJobHandlerTest {
     }
 
     @Test
-    fun `철회로 건너뛴 벡터 작업을 완료하기 전에 다시 동의했으면 처음 정리 작업을 넣는다`() {
+    fun `철회로 건너뛴 벡터 작업을 완료하기 전에 다시 동의했으면 정리 중으로 둔 채 같은 벡터 작업을 다시 넣는다`() {
         val item = analyzedItem(summary = "요약", memberId = WITHDRAWN_MEMBER)
-        val result = handler.handle(jobFor(item))
-        // 이어 가기(ItemService.resumePendingItems)는 이 저장물이 아직 정리 중이라 찾지 못한 상태다.
+        val job = jobFor(item)
+        val result = handler.handle(job)
+        // 이어 가기(ItemService.resumePendingItems)는 이 저장물이 정리 중이라 찾지 않는다.
         reagree(WITHDRAWN_MEMBER)
+        completeJob(job)
 
         val nextJobId = result.save()
 
         val next = jobs.findById(nextJobId!!)!!
         assertEquals(item.id, next.savedItemId)
-        assertEquals(JobType.ANALYZE, next.jobType)
+        assertEquals(JobType.EMBED, next.jobType)
         assertEquals(JobReason.INITIAL, next.reason)
-        assertEquals(ProcessStatus.PENDING, items.findById(item.id!!)!!.processStatus)
+        assertEquals(ProcessStatus.PROCESSING, items.findById(item.id!!)!!.processStatus)
+    }
+
+    @Test
+    fun `다시 정리 중에 메모 벡터 작업을 철회로 건너뛰고 다시 동의해도 정리 전으로 되돌리지 않는다`() {
+        // 정리가 끝난 저장물에 메모를 바꾸고(EMBED 대기) 바로 다시 정리를 눌러 분석이 진행 중이다.
+        val item = items.put(
+            savedItem(
+                memberId = WITHDRAWN_MEMBER,
+                processStatus = ProcessStatus.PROCESSING,
+                summary = "요약",
+                memo = "메모",
+            ),
+        )
+        val memoJob = jobFor(item, JobReason.MEMO_CHANGED)
+        val retry = jobs.create(ProcessingJob.create(item.id!!, JobType.ANALYZE, JobReason.RETRY, clock.instant()))!!
+        val result = handler.handle(memoJob)
+        reagree(WITHDRAWN_MEMBER)
+        completeJob(memoJob)
+
+        result.save()
+
+        // 진행 중인 다시 정리가 벡터를 다시 만들고 정리 완료로 바꾸도록 정리 중에 둔다.
+        assertEquals(ProcessStatus.PROCESSING, items.findById(item.id)!!.processStatus)
+        assertEquals(listOf(retry.id), jobs.all().filter { it.jobType == JobType.ANALYZE }.map { it.id })
     }
 
     @Test
@@ -253,6 +279,11 @@ class EmbedJobHandlerTest {
 
     private fun jobFor(item: SavedItem, reason: JobReason = JobReason.INITIAL): ProcessingJob =
         jobs.create(ProcessingJob.create(item.id!!, JobType.EMBED, reason, clock.instant()))!!
+
+    private fun completeJob(job: ProcessingJob) {
+        val attempt = jobs.start(job.id!!, clock.instant(), clock.instant())!!
+        jobs.complete(job.id, attempt, clock.instant())
+    }
 
     private fun reagree(memberId: Long) {
         val agreed =

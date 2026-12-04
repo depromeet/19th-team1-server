@@ -41,7 +41,7 @@ class EmbedJobHandler(
         if (!consentService.canSendToExternalAi(item.memberId)) {
             log.info("외부 AI 로 보낼 수 없는 회원이라 벡터 만들기를 건너뛴다: jobId={}, savedItemId={}", job.id, item.id)
             return JobResult {
-                pauseForExternalAiWithdrawal(item.id!!, itemRepository, jobRepository, consentService, clock.instant())
+                pauseForExternalAiWithdrawal(job, itemRepository, jobRepository, consentService, clock.instant())
             }
         }
         val text = documentText(item, itemRepository.findKeywords(item.id!!).map { it.keyword })

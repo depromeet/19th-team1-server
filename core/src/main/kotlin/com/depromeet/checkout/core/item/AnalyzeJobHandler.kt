@@ -46,7 +46,7 @@ class AnalyzeJobHandler(
 
         if (!consentService.canSendToExternalAi(item.memberId)) {
             log.info("외부 AI 로 보낼 수 없는 회원이라 분석을 건너뛴다: jobId={}, savedItemId={}", job.id, item.id)
-            return requeueIfAllowedAgain(job)
+            return pauseIfWithdrawn(job)
         }
 
         val fetched = fetch(item)
@@ -129,12 +129,12 @@ class AnalyzeJobHandler(
         return if (hasText) analysis else analysis.copy(summary = null)
     }
 
-    /** 처음 정리 · 다시 정리만 저장물을 정리 전으로 되돌리거나 다시 넣는다([pauseForExternalAiWithdrawal]). 재분류는 작업만 끝낸다. */
-    private fun requeueIfAllowedAgain(job: ProcessingJob): JobResult {
+    /** 처음 정리 · 다시 정리만 정리 전으로 두거나 다시 넣는다([pauseForExternalAiWithdrawal]). 재분류는 작업만 끝낸다(#135 의 횟수 규칙). */
+    private fun pauseIfWithdrawn(job: ProcessingJob): JobResult {
         if (!job.changesScreenStatus()) return JobResult.NOTHING
         return JobResult {
             pauseForExternalAiWithdrawal(
-                job.savedItemId,
+                job,
                 itemRepository,
                 jobRepository,
                 consentService,

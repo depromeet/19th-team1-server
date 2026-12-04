@@ -102,9 +102,9 @@ class FakeSavedItemRepository : SavedItemRepository {
 
     override fun countCards(memberId: Long, filter: ItemFilter): Long = collection(memberId, filter).size.toLong()
 
-    /** 실제 구현과 같은 컬렉션 기준(DONE, 지우지 않음, 회원)과 순서(저장 시각, ID 내림차순). */
+    /** 실제 구현과 같은 컬렉션 기준(정리 완료 · 카테고리를 고른 정리 실패, 지우지 않음, 회원)과 순서(저장 시각, ID 내림차순). */
     private fun collection(memberId: Long, filter: ItemFilter): List<SavedItem> = items.values
-        .filter { it.memberId == memberId && it.deletedAt == null && it.processStatus == ProcessStatus.DONE }
+        .filter { it.memberId == memberId && it.deletedAt == null && it.isInCollection() }
         .filter {
             when (filter) {
                 ItemFilter.ALL -> true
@@ -163,6 +163,24 @@ class FakeSavedItemRepository : SavedItemRepository {
         update(id, { it.deletedAt == null && it.processStatus in MEMO_EDITABLE && it.memo != memo }) {
             it.copy(memo = memo, version = it.version + 1, updatedAt = now)
         }
+
+    override fun findImportItems(
+        memberId: Long,
+        filter: ImportFilter,
+        after: ItemCursor?,
+        limit: Int,
+    ): List<SavedItem> = items.values
+        .filter { it.memberId == memberId && it.deletedAt == null && it.isInImportList(filter) }
+        .sortedWith(compareByDescending<SavedItem> { it.createdAt }.thenByDescending { it.id })
+        .filter {
+            after == null ||
+                it.createdAt < after.savedAt ||
+                (it.createdAt == after.savedAt && it.id!! < after.id)
+        }
+        .take(limit)
+
+    override fun findMineByIds(memberId: Long, ids: Collection<Long>): List<SavedItem> =
+        ids.toSet().mapNotNull { items[it]?.takeIf { item -> item.memberId == memberId && item.deletedAt == null } }
 
     companion object {
         private val MEMO_EDITABLE = setOf(ProcessStatus.DONE, ProcessStatus.FAILED)

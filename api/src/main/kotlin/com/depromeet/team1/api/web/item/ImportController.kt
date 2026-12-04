@@ -2,6 +2,7 @@ package com.depromeet.team1.api.web.item
 
 import com.depromeet.team1.api.web.common.ApiResponse
 import com.depromeet.team1.api.web.common.CurrentMemberId
+import com.depromeet.team1.core.item.ImportFilter
 import com.depromeet.team1.core.item.ItemService
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
@@ -21,7 +22,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse as SwaggerResponse
 
 /**
  * 가져오기 API (spec `be/api-import.md` I-1 ~ I-5).
- * I-2 · I-3 · I-5 는 계약만 열어 두고 501 이다. E3-7 에서 서비스 호출로 바꾼다.
+ * I-3 은 계약만 열어 두고 501 이다. E3-8 에서 서비스 호출로 바꾼다.
  */
 @Tag(name = "가져오기", description = "링크 저장, 정리 상태 목록 · 확인, 다시 정리, 오늘 남은 한도")
 @RestController
@@ -52,9 +53,10 @@ class ImportController(private val itemService: ItemService) {
 
     @Operation(
         summary = "I-2 정리 상태 목록",
-        description = NOT_IMPLEMENTED_NOTE +
-            "지운 저장물은 빠진다. 최근 저장순. 정리가 끝나고 카테고리가 생기면 두 목록에서 모두 빠진다. " +
-            "가져오기 탭을 보는 동안 바뀐 카드는 I-5 로 받는다. 400 INVALID_INPUT(잘못된 filter · cursor · size).",
+        description =
+        "지운 저장물은 빠진다. 최근 저장순. 정리가 끝났거나 실패한 저장물에 카테고리가 생기면(직접 고르기 포함) 두 목록에서 모두 빠진다. " +
+            "가져오기 탭을 보는 동안 바뀐 카드는 I-5 로 받는다. 동의를 철회해도 부를 수 있다. " +
+            "400 INVALID_INPUT(잘못된 filter · cursor · size).",
     )
     @GetMapping("/import/items")
     fun list(
@@ -64,7 +66,8 @@ class ImportController(private val itemService: ItemService) {
         @Parameter(description = "앞 응답의 nextCursor. 없으면 처음부터")
         @RequestParam(required = false) cursor: String?,
         @Parameter(description = "1~50") @RequestParam(defaultValue = "20") size: Int,
-    ): ApiResponse<ImportCardPageResponse> = notImplemented("I-2")
+    ): ApiResponse<ImportCardPageResponse> =
+        ApiResponse(ImportCardPageResponse.from(itemService.importList(memberId, filter, cursor, size)))
 
     @Operation(
         summary = "I-3 다시 정리하기",
@@ -92,15 +95,17 @@ class ImportController(private val itemService: ItemService) {
 
     @Operation(
         summary = "I-5 정리 상태 확인",
-        description = NOT_IMPLEMENTED_NOTE +
-            "가져오기 탭을 보는 동안 정리 전 · 정리 중 카드의 ID 로 5초마다 부른다. " +
+        description =
+        "가져오기 탭을 보는 동안 정리 전 · 정리 중 카드의 ID 로 5초마다 부른다. " +
+            "아직 I-2 전체 목록에 있으면 items 에 카드로, 빠졌으면 completedItemIds 에 넣는다. 같은 ID 는 한 번만 준다. " +
             "지운 저장물, 다른 회원의 저장물, 없는 ID 는 items · completedItemIds 어디에도 넣지 않고 404 를 주지 않는다. " +
-            "400 INVALID_INPUT(잘못된 ids).",
+            "동의를 철회해도 부를 수 있다. 400 INVALID_INPUT(잘못된 ids).",
     )
     @GetMapping("/import/items/status")
     fun status(
         @Parameter(hidden = true) @CurrentMemberId memberId: Long,
         @Parameter(description = "확인할 저장물 ID. 쉼표로 잇고 1~50개 (예: 41,42,43)")
         @RequestParam ids: List<Long>,
-    ): ApiResponse<ImportStatusResponse> = notImplemented("I-5")
+    ): ApiResponse<ImportStatusResponse> =
+        ApiResponse(ImportStatusResponse.from(itemService.importStatus(memberId, ids)))
 }

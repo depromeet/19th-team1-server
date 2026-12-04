@@ -185,7 +185,7 @@ interface SavedItemJpaRepository : JpaRepository<SavedItemJpaEntity, Long> {
 }
 
 /**
- * 컬렉션 조회(S-1 · S-2). 정리가 끝났고(DONE) 지우지 않은 회원의 저장물만 본다.
+ * 컬렉션 조회(S-1 · S-2). 지우지 않은 회원의 저장물 중 정리가 끝난 것([done])과 카테고리를 고른 정리 실패([failed])만 본다.
  * [unconfirmedOnly] 는 원문을 연 적이 없는 것, [bookmarkedOnly] 는 북마크한 것만 남긴다.
  * 순서는 저장한 시각, ID 내림차순이다. 인덱스 idx_saved_item_member_created 를 탄다.
  */
@@ -193,7 +193,7 @@ interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long
     @Query(
         """
         select e from SavedItemJpaEntity e
-        where e.memberId = :memberId and e.deletedAt is null and e.processStatus = :status
+        where e.memberId = :memberId and e.deletedAt is null and (e.processStatus = :done or (e.processStatus = :failed and e.category is not null))
           and (:unconfirmedOnly = false or e.confirmedAt is null)
           and (:bookmarkedOnly = false or e.bookmarkedAt is not null)
         order by e.createdAt desc, e.id desc
@@ -201,7 +201,8 @@ interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long
     )
     fun findFirstPage(
         @Param("memberId") memberId: Long,
-        @Param("status") status: ProcessStatus,
+        @Param("done") done: ProcessStatus,
+        @Param("failed") failed: ProcessStatus,
         @Param("unconfirmedOnly") unconfirmedOnly: Boolean,
         @Param("bookmarkedOnly") bookmarkedOnly: Boolean,
         limit: Limit,
@@ -210,7 +211,7 @@ interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long
     @Query(
         """
         select e from SavedItemJpaEntity e
-        where e.memberId = :memberId and e.deletedAt is null and e.processStatus = :status
+        where e.memberId = :memberId and e.deletedAt is null and (e.processStatus = :done or (e.processStatus = :failed and e.category is not null))
           and (:unconfirmedOnly = false or e.confirmedAt is null)
           and (:bookmarkedOnly = false or e.bookmarkedAt is not null)
           and (e.createdAt < :afterSavedAt or (e.createdAt = :afterSavedAt and e.id < :afterId))
@@ -219,7 +220,8 @@ interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long
     )
     fun findPageAfter(
         @Param("memberId") memberId: Long,
-        @Param("status") status: ProcessStatus,
+        @Param("done") done: ProcessStatus,
+        @Param("failed") failed: ProcessStatus,
         @Param("unconfirmedOnly") unconfirmedOnly: Boolean,
         @Param("bookmarkedOnly") bookmarkedOnly: Boolean,
         @Param("afterSavedAt") afterSavedAt: Instant,
@@ -230,14 +232,15 @@ interface SavedItemCollectionJpaRepository : Repository<SavedItemJpaEntity, Long
     @Query(
         """
         select count(e) from SavedItemJpaEntity e
-        where e.memberId = :memberId and e.deletedAt is null and e.processStatus = :status
+        where e.memberId = :memberId and e.deletedAt is null and (e.processStatus = :done or (e.processStatus = :failed and e.category is not null))
           and (:unconfirmedOnly = false or e.confirmedAt is null)
           and (:bookmarkedOnly = false or e.bookmarkedAt is not null)
         """,
     )
     fun count(
         @Param("memberId") memberId: Long,
-        @Param("status") status: ProcessStatus,
+        @Param("done") done: ProcessStatus,
+        @Param("failed") failed: ProcessStatus,
         @Param("unconfirmedOnly") unconfirmedOnly: Boolean,
         @Param("bookmarkedOnly") bookmarkedOnly: Boolean,
     ): Long
@@ -286,4 +289,51 @@ interface SavedItemEmbeddingJpaRepository : JpaRepository<SavedItemEmbeddingJpaE
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("delete from SavedItemEmbeddingJpaEntity e where e.savedItemId = :savedItemId")
     fun deleteBySavedItemId(@Param("savedItemId") savedItemId: Long): Int
+}
+
+/**
+ * 가져오기 조회(I-2 · I-5). 지우지 않은 회원의 저장물만 본다.
+ * 전체 목록은 정리가 끝났거나 실패했는데([settled]) 카테고리가 있는 것을 뺀다. [unclassifiedOnly] 는 정리가 끝났고([done]) 카테고리가 없는 것만 남긴다.
+ * 순서는 저장한 시각, ID 내림차순이다. 인덱스 idx_saved_item_member_created 를 탄다.
+ */
+interface SavedItemImportJpaRepository : Repository<SavedItemJpaEntity, Long> {
+    @Query(
+        """
+        select e from SavedItemJpaEntity e
+        where e.memberId = :memberId and e.deletedAt is null
+          and (e.category is null or e.processStatus not in :settled)
+          and (:unclassifiedOnly = false or (e.processStatus = :done and e.category is null))
+        order by e.createdAt desc, e.id desc
+        """,
+    )
+    fun findFirstPage(
+        @Param("memberId") memberId: Long,
+        @Param("settled") settled: Collection<ProcessStatus>,
+        @Param("done") done: ProcessStatus,
+        @Param("unclassifiedOnly") unclassifiedOnly: Boolean,
+        limit: Limit,
+    ): List<SavedItemJpaEntity>
+
+    @Query(
+        """
+        select e from SavedItemJpaEntity e
+        where e.memberId = :memberId and e.deletedAt is null
+          and (e.category is null or e.processStatus not in :settled)
+          and (:unclassifiedOnly = false or (e.processStatus = :done and e.category is null))
+          and (e.createdAt < :afterSavedAt or (e.createdAt = :afterSavedAt and e.id < :afterId))
+        order by e.createdAt desc, e.id desc
+        """,
+    )
+    fun findPageAfter(
+        @Param("memberId") memberId: Long,
+        @Param("settled") settled: Collection<ProcessStatus>,
+        @Param("done") done: ProcessStatus,
+        @Param("unclassifiedOnly") unclassifiedOnly: Boolean,
+        @Param("afterSavedAt") afterSavedAt: Instant,
+        @Param("afterId") afterId: Long,
+        limit: Limit,
+    ): List<SavedItemJpaEntity>
+
+    @Query("select e from SavedItemJpaEntity e where e.memberId = :memberId and e.deletedAt is null and e.id in :ids")
+    fun findMineByIds(@Param("memberId") memberId: Long, @Param("ids") ids: Collection<Long>): List<SavedItemJpaEntity>
 }

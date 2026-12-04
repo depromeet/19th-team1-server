@@ -4,9 +4,14 @@ import com.depromeet.team1.api.config.SecurityConfig
 import com.depromeet.team1.api.web.common.AuthenticationErrorEntryPoint
 import com.depromeet.team1.api.web.common.TestJwt
 import com.depromeet.team1.core.common.error.AppException
+import com.depromeet.team1.core.common.error.CommonError
 import com.depromeet.team1.core.item.ImportCard
+import com.depromeet.team1.core.item.ImportCardPage
 import com.depromeet.team1.core.item.ImportChip
+import com.depromeet.team1.core.item.ImportFilter
 import com.depromeet.team1.core.item.ImportLimits
+import com.depromeet.team1.core.item.ImportStatus
+import com.depromeet.team1.core.item.ItemCursor
 import com.depromeet.team1.core.item.ItemDailyLimit
 import com.depromeet.team1.core.item.ItemError
 import com.depromeet.team1.core.item.ItemSaveResult
@@ -32,7 +37,7 @@ import java.time.Instant
 
 /**
  * 가져오기 API(spec `be/api-import.md`). 서비스를 목으로 두고 요청 · 응답 변환을 본다. 경로 · 응답 모양은 OpenApiDocsTest 가 본다.
- * I-2 · I-3 · I-5 는 E3-7 에서 동작을 채운다.
+ * I-3 은 E3-8 에서 동작을 채운다.
  */
 @WebMvcTest(controllers = [ImportController::class])
 @Import(SecurityConfig::class, AuthenticationErrorEntryPoint::class, TestJwt.DecoderConfig::class)
@@ -137,6 +142,66 @@ class ImportControllerTest {
     @Test
     fun `I-5 정리 상태 확인에 ids 가 없으면 400 INVALID_INPUT 이다`() {
         mockMvc.perform(authorized(get("/api/v1/import/items/status")))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+    }
+
+    @Test
+    fun `I-2 정리 상태 목록은 기본 전체 20개이고 카드와 다음 커서를 준다`() {
+        given(itemService.importList(42, ImportFilter.ALL, null, 20))
+            .willReturn(ImportCardPage(listOf(card()), ItemCursor(Instant.parse("2026-12-12T03:00:00Z"), 41)))
+
+        mockMvc.perform(authorized(get("/api/v1/import/items")))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.items[0].itemId").value(41))
+            .andExpect(jsonPath("$.data.items[0].chip").value("PENDING"))
+            .andExpect(jsonPath("$.data.items[0].platformName").value("쿠팡"))
+            .andExpect(
+                jsonPath("$.data.nextCursor")
+                    .value(ItemCursor(Instant.parse("2026-12-12T03:00:00Z"), 41).encode()),
+            )
+    }
+
+    @Test
+    fun `I-2 필터와 커서와 크기를 서비스에 넘기고 끝이면 다음 커서가 null 이다`() {
+        given(itemService.importList(42, ImportFilter.UNCLASSIFIED, "abc", 5))
+            .willReturn(ImportCardPage(emptyList(), null))
+
+        mockMvc.perform(
+            authorized(get("/api/v1/import/items"))
+                .param("filter", "UNCLASSIFIED")
+                .param("cursor", "abc")
+                .param("size", "5"),
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.items").isEmpty)
+            .andExpect(jsonPath("$.data.nextCursor").value(null as Any?))
+    }
+
+    @Test
+    fun `I-2 서비스가 잘못된 커서나 크기를 거절하면 400 INVALID_INPUT 이다`() {
+        willThrow(AppException(CommonError.INVALID_INPUT)).given(itemService).importList(42, ImportFilter.ALL, null, 0)
+
+        mockMvc.perform(authorized(get("/api/v1/import/items")).param("size", "0"))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+    }
+
+    @Test
+    fun `I-5 정리 상태 확인은 남은 카드와 완료된 ID 를 준다`() {
+        given(itemService.importStatus(42, listOf(41L, 42L)))
+            .willReturn(ImportStatus(listOf(card(chip = ImportChip.PROCESSING)), listOf(42L)))
+
+        mockMvc.perform(authorized(get("/api/v1/import/items/status")).param("ids", "41,42"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.items[0].itemId").value(41))
+            .andExpect(jsonPath("$.data.items[0].chip").value("PROCESSING"))
+            .andExpect(jsonPath("$.data.completedItemIds[0]").value(42))
+    }
+
+    @Test
+    fun `I-5 ids 가 숫자가 아니면 400 INVALID_INPUT 이다`() {
+        mockMvc.perform(authorized(get("/api/v1/import/items/status")).param("ids", "41,abc"))
             .andExpect(status().isBadRequest)
             .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
     }

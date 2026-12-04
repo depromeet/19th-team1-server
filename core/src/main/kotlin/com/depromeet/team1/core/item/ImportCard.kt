@@ -81,3 +81,14 @@ sealed interface ItemSaveOutcome {
 
     data class AlreadySaved(override val item: SavedItem, override val used: Int) : ItemSaveOutcome
 }
+
+/** 정리 상태 목록(I-2) 한 페이지. [nextCursor] 가 null 이면 끝이다. */
+data class ImportCardPage(val items: List<ImportCard>, val nextCursor: ItemCursor?)
+
+/** 정리 상태 확인(I-5) 결과. */
+data class ImportStatus(
+    /** 아직 정리 상태 목록에 있는 저장물의 카드. 요청한 ID 순서다. */
+    val items: List<ImportCard>,
+    /** 정리 · 분류가 끝나 목록에서 빠진 저장물. 요청한 ID 순서다. */
+    val completedItemIds: List<Long>,
+)

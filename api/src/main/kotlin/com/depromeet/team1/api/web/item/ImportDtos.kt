@@ -1,8 +1,10 @@
 package com.depromeet.team1.api.web.item
 
 import com.depromeet.team1.core.item.ImportCard
+import com.depromeet.team1.core.item.ImportCardPage
 import com.depromeet.team1.core.item.ImportChip
 import com.depromeet.team1.core.item.ImportLimits
+import com.depromeet.team1.core.item.ImportStatus
 import com.depromeet.team1.core.item.ItemDailyLimit
 import com.depromeet.team1.core.item.ItemFailReason
 import com.depromeet.team1.core.item.ItemSaveResult
@@ -10,16 +12,7 @@ import com.depromeet.team1.core.item.Platform
 import io.swagger.v3.oas.annotations.media.Schema
 import java.time.Instant
 
-// 가져오기 API(spec `be/api-import.md`)의 요청 · 응답 모양. I-2 · I-3 · I-5 의 동작은 E3-7 에서 채운다.
-
-/** I-2 정리 상태 목록의 필터. */
-enum class ImportFilter {
-    /** 정리와 분류가 정상으로 끝나지 않은 저장물: 정리 전, 정리 중, 정리 실패, 정리가 끝난 미분류(재분류 중 포함). */
-    ALL,
-
-    /** 정리가 끝났고 카테고리가 없는 저장물(재분류 중 포함). */
-    UNCLASSIFIED,
-}
+// 가져오기 API(spec `be/api-import.md`)의 요청 · 응답 모양. I-3 의 동작은 E3-8 에서 채운다.
 
 data class ItemSaveRequest(
     @Schema(
@@ -131,7 +124,14 @@ data class ImportCardPageResponse(
     val items: List<ImportCardResponse>,
     @Schema(description = "다음 페이지 커서. null 이면 끝이다. 웹은 해석하지 않고 그대로 돌려보낸다")
     val nextCursor: String?,
-)
+) {
+    companion object {
+        fun from(page: ImportCardPage) = ImportCardPageResponse(
+            items = page.items.map { ImportCardResponse.from(it) },
+            nextCursor = page.nextCursor?.encode(),
+        )
+    }
+}
 
 data class ItemRetryResponse(
     @Schema(description = "다시 정리를 받아들인 저장물의 카드. chip 이 PENDING 이다")
@@ -162,4 +162,11 @@ data class ImportStatusResponse(
     val items: List<ImportCardResponse>,
     @Schema(description = "정리 · 분류가 정상으로 끝나 목록에서 빠진 저장물. 정리 완료 토스트를 띄운다")
     val completedItemIds: List<Long>,
-)
+) {
+    companion object {
+        fun from(status: ImportStatus) = ImportStatusResponse(
+            items = status.items.map { ImportCardResponse.from(it) },
+            completedItemIds = status.completedItemIds,
+        )
+    }
+}

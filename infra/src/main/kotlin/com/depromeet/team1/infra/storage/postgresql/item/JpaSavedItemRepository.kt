@@ -3,6 +3,7 @@ package com.depromeet.team1.infra.storage.postgresql.item
 import com.depromeet.team1.core.item.AnalysisResult
 import com.depromeet.team1.core.item.Category
 import com.depromeet.team1.core.item.CategorySource
+import com.depromeet.team1.core.item.ImportFilter
 import com.depromeet.team1.core.item.ItemCard
 import com.depromeet.team1.core.item.ItemCollectionSummary
 import com.depromeet.team1.core.item.ItemCursor
@@ -26,6 +27,7 @@ class JpaSavedItemRepository(
     private val keywordJpaRepository: SavedItemKeywordJpaRepository,
     private val embeddingJpaRepository: SavedItemEmbeddingJpaRepository,
     private val collectionJpaRepository: SavedItemCollectionJpaRepository,
+    private val importJpaRepository: SavedItemImportJpaRepository,
 ) : SavedItemRepository {
     /** 새 저장물만 받는다. 분석 결과(카테고리·상세 정보 등)는 [saveAnalysisResult] 로 채운다. */
     @Transactional
@@ -140,6 +142,7 @@ class JpaSavedItemRepository(
             collectionJpaRepository.findFirstPage(
                 memberId,
                 ProcessStatus.DONE,
+                ProcessStatus.FAILED,
                 filter.unconfirmedOnly(),
                 filter.bookmarkedOnly(),
                 Limit.of(limit),
@@ -148,6 +151,7 @@ class JpaSavedItemRepository(
             collectionJpaRepository.findPageAfter(
                 memberId,
                 ProcessStatus.DONE,
+                ProcessStatus.FAILED,
                 filter.unconfirmedOnly(),
                 filter.bookmarkedOnly(),
                 after.savedAt,
@@ -158,8 +162,13 @@ class JpaSavedItemRepository(
         return entities.map { it.toCard() }
     }
 
-    override fun countCards(memberId: Long, filter: ItemFilter): Long =
-        collectionJpaRepository.count(memberId, ProcessStatus.DONE, filter.unconfirmedOnly(), filter.bookmarkedOnly())
+    override fun countCards(memberId: Long, filter: ItemFilter): Long = collectionJpaRepository.count(
+        memberId,
+        ProcessStatus.DONE,
+        ProcessStatus.FAILED,
+        filter.unconfirmedOnly(),
+        filter.bookmarkedOnly(),
+    )
 
     @Transactional
     override fun confirm(id: Long, now: Instant): Int = savedItemJpaRepository.updateConfirmed(id, now)
@@ -189,11 +198,48 @@ class JpaSavedItemRepository(
         savedItemJpaRepository.updateMemo(id, memo, MEMO_EDITABLE, now)
     }
 
+    override fun findImportItems(
+        memberId: Long,
+        filter: ImportFilter,
+        after: ItemCursor?,
+        limit: Int,
+    ): List<SavedItem> {
+        val unclassifiedOnly = filter == ImportFilter.UNCLASSIFIED
+        val entities = if (after == null) {
+            importJpaRepository.findFirstPage(
+                memberId,
+                SETTLED,
+                ProcessStatus.DONE,
+                unclassifiedOnly,
+                Limit.of(limit),
+            )
+        } else {
+            importJpaRepository.findPageAfter(
+                memberId,
+                SETTLED,
+                ProcessStatus.DONE,
+                unclassifiedOnly,
+                after.savedAt,
+                after.id,
+                Limit.of(limit),
+            )
+        }
+        return entities.map { it.toDomain() }
+    }
+
+    override fun findMineByIds(memberId: Long, ids: Collection<Long>): List<SavedItem> {
+        if (ids.isEmpty()) return emptyList()
+        return importJpaRepository.findMineByIds(memberId, ids).map { it.toDomain() }
+    }
+
     companion object {
         /** 정리 전 · 정리 중에는 메모를 쓸 수 없다(S-6 409). */
         private val MEMO_EDITABLE = listOf(ProcessStatus.DONE, ProcessStatus.FAILED)
 
         /** 처리가 끝난 저장물만 카테고리를 고칠 수 있다. 처리 중에 고치면 PROCESSING 에 갇힐 수 있다. */
         private val CATEGORY_CHANGEABLE = listOf(ProcessStatus.DONE, ProcessStatus.FAILED)
+
+        /** 정리가 끝났거나 실패한 상태. 이 상태에서 카테고리가 있으면 가져오기 목록에서 빠진다([SavedItem.isInImportList]). */
+        private val SETTLED = listOf(ProcessStatus.DONE, ProcessStatus.FAILED)
     }
 }

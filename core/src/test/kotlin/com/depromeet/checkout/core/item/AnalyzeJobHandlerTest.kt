@@ -10,9 +10,12 @@ import com.depromeet.checkout.core.job.JobType
 import com.depromeet.checkout.core.job.ProcessingJob
 import com.depromeet.checkout.core.llm.LlmError
 import com.depromeet.checkout.core.member.FakeMemberRepository
+import com.depromeet.checkout.core.member.MemberConsentService
+import com.depromeet.checkout.core.member.TermsAction
+import com.depromeet.checkout.core.member.TermsAgreement
+import com.depromeet.checkout.core.member.TermsType
 import com.depromeet.checkout.core.member.agreedMember
 import com.depromeet.checkout.core.member.aiTransferWithdrawnMember
-import com.depromeet.checkout.core.member.authService
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.time.Instant
@@ -31,7 +34,7 @@ class AnalyzeJobHandlerTest {
         save(agreedMember(id = MEMBER))
         save(aiTransferWithdrawnMember(id = WITHDRAWN_MEMBER))
     }
-    private val handler = AnalyzeJobHandler(items, jobs, fetcher, analyzer, authService(members, clock), clock)
+    private val handler = AnalyzeJobHandler(items, jobs, fetcher, analyzer, MemberConsentService(members), clock)
 
     @Test
     fun `처음 정리를 시작하면 저장물이 정리 중이 된다`() {
@@ -66,6 +69,46 @@ class AnalyzeJobHandlerTest {
         assertEquals(ProcessStatus.PENDING, saved.processStatus)
         assertNull(saved.failCode)
         assertNull(saved.category)
+    }
+
+    @Test
+    fun `철회로 건너뛴 작업을 완료하기 전에 다시 동의했으면 같은 사유로 정리 작업을 다시 넣는다`() {
+        val item = pendingItem(memberId = WITHDRAWN_MEMBER)
+        val job = jobFor(item, JobReason.RETRY)
+        val result = handler.handle(job)
+        // 이어 가기(ItemService.resumePendingItems)는 이 작업이 아직 실행 중이라 작업을 넣지 못한 상태다.
+        members.appendTermsAgreements(
+            WITHDRAWN_MEMBER,
+            listOf(
+                TermsAgreement(
+                    TermsType.AI_TRANSFER,
+                    TermsType.AI_TRANSFER.currentVersion,
+                    TermsAction.AGREED,
+                    clock.instant(),
+                ),
+            ),
+            clock.instant(),
+        )
+        completeJob(job)
+
+        val nextJobId = result.save()
+
+        val next = jobs.findById(nextJobId!!)!!
+        assertEquals(item.id, next.savedItemId)
+        assertEquals(JobType.ANALYZE, next.jobType)
+        assertEquals(JobReason.RETRY, next.reason)
+        assertEquals(ProcessStatus.PENDING, items.findById(item.id!!)!!.processStatus)
+    }
+
+    @Test
+    fun `철회 상태가 이어지면 건너뛴 작업은 정리 작업을 다시 넣지 않는다`() {
+        val item = pendingItem(memberId = WITHDRAWN_MEMBER)
+        val job = jobFor(item)
+        val result = handler.handle(job)
+        completeJob(job)
+
+        assertNull(result.save())
+        assertEquals(listOf(job.id), jobs.all().map { it.id })
     }
 
     @Test
@@ -289,6 +332,12 @@ class AnalyzeJobHandlerTest {
 
     private fun jobFor(item: SavedItem, reason: JobReason = JobReason.INITIAL): ProcessingJob =
         jobs.create(ProcessingJob.create(item.id!!, JobType.ANALYZE, reason, clock.instant()))!!
+
+    /** 작업 완료 트랜잭션([com.depromeet.checkout.core.job.JobCompletionService])이 결과를 저장하기 전에 DONE 으로 바꾸는 것을 흉내 낸다. */
+    private fun completeJob(job: ProcessingJob) {
+        val attempt = jobs.start(job.id!!, clock.instant(), clock.instant())!!
+        jobs.complete(job.id, attempt, clock.instant())
+    }
 
     private fun analysisResultOf(item: SavedItem) = AnalysisResult(
         title = item.title,

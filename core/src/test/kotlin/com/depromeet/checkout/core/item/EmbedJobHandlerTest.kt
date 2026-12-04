@@ -16,9 +16,9 @@ import com.depromeet.checkout.core.llm.LlmPurpose
 import com.depromeet.checkout.core.llm.LlmService
 import com.depromeet.checkout.core.llm.LlmUsageSettings
 import com.depromeet.checkout.core.member.FakeMemberRepository
+import com.depromeet.checkout.core.member.MemberConsentService
 import com.depromeet.checkout.core.member.agreedMember
 import com.depromeet.checkout.core.member.aiTransferWithdrawnMember
-import com.depromeet.checkout.core.member.authService
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.time.Instant
@@ -45,7 +45,7 @@ class EmbedJobHandlerTest {
         save(agreedMember(id = MEMBER))
         save(aiTransferWithdrawnMember(id = WITHDRAWN_MEMBER))
     }
-    private val handler = EmbedJobHandler(items, llmService, authService(members, clock), clock)
+    private val handler = EmbedJobHandler(items, llmService, MemberConsentService(members), clock)
 
     @Test
     fun `제목 · 요약 · 주제어 · 메모로 벡터를 만든다`() {

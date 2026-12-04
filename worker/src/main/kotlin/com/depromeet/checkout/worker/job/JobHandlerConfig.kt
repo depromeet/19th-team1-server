@@ -7,7 +7,7 @@ import com.depromeet.checkout.core.item.LinkContentFetcher
 import com.depromeet.checkout.core.item.SavedItemRepository
 import com.depromeet.checkout.core.job.ProcessingJobRepository
 import com.depromeet.checkout.core.llm.LlmService
-import com.depromeet.checkout.core.member.AuthService
+import com.depromeet.checkout.core.member.MemberConsentService
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import java.time.Clock
@@ -24,15 +24,15 @@ class JobHandlerConfig {
         jobRepository: ProcessingJobRepository,
         fetcher: LinkContentFetcher,
         analyzer: ItemAnalyzer,
-        authService: AuthService,
+        consentService: MemberConsentService,
         clock: Clock,
-    ): AnalyzeJobHandler = AnalyzeJobHandler(itemRepository, jobRepository, fetcher, analyzer, authService, clock)
+    ): AnalyzeJobHandler = AnalyzeJobHandler(itemRepository, jobRepository, fetcher, analyzer, consentService, clock)
 
     @Bean
     fun embedJobHandler(
         itemRepository: SavedItemRepository,
         llmService: LlmService,
-        authService: AuthService,
+        consentService: MemberConsentService,
         clock: Clock,
-    ): EmbedJobHandler = EmbedJobHandler(itemRepository, llmService, authService, clock)
+    ): EmbedJobHandler = EmbedJobHandler(itemRepository, llmService, consentService, clock)
 }

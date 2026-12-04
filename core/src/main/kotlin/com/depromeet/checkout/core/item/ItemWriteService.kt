@@ -72,6 +72,10 @@ class ItemWriteService(
         }
     }
 
+    /** 정리(ANALYZE) 작업을 만든다. 같은 저장물에 진행 중인 정리 작업이 있으면 null 이다. 발행은 [ItemService.enqueueAnalyze] 가 한다. */
+    fun createAnalyzeJob(itemId: Long, reason: JobReason, now: Instant): Long? =
+        jobRepository.create(ProcessingJob.create(itemId, JobType.ANALYZE, reason, now))?.id
+
     /**
      * S-6 메모를 바꾸고 임베딩 작업을 한 트랜잭션으로 등록한다. 만든 작업 ID 를 돌려주고, 대기 중인 임베딩 작업이 이미 있으면 null 이다.
      * 그 작업이 실행될 때 최신 메모를 읽는다. 정리 실패 저장물도 임베딩 작업만 등록한다(분류는 E4-7 에서 정한다).

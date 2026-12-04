@@ -16,8 +16,8 @@ import com.depromeet.checkout.core.item.SavedItemEmbedding
 import com.depromeet.checkout.core.item.itemService
 import com.depromeet.checkout.core.item.savedItem
 import com.depromeet.checkout.core.member.FakeMemberRepository
+import com.depromeet.checkout.core.member.MemberConsentService
 import com.depromeet.checkout.core.member.agreedMember
-import com.depromeet.checkout.core.member.authService
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import java.time.Duration
@@ -57,7 +57,11 @@ class ExecutorChatAnswerRunnerTest {
             messageRepository,
             itemService(items = items, clock = clock),
             blockingAnswerer,
-            authService(FakeMemberRepository().apply { listOf(1L, 2L).forEach { save(agreedMember(id = it)) } }, clock),
+            MemberConsentService(
+                FakeMemberRepository().apply {
+                    listOf(1L, 2L).forEach { save(agreedMember(id = it)) }
+                },
+            ),
             clock,
         ),
         concurrency = 1,

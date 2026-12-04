@@ -12,10 +12,10 @@ import com.depromeet.checkout.core.llm.LlmError
 import com.depromeet.checkout.core.member.AuthError
 import com.depromeet.checkout.core.member.FakeMemberRepository
 import com.depromeet.checkout.core.member.Member
+import com.depromeet.checkout.core.member.MemberConsentService
 import com.depromeet.checkout.core.member.TermsAction
 import com.depromeet.checkout.core.member.TermsAgreement
 import com.depromeet.checkout.core.member.TermsType
-import com.depromeet.checkout.core.member.authService
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import java.time.Duration
@@ -36,7 +36,7 @@ class ChatServiceTest {
     private val service = ChatService(
         chatRepository,
         messageRepository,
-        memberRepository,
+        MemberConsentService(memberRepository),
         ChatWriteService(chatRepository, messageRepository),
         runner,
         clock,
@@ -49,7 +49,7 @@ class ChatServiceTest {
         messageRepository,
         itemService,
         answerer,
-        authService(memberRepository, clock),
+        MemberConsentService(memberRepository),
         clock,
     )
     private var memberId = 0L
@@ -483,6 +483,37 @@ class ChatServiceTest {
         service.startNew(memberId)
 
         assertEquals(2, screen.messages.size)
+    }
+
+    @Test
+    fun `정리 전 저장물이 있으면 불러오기와 메시지 읽기의 hasProcessingItems 가 참이다`() {
+        val answerId = askAndFail("질문")
+        chatRepository.savedItemStates[memberId] = ChatSavedItemState(hasSavedItems = true, hasProcessingItems = true)
+
+        assertTrue(service.current(memberId, null, 50).savedItems.hasProcessingItems)
+        assertTrue(service.findMessage(memberId, answerId).hasProcessingItems)
+    }
+
+    @Test
+    fun `외부 AI 전송 동의를 철회했으면 정리 전 저장물이 있어도 불러오기의 hasProcessingItems 는 거짓이다`() {
+        chatRepository.savedItemStates[memberId] = ChatSavedItemState(hasSavedItems = true, hasProcessingItems = true)
+        withdrawAiTransfer()
+
+        val screen = service.current(memberId, null, 50)
+
+        assertFalse(screen.savedItems.hasProcessingItems)
+        assertTrue(screen.savedItems.hasSavedItems)
+    }
+
+    @Test
+    fun `외부 AI 전송 동의를 철회했으면 정리 전 저장물이 있어도 메시지 읽기의 hasProcessingItems 는 거짓이다`() {
+        val answerId = askAndFail("질문")
+        chatRepository.savedItemStates[memberId] = ChatSavedItemState(hasSavedItems = true, hasProcessingItems = true)
+        withdrawAiTransfer()
+
+        val detail = service.findMessage(memberId, answerId)
+
+        assertFalse(detail.hasProcessingItems)
     }
 
     private fun withdrawAiTransfer() {

@@ -2,6 +2,7 @@ package com.depromeet.checkout.core.member
 
 import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.common.error.CommonError
+import com.depromeet.checkout.core.item.itemService
 import org.junit.jupiter.api.Test
 import java.time.Clock
 import java.time.Duration
@@ -23,8 +24,10 @@ class AuthServiceTest {
         FakeRefreshTokenRepository(),
         FakeAccessTokenIssuer(),
         AuthSettings(refreshTokenReuseGrace = Duration.ofSeconds(30)),
+        itemService(),
         Clock.fixed(NOW, ZoneOffset.UTC),
     )
+    private val consentService = MemberConsentService(memberRepository)
 
     @Test
     fun `처음 보는 카카오 계정이면 회원과 로그인 수단을 만든다`() {
@@ -192,40 +195,6 @@ class AuthServiceTest {
     }
 
     @Test
-    fun `필수 약관에 모두 동의한 회원은 외부 AI 전송 검사를 통과한다`() {
-        val memberId = signedUpMemberId()
-        authService.agreeToTerms(memberId, setOf(TermsType.SERVICE, TermsType.PRIVACY))
-
-        authService.requireExternalAiAllowed(memberId)
-
-        assertTrue(authService.canSendToExternalAi(memberId))
-    }
-
-    @Test
-    fun `외부 AI 전송 동의를 철회한 회원은 외부 AI 전송 검사에서 403 으로 막는다`() {
-        val memberId = signedUpMemberId()
-        authService.agreeToTerms(memberId, setOf(TermsType.SERVICE, TermsType.PRIVACY, TermsType.AI_TRANSFER))
-        memberRepository.appendTermsAgreements(
-            memberId,
-            listOf(TermsAgreement(TermsType.AI_TRANSFER, "1", TermsAction.WITHDRAWN, NOW)),
-            NOW,
-        )
-
-        val error = assertFailsWith<AppException> { authService.requireExternalAiAllowed(memberId) }
-
-        assertEquals(AuthError.AUTH_TERMS_AGREEMENT_REQUIRED, error.errorCode)
-        assertFalse(authService.canSendToExternalAi(memberId))
-    }
-
-    @Test
-    fun `회원 행이 없으면 외부 AI 로 보낼 수 없고 검사는 로그인이 필요하다고 거절한다`() {
-        val error = assertFailsWith<AppException> { authService.requireExternalAiAllowed(999) }
-
-        assertEquals(AuthError.AUTH_UNAUTHORIZED, error.errorCode)
-        assertFalse(authService.canSendToExternalAi(999))
-    }
-
-    @Test
     fun `내 정보는 닉네임 로그인 방식 가린 이메일 가입 시각과 약관 상태를 준다`() {
         kakao.register("me", OAuthUser(AuthProvider.KAKAO, "kakao-me", "나현", "hyeon@kakao.com"))
         val memberId = authService.login(AuthProvider.KAKAO, "me", REDIRECT_URI).memberId
@@ -275,7 +244,7 @@ class AuthServiceTest {
 
         assertTrue(info.aiTransferAgreed)
         assertTrue(info.termsAgreementRequired)
-        assertFalse(authService.canSendToExternalAi(memberId))
+        assertFalse(consentService.canSendToExternalAi(memberId))
     }
 
     @Test
@@ -306,7 +275,7 @@ class AuthServiceTest {
         authService.withdrawTerms(memberId, TermsType.AI_TRANSFER)
 
         assertEquals(TermsAction.WITHDRAWN, termsAgreements(memberId).last().action)
-        assertFalse(authService.canSendToExternalAi(memberId))
+        assertFalse(consentService.canSendToExternalAi(memberId))
     }
 
     @Test
@@ -340,7 +309,7 @@ class AuthServiceTest {
         authService.agreeToTerms(memberId, setOf(TermsType.AI_TRANSFER))
 
         assertEquals(TermsAction.AGREED, termsAgreements(memberId).last().action)
-        assertTrue(authService.canSendToExternalAi(memberId))
+        assertTrue(consentService.canSendToExternalAi(memberId))
     }
 
     @Test

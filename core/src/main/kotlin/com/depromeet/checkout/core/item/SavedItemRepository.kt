@@ -103,6 +103,9 @@ interface SavedItemRepository {
      */
     fun findImportItems(memberId: Long, filter: ImportFilter, after: ItemCursor?, limit: Int): List<SavedItem>
 
+    /** 지우지 않은 [memberId] 의 정리 전(PENDING) 저장물 ID. 순서는 정하지 않는다. */
+    fun findPendingIds(memberId: Long): List<Long>
+
     /** 정리 상태 확인(I-5). [ids] 중 지우지 않은 내 저장물을 처리 상태와 관계없이 준다. 순서는 정하지 않는다. */
     fun findMineByIds(memberId: Long, ids: Collection<Long>): List<SavedItem>
 }

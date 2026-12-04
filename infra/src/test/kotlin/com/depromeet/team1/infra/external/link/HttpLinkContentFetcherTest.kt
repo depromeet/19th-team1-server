@@ -772,6 +772,62 @@ class HttpLinkContentFetcherTest {
     }
 
     @Test
+    fun `웹 페이지의 도메인이 없으면 페이지를 요청하지 않고 '없는 링크' 예외를 던진다`() {
+        val dns = FakeDnsResolver().apply { registerUnknown("nowhere.example") }
+        val fetcher = fetcherWith(dns)
+
+        val error = assertFailsWith<AppException> { fetcher.fetch(localUrl("nowhere.example/post")) }
+
+        assertEquals(LinkError.LINK_NOT_FOUND, error.errorCode)
+        assertEquals(0, pages.pageRequests)
+    }
+
+    @Test
+    fun `넘어간 페이지의 도메인이 없으면 '없는 링크' 예외를 던진다`() {
+        val dns = FakeDnsResolver().apply { registerUnknown("nowhere.example") }
+        val fetcher = fetcherWith(dns)
+        web.enqueue(redirect(localUrl("nowhere.example/post")))
+
+        val error = assertFailsWith<AppException> { fetcher.fetch(localUrl("bit.ly/3abcXYZ")) }
+
+        assertEquals(LinkError.LINK_NOT_FOUND, error.errorCode)
+    }
+
+    @Test
+    fun `robots_txt가 없는 도메인으로 넘기면 따라가지 않고 robots_txt가 없는 것으로 본다`() {
+        val dns = FakeDnsResolver().apply { registerUnknown("nowhere.example") }
+        val fetcher = fetcherWith(dns)
+        pages.robotsByHost["myblog.example"] = redirect(localUrl("nowhere.example/robots.txt"))
+        web.enqueue(html(200, ARTICLE_HTML))
+
+        val result = fetcher.fetch(localUrl("myblog.example/post"))
+
+        assertNull(result.miss)
+        assertEquals(1, pages.pageRequests)
+    }
+
+    @Test
+    fun `oEmbed 호스트를 찾지 못하면 링크 탓이 아니라 '받을 수 없음' 예외를 던진다`() {
+        // .invalid 는 해석되지 않도록 예약된 최상위 도메인이다 (RFC 6761).
+        val fetcher = HttpLinkContentFetcher(
+            LinkFetchProperties(youtubeOembedUrl = "http://oembed.invalid/oembed", userAgent = TEST_USER_AGENT),
+            dnsResolver = FakeDnsResolver(),
+            allowLocalServer = true,
+        )
+
+        val error = assertFailsWith<AppException> { fetcher.fetch("https://www.youtube.com/watch?v=abc123def45") }
+
+        assertEquals(LinkError.LINK_UNAVAILABLE, error.errorCode)
+    }
+
+    private fun fetcherWith(dns: FakeDnsResolver) = HttpLinkContentFetcher(
+        LinkFetchProperties(youtubeOembedUrl = youtube.url("/oembed").toString(), userAgent = TEST_USER_AGENT),
+        dnsResolver = dns,
+        allowLocalServer = true,
+        clock = clock,
+    )
+
+    @Test
     fun `서버가 503과 Retry-After를 줘도 다시 요청하지 않는다`() {
         web.enqueue(MockResponse.Builder().code(503).addHeader("Retry-After", "1").build())
         web.enqueue(html(200, ARTICLE_HTML))

@@ -625,7 +625,7 @@ stateDiagram-v2
 - 같은 링크는 정규화한 주소의 해시로 가린다(`SavedLink`). 정규화는 문자열 변환만 하고 원문에 접속하지 않는다(결정 15).
 - 도메인 표(플랫폼, 요청하지 않는 곳, 화면 이름)는 `core/item/LinkSites.kt` 하나에 두고 저장과 수집기(`external/link`)가 같이 쓴다. 표의 도메인은 그 도메인과 하위 도메인에만 맞는다. 표에 없는 도메인의 화면 이름(`platformName`)은 등록 도메인의 이름 부분(`blog.example.co.kr` → `example`)이다. 이름 부분이 표의 사이트와 같은데 표에 없는 도메인(`coupang.shop`)은 진짜처럼 보이지 않게 접미사까지 준다. 퓨니코드는 풀지 않는다. 등록 도메인을 정할 수 없으면 `www.`만 뗀 호스트다. IP 주소나 `localhost`처럼 점이 없는 주소는 이름이 없다(`null`).
 - 등록 도메인은 공용 접미사 목록(Public Suffix List)이 있어야 정할 수 있다. 목록을 담은 라이브러리(Guava)를 core에 들이지 않으려고 경계 인터페이스(`RegistrableDomains`)로 빼고 infra(`external/item`)에서 구현한다. 연동 대상이 없는 경계 구현이라 core의 기능 이름 패키지에 둔다. 그래서 컬렉션 카드(`ItemCard`)의 화면 이름은 저장소가 아니라 `ItemService`가 채운다.
-- 지원하지 않는 링크는 저장할 때 사이트 이름을 제목으로 넣는다. 인스타그램과 유튜브 채널 · 재생목록은 제목 없이 링크만 저장한다.
+- 지원하지 않는 링크는 저장할 때 사이트 이름을 제목으로 넣는다. 인스타그램과 유튜브 채널 · 재생목록은 제목 없이 링크만 저장한다. 단축 주소처럼 저장할 때는 사이트를 알 수 없는 링크는 수집기가 넘어간 곳을 보고 사이트 이름을 제목으로 돌려준다.
 - 저장물을 삭제하면 `saved_item_embedding` 행도 지운다. 임베딩 작업은 쓰기 전에 저장물이 살아 있는지 확인한다.
 - 임베딩 작업은 만든 시점이 아니라 실행하는 시점의 저장물을 읽는다.
 - 확인 · 북마크 · 삭제는 그 컬럼만 바꾸는 UPDATE로 하고 `version`을 건드리지 않는다. `version`은 분석 결과 · 메모 · 카테고리가 바뀔 때만 올린다.
@@ -707,7 +707,7 @@ stateDiagram-v2
 | `LlmClient` | LLM 텍스트 생성 | 기본 Claude(`external/llm/claude`), Claude 크레딧이 소진되면 Gemini(`external/llm/gemini`)로 넘어간다. 넘기는 처리는 두 클라이언트를 감싼 `FallbackLlmClient`(`external/llm`)가 한다. 빈은 키로 정해 하나만 띄운다(`LlmClientConfiguration`). 둘 다 있으면 `FallbackLlmClient`, 하나만 있으면 그 벤더만 쓰고(Claude만이면 소진돼도 넘기지 않고 `LLM_UNAVAILABLE`) 비어 있는 키 이름을 경고로 남긴다. 둘 다 없으면 `dev`·`prod`는 기동하지 않는다 |
 | `JobQueue` | 작업 발행·받기·메시지 삭제 | SQS |
 | `JobHandler` | 작업 종류(ANALYZE, EMBED)별 수행. 외부 호출만 하고 저장할 것은 결과로 돌려준다. 작업 완료와 결과 저장은 서비스가 한 트랜잭션으로 묶는다 | E4-6(`ANALYZE`), E6-2(`EMBED`)에서 만든다. 둘 곳은 그때 정한다 |
-| `LinkContentFetcher` | 링크 → 제목·작성자·설명·본문·대표 이미지와 플랫폼·수집 수준. 외부 오류(시간 초과, 오류 응답, 호출 한도 초과)는 `LinkError` 예외로 던지고, 받지 않기로 한 경우(요청 안 함, 비공개 노션, robots.txt 금지, 위험한 주소, HTML 아님, 리다이렉트 초과)는 수집 누락으로 돌려준다. 카테고리는 정하지 않는다 | `external/link`의 HTTP 수집기. 유튜브는 oEmbed, 그 외는 웹 페이지 HTML |
+| `LinkContentFetcher` | 링크 → 제목·작성자·설명·본문·대표 이미지와 플랫폼·수집 수준. 외부 오류(시간 초과, 오류 응답, 호출 한도 초과, 원문 페이지의 도메인이 없음)는 `LinkError` 예외로 던지고, 받지 않기로 한 경우(요청 안 함, 비공개 노션, robots.txt 금지, 위험한 주소, HTML 아님, 리다이렉트 초과)는 수집 누락으로 돌려준다. robots.txt만 없는 도메인으로 넘어가면 robots.txt가 없는 것으로 보고 계속 받는다. 카테고리는 정하지 않는다 | `external/link`의 HTTP 수집기. 유튜브는 oEmbed, 그 외는 웹 페이지 HTML |
 | `RegistrableDomains` | 호스트 → 등록 도메인(`blog.example.co.kr` → `example.co.kr`). 화면 이름(`platformName`)에 쓴다. 공용 접미사 자체이거나 모르는 접미사면 null | `external/item`의 Guava 구현(Public Suffix List). 목록은 Guava 버전에 묶인다 |
 | `ChatAnswerer` | 질문 → 답변 글 + 관련 저장물(답변에 쓴 것 · 관련 자료) | 지금은 임시 답변기(`external/chat`). 검색 · LLM 답변은 E6-2 · E6-4 |
 | `ChatAnswerRunner` | 커밋된 답변을 같은 프로세스에서 비동기로 만든다 | `worker/job/ExecutorChatAnswerRunner`(가상 스레드, 동시 실행 수 상한) |

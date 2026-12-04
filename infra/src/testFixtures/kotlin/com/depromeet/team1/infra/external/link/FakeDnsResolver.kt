@@ -2,6 +2,7 @@ package com.depromeet.team1.infra.external.link
 
 import org.apache.hc.client5.http.DnsResolver
 import java.net.InetAddress
+import java.net.UnknownHostException
 
 /**
  * 정해 둔 IP 를 돌려주는 [DnsResolver]. 기본은 모든 호스트를 가짜 서버가 있는 127.0.0.1 로 해석한다.
@@ -15,12 +16,20 @@ class FakeDnsResolver(private val defaultAddresses: List<InetAddress> = listOf(I
     /** 테스트 확인용: 해석을 요청받은 호스트. */
     val resolvedHosts = mutableListOf<String>()
 
+    private val unknownHosts = mutableSetOf<String>()
+
     fun register(host: String, vararg addresses: InetAddress) {
         addressesByHost[host] = addresses.toList()
     }
 
+    /** [host] 를 없는 도메인으로 둔다. 해석하면 실제 해석기처럼 [UnknownHostException] 을 던진다. */
+    fun registerUnknown(host: String) {
+        unknownHosts += host
+    }
+
     override fun resolve(host: String): Array<InetAddress> {
         resolvedHosts += host
+        if (host in unknownHosts) throw UnknownHostException(host)
         return (addressesByHost[host] ?: defaultAddresses).toTypedArray()
     }
 

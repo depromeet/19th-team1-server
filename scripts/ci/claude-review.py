@@ -61,7 +61,11 @@ def changed_contents(base: str, head: str) -> tuple[list[str], list[str]]:
             omitted.append(f"{name} (전체 한도 초과, diff 만 봄)")
             continue
         total += len(text)
-        numbered = "\n".join(f"{i:>5}  {line}" for i, line in enumerate(text.splitlines(), 1))
+        # 줄은 LF 로만 나눈다. splitlines() 는 \x0c, \u2028 등에서도 나눠 git·GitHub 의 줄 번호와 어긋난다.
+        lines = text.split("\n")
+        if text.endswith("\n"):
+            lines.pop()
+        numbered = "\n".join(f"{i:>5}  {line}" for i, line in enumerate(lines, 1))
         blocks.append(f'<file path="{name}">\n{numbered}\n</file>')
     return blocks, omitted
 
@@ -142,6 +146,8 @@ def main() -> int:
                 result["model"] = result.get("model", model)
             result["omitted"] = omitted
             result["rereview"] = bool(previous)
+            # 지운 파일은 PR head 에 없어 링크를 만들 수 없다. 댓글이 링크 대신 이름만 적게 넘긴다.
+            result["deleted"] = [n for n in git("diff", "--name-only", "-z", "--no-renames", "--diff-filter=D", f"{args.base}...{args.head}").decode().split("\0") if n]
     except Exception as e:  # noqa: BLE001 - 어떤 실패든 "리뷰 못 함"으로 남기고 워크플로는 계속한다
         # 메시지에는 인증 정보가 들어가지 않는다. SDK 오류는 상태 코드와 API 응답의 오류 문구만 담는다.
         result = {"status": "error", "message": f"{type(e).__name__}: {e}"}

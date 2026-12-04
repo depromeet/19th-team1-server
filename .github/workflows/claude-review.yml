@@ -17,9 +17,10 @@ on:
 
 permissions: {}
 
-# 같은 PR 의 리뷰는 하나씩 돈다. 앞 리뷰를 취소하지 않는다. 취소해도 이미 쓴 토큰 비용은 돌아오지 않는다.
+# 같은 PR 의 리뷰는 하나씩 돈다. 자동 리뷰와 댓글 리뷰가 같은 PR 번호로 묶인다. 앞 리뷰를 취소하지 않는다. 취소해도 이미 쓴 토큰 비용은 돌아오지 않는다.
+# PR 번호가 없는 실행(포크 PR 등)은 리뷰하지 않으므로 실행마다 따로 둔다.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.issue.number || github.event.workflow_run.head_branch }}
+  group: ${{ github.workflow }}-${{ github.event.issue.number || github.event.workflow_run.pull_requests[0].number || github.run_id }}
   cancel-in-progress: false
 
 env:
@@ -149,9 +150,16 @@ jobs:
         if: always() && steps.target.outputs.run == 'true'
         env:
           REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          scripts/ci/claude-review-report.sh "$RUNNER_TEMP/result.json" > "$RUNNER_TEMP/report.md"
-          cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
+          scripts/ci/claude-review-report.sh "$RUNNER_TEMP/result.json" > "$RUNNER_TEMP/full.md"
+          cat "$RUNNER_TEMP/full.md" >> "$GITHUB_STEP_SUMMARY"
+          # PR 댓글 본문은 65536자까지다. 한글은 바이트가 크므로 바이트로 넉넉히 잰다. 넘으면 제목만 담은 댓글을 쓴다.
+          if (($(wc -c < "$RUNNER_TEMP/full.md") > 60000)); then
+            COMPACT=true scripts/ci/claude-review-report.sh "$RUNNER_TEMP/result.json" > "$RUNNER_TEMP/report.md"
+          else
+            cp "$RUNNER_TEMP/full.md" "$RUNNER_TEMP/report.md"
+          fi
 
       - if: always() && steps.target.outputs.run == 'true'
         uses: actions/upload-artifact@v7

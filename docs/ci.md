@@ -194,7 +194,7 @@ GitHub Actions(`.github/workflows/ci.yml`)가 테스트를 돌리고 서버 이�
 
   | claim | 값 |
   | --- | --- |
-  | `sub` | `repo:depromeet/checkout-server:ref:refs/heads/main` |
+  | `sub` | `repo:depromeet@18240792/checkout-server@1452686604:ref:refs/heads/main`. 이 레포의 토큰은 조직·레포 이름 뒤에 숫자 ID가 붙는다(GitHub 문서의 기본 형식 `repo:depromeet/checkout-server:...`과 다르다) |
   | `ref` | `refs/heads/main` |
   | `job_workflow_ref` | `depromeet/checkout-server/.github/workflows/claude-review.yml@refs/heads/main` |
   | `repository_id`, `repository_owner_id` | 레포·조직의 숫자 ID. 이름이 바뀌어도 그대로고, 같은 이름의 다른 레포가 생겨도 맞지 않는다 |
@@ -220,7 +220,7 @@ GitHub Actions(`.github/workflows/ci.yml`)가 테스트를 돌리고 서버 이�
    gh variable set ANTHROPIC_WORKSPACE_ID       -R depromeet/checkout-server -b "wrkspc_..."
    ```
 
-- rule이 맞지 않아 인증이 실패하면 `review` 잡의 "OIDC 토큰" 단계 로그에서 실제 claim 값(서명 제외)을 보고 rule을 고친다.
+- rule이 맞지 않아 인증이 실패하면 `review` 잡의 "OIDC 토큰" 단계 로그에서 실제 claim 값(서명 제외)을 보고 rule을 고친다. 실패 댓글은 `Token exchange failed (HTTP 401)`로 남는다.
 - 워크플로 파일 이름이나 레포를 옮기면 rule의 `job_workflow_ref`·`sub`도 고친다.
 
 ## 7. 검사를 추가할 자리

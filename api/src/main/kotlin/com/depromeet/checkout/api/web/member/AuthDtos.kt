@@ -6,6 +6,7 @@ import com.depromeet.checkout.core.member.LoginResult
 import com.depromeet.checkout.core.member.MyInfo
 import com.depromeet.checkout.core.member.TermsAgreementStatus
 import com.depromeet.checkout.core.member.TermsType
+import com.depromeet.checkout.core.member.WithdrawalReason
 import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.NotEmpty
@@ -134,3 +135,13 @@ data class TermsAgreementStatusResponse(
         )
     }
 }
+
+data class WithdrawalRequest(
+    @Schema(
+        description = "탈퇴 사유. 하나 이상 고른다. ITEMS_POORLY_ORGANIZED(담아둔 정보가 잘 정리되지 않아요), " +
+            "CHAT_HARD_TO_FIND(채팅으로 원하는 정보를 찾기 어려워요), ANSWER_INACCURATE(찾은 답변이 정확하지 않아요), " +
+            "USE_LESS_THAN_EXPECTED(생각보다 자주 쓰지 않게 돼요), USING_OTHER_SERVICE(다른 서비스를 쓰고 있어요), OTHER(기타)",
+    )
+    @NotEmpty
+    val reasons: Set<WithdrawalReason>,
+)

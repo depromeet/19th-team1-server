@@ -74,4 +74,31 @@ class KakaoConfigurationTest {
 
         assertTrue(output.out.contains("카카오 로그인 앱 정보가 비어 있다"))
     }
+
+    @Test
+    fun `dev 와 prod 에서 어드민 키가 비어 있으면 기동하고 시작 때 경고를 남긴다`(output: CapturedOutput) {
+        for (profile in listOf("dev", "prod")) {
+            runner
+                .withInitializer { it.environment.setActiveProfiles(profile) }
+                .withPropertyValues("kakao.client-id=c", "kakao.client-secret=s", "kakao.allowed-redirect-uris=r")
+                .run { context -> assertNull(context.startupFailure, "$profile 프로필은 기동해야 한다") }
+        }
+
+        assertEquals(2, output.out.split("카카오 어드민 키가 비어 있다").size - 1)
+    }
+
+    @Test
+    fun `dev 에서 어드민 키가 있으면 어드민 키 경고를 남기지 않는다`(output: CapturedOutput) {
+        runner
+            .withInitializer { it.environment.setActiveProfiles("dev") }
+            .withPropertyValues(
+                "kakao.client-id=c",
+                "kakao.client-secret=s",
+                "kakao.allowed-redirect-uris=r",
+                "kakao.admin-key=a",
+            )
+            .run { context -> assertNull(context.startupFailure) }
+
+        assertTrue("카카오 어드민 키가 비어 있다" !in output.out)
+    }
 }

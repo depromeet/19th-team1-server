@@ -1,7 +1,11 @@
 package com.depromeet.checkout.api.web.common
 
 import com.depromeet.checkout.api.config.SecurityConfig
+import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.member.AuthError
+import com.depromeet.checkout.core.member.MemberStatusService
 import org.junit.jupiter.api.Test
+import org.mockito.BDDMockito.willThrow
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest
 import org.springframework.context.annotation.Import
@@ -29,12 +33,25 @@ class AuthenticationTest {
     @Autowired
     private lateinit var mockMvc: MockMvc
 
+    @Autowired
+    private lateinit var memberStatusService: MemberStatusService
+
     @Test
     fun `유효한 액세스 토큰이면 컨트롤러가 현재 사용자 ID 를 받는다`() {
         mockMvc
             .perform(get("/sample/me").header(HttpHeaders.AUTHORIZATION, "Bearer ${TestJwt.token(42)}"))
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.data").value(42))
+    }
+
+    @Test
+    fun `탈퇴한 회원의 유효한 액세스 토큰이면 401 AUTH_UNAUTHORIZED 로 응답한다`() {
+        willThrow(AppException(AuthError.AUTH_UNAUTHORIZED, "탈퇴")).given(memberStatusService).requireActive(77)
+
+        mockMvc
+            .perform(get("/sample/me").header(HttpHeaders.AUTHORIZATION, "Bearer ${TestJwt.token(77)}"))
+            .andExpect(status().isUnauthorized)
+            .andExpect(jsonPath("$.code").value("AUTH_UNAUTHORIZED"))
     }
 
     @Test

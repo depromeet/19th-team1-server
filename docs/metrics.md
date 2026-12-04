@@ -1,6 +1,6 @@
 # 지표와 이벤트
 
-프리런칭에서 서버가 관리하는 지표와, 지표를 계산하는 데 쓰는 이벤트를 정의한다. 지표는 최소한으로 두고, 쌓인 데이터를 분석해 팀에 기준 수치와 추가 지표를 제안한다. 이벤트 모델과 저장소(`core`의 `metric` 패키지), 저장 테이블(`analytics.behavior_event`)이 있다. 지금 기록하는 이벤트는 원문 열기(S-4)와 조회 기록(S-11)이고, `BehaviorEventService`로 남긴다. 기능과 PRD 기능 ID는 [plan/scope.md](plan/scope.md)에 있다.
+프리런칭에서 서버가 관리하는 지표와, 지표를 계산하는 데 쓰는 이벤트를 정의한다. 지표는 최소한으로 두고, 쌓인 데이터를 분석해 팀에 기준 수치와 추가 지표를 제안한다. 이벤트 모델과 저장소(`core`의 `metric` 패키지), 저장 테이블(`analytics.behavior_event`)이 있다. 지금 기록하는 이벤트는 원문 열기(S-4), 조회 기록(S-11), 회원 탈퇴(A-8)이고, `BehaviorEventService`로 남긴다. 기능과 PRD 기능 ID는 [plan/scope.md](plan/scope.md)에 있다.
 
 ## 1. 원칙
 
@@ -31,6 +31,7 @@
 | `item_viewed` | 저장물 상세에 들어왔을 때. 웹이 조회 기록 API(S-11)를 부른다 | `entryPath` | 서버 |
 | `item_original_opened` | 원본 링크로 이동했을 때. 웹이 원문 열기 API(S-4)를 부른다 | `entryPath` | 서버 |
 | `chat_question_sent` | 채팅 답변이 완료(`DONE`)로 저장됐을 때. 관련 저장물 없음 답변도 남기고, 실패한 답변은 남기지 않는다 | `resultCount` | 서버 |
+| `member_withdrawn` | 탈퇴가 끝났을 때(A-8). 카카오 연결 끊기에 실패한 요청은 남기지 않는다 | `reasons` | 서버 |
 
 ### 공통 속성
 
@@ -46,6 +47,7 @@
 | --- | --- |
 | `entryPath` | `item_viewed`: `DASHBOARD`(대시보드), `COLLECTION`(컬렉션 목록), `IMPORT_DETAIL`(가져오기 상세). `item_original_opened`: `DETAIL`(상세 화면), `CHAT`(채팅 결과). 이벤트에 맞지 않거나 모르는 값이면 기록하지 않는다. 값 목록은 PRD OQ-07이 닫히면 맞춘다 |
 | `resultCount` | 답변에 보여 준 관련 저장물 수 (0~5) |
+| `reasons` | 고른 탈퇴 사유 코드 배열(하나 이상): `ITEMS_POORLY_ORGANIZED`, `CHAT_HARD_TO_FIND`, `ANSWER_INACCURATE`, `USE_LESS_THAN_EXPECTED`, `USING_OTHER_SERVICE`, `OTHER`. 탈퇴 사유는 DB 테이블에 따로 남지 않아 이벤트로만 남긴다 |
 
 ## 4. 이벤트로 남기지 않는 분석
 

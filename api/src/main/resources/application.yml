@@ -97,6 +97,11 @@ auth:
   # 만료된 리프레시 토큰 행을 지우는 주기. 폐기된 행도 만료 전에는 탈취 감지에 쓰므로 남긴다.
   expired-refresh-token-cleanup-interval: P1D
 
+server:
+  # 서버에서는 Caddy 가 HTTPS 를 받아 http 로 넘긴다. 프록시가 붙인 X-Forwarded-* 로 원래 주소(https)를 알아야
+  # Swagger 문서의 API 주소가 https 가 된다. native 는 Tomcat 이 사설망 · 루프백에서 온 요청의 헤더만 믿는다(docs/deployment.md 7절).
+  forward-headers-strategy: native
+
 management:
   endpoints:
     web:

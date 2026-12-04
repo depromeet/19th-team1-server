@@ -10,6 +10,8 @@ import com.depromeet.team1.core.llm.EmbeddingRequest
 import com.depromeet.team1.core.llm.EmbeddingTask
 import com.depromeet.team1.core.llm.LlmError
 import com.depromeet.team1.core.llm.LlmService
+import com.depromeet.team1.core.member.AuthService
+import org.slf4j.LoggerFactory
 import java.time.Clock
 
 /**
@@ -18,10 +20,13 @@ import java.time.Clock
  *
  * 처음 정리(정리 중인 저장물)는 벡터를 저장하는 트랜잭션에서 정리 완료가 된다. 벡터를 만들 재료가 없으면 벡터 없이 완료가 된다.
  * 정리가 끝난 저장물(메모 변경 등)의 화면 상태는 바꾸지 않는다.
+ *
+ * 외부 AI 로 보낼 수 없는 회원([AuthService.canSendToExternalAi])이면 임베딩 호출 없이 작업만 끝낸다. 저장물은 정리 중에 그대로 둔다.
  */
 class EmbedJobHandler(
     private val itemRepository: SavedItemRepository,
     private val llmService: LlmService,
+    private val authService: AuthService,
     private val clock: Clock,
 ) : JobHandler {
     override val jobType = JobType.EMBED
@@ -29,10 +34,11 @@ class EmbedJobHandler(
     override fun handle(job: ProcessingJob): JobResult {
         val item = itemRepository.findById(job.savedItemId)?.takeIf { it.deletedAt == null }
             ?: throw JobFailure(ERROR_ITEM_DELETED, retryable = false)
+        if (!authService.canSendToExternalAi(item.memberId)) {
+            log.info("외부 AI 로 보낼 수 없는 회원이라 벡터 만들기를 건너뛴다: jobId={}, savedItemId={}", job.id, item.id)
+            return JobResult.NOTHING
+        }
         val text = documentText(item, itemRepository.findKeywords(item.id!!).map { it.keyword })
-
-        // TODO(동의 확인): AuthService.canSendToExternalAi(item.memberId) 가 false 면 임베딩 호출 없이 건너뛴다.
-        //  feat/79-ai-transfer-agreement 가 main 에 머지되면 붙인다. 멈춤 · 이어 가기는 이번 범위가 아니다.
 
         val embedding = text?.let { embed(job, item, it) }
         return JobResult {
@@ -82,6 +88,8 @@ class EmbedJobHandler(
     }
 
     companion object {
+        private val log = LoggerFactory.getLogger(EmbedJobHandler::class.java)
+
         const val ERROR_ITEM_DELETED = "ITEM_DELETED"
 
         /** 벡터로 만들 본문. 제목은 따로 넘긴다. 요약도 메모도 없으면 null 이다(실험에서 내용 없는 저장물이 검색을 흐렸다). */

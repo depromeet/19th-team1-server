@@ -121,6 +121,11 @@ interface SavedItemJpaRepository : JpaRepository<SavedItemJpaEntity, Long> {
         @Param("failCode") failCode: ItemFailReason?,
         @Param("now") now: Instant,
     ): Int
+
+    /** 삭제 시각만 채운다. version · 수정 시각은 그대로 둔다. 이미 지운 행은 바꾸지 않는다. */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update SavedItemJpaEntity e set e.deletedAt = :now where e.id = :id and e.deletedAt is null")
+    fun markDeleted(@Param("id") id: Long, @Param("now") now: Instant): Int
 }
 
 /**
@@ -221,4 +226,8 @@ interface SavedItemEmbeddingJpaRepository : JpaRepository<SavedItemEmbeddingJpaE
         @Param("savedItemVersion") savedItemVersion: Long,
         @Param("createdAt") createdAt: Instant,
     ): Int
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("delete from SavedItemEmbeddingJpaEntity e where e.savedItemId = :savedItemId")
+    fun deleteBySavedItemId(@Param("savedItemId") savedItemId: Long): Int
 }

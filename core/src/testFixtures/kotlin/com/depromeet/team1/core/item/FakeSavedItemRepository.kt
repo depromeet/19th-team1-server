@@ -144,6 +144,12 @@ class FakeSavedItemRepository : SavedItemRepository {
         return 1
     }
 
+    override fun delete(id: Long, now: Instant): Int {
+        val deleted = update(id, { it.deletedAt == null }) { it.copy(deletedAt = now) }
+        if (deleted == 1) embeddings.remove(id)
+        return deleted
+    }
+
     companion object {
         private val CATEGORY_CHANGEABLE = setOf(ProcessStatus.DONE, ProcessStatus.FAILED)
     }

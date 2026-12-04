@@ -20,7 +20,7 @@ import org.springframework.web.bind.annotation.RestController
 
 /**
  * 컬렉션 · 저장물 상세 API (spec `be/api-collection.md` S-1 ~ S-11).
- * S-1 · S-2 · S-3 · S-8 은 동작한다. 나머지는 계약만 열어 두고 501 이고, E3-2 · E3-3 · E3-5 · E3-6 · E4-7에서 서비스 호출로 바꾼다.
+ * S-1 · S-2 · S-3 · S-8 · S-10 은 동작한다. 나머지는 계약만 열어 두고 501 이고, E3-3 · E3-5 · E3-6 · E4-7에서 서비스 호출로 바꾼다.
  */
 @Tag(
     name = "컬렉션",
@@ -157,14 +157,14 @@ class ItemController(private val itemService: ItemService) {
 
     @Operation(
         summary = "S-10 저장물 삭제",
-        description = NOT_IMPLEMENTED_NOTE +
-            "정리 중이어도 지울 수 있고 정리는 멈춘다. 하루 저장 개수는 그대로다. 이미 지운 내 저장물을 다시 지우면 204 다. " +
+        description = "지우면 목록 · 현황 개수 · 가져오기 목록에서 빠지고, 다음 질문부터 채팅에서 찾지 않는다. " +
+            "이미 받은 답변의 관련 저장물은 deleted 로 보인다. 정리 중이어도 지울 수 있고 정리는 멈춘다. 하루 저장 개수는 그대로다. 이미 지운 내 저장물을 다시 지우면 204 다. " +
             "동의를 철회해도 부를 수 있다. 404 ITEM_NOT_FOUND(없는 저장물, 다른 회원의 저장물).",
     )
     @DeleteMapping("/items/{itemId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     fun delete(@Parameter(hidden = true) @CurrentMemberId memberId: Long, @PathVariable itemId: Long): Unit =
-        notImplemented("S-10")
+        itemService.delete(memberId, itemId)
 
     @Operation(
         summary = "S-11 조회 기록",

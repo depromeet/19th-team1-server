@@ -61,4 +61,11 @@ interface SavedItemRepository {
     fun findCards(memberId: Long, filter: ItemFilter, after: ItemCursor?, limit: Int): List<ItemCard>
 
     fun countCards(memberId: Long, filter: ItemFilter): Long
+
+    /**
+     * 저장물을 지운다(소프트 딜리트). 삭제 시각만 채우고 version 은 올리지 않는다. 행은 남긴다.
+     * 같은 트랜잭션에서 그 저장물의 임베딩을 지워 다음 질문부터 채팅 검색에 나오지 않게 한다.
+     * 이미 지운 저장물이면 아무것도 바꾸지 않는다. 갱신한 행 수(0 또는 1)를 돌려준다.
+     */
+    fun delete(id: Long, now: Instant): Int
 }

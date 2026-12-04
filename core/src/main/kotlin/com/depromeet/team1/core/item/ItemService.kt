@@ -118,6 +118,19 @@ class ItemService(
         return category
     }
 
+    /**
+     * S-10 저장물 삭제. 행은 남기고 삭제 시각만 채운다. 정리 중이어도 지우고, 동의를 철회해도 지운다(외부 AI 로 보내지 않음).
+     * 이미 지운 내 저장물이면 아무것도 하지 않는다. 진행 중인 처리 작업을 끝내는 일은 워커(E4-6)가 한다.
+     */
+    fun delete(memberId: Long, itemId: Long) {
+        val item = savedItemRepository.findById(itemId)
+            ?.takeIf { it.memberId == memberId }
+            ?: throw AppException(ItemError.ITEM_NOT_FOUND, "memberId=$memberId itemId=$itemId")
+        if (item.deletedAt != null) return
+        // 0 이면 그 사이 다른 요청이 먼저 지웠다. 결과는 같다.
+        savedItemRepository.delete(itemId, clock.instant())
+    }
+
     private fun findMine(memberId: Long, itemId: Long): SavedItem = savedItemRepository.findById(itemId)
         ?.takeIf { it.memberId == memberId && it.deletedAt == null }
         ?: throw AppException(ItemError.ITEM_NOT_FOUND, "memberId=$memberId itemId=$itemId")

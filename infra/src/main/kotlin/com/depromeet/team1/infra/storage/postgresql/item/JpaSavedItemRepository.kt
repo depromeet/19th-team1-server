@@ -165,6 +165,14 @@ class JpaSavedItemRepository(
 
     private fun ItemFilter.bookmarkedOnly() = this == ItemFilter.BOOKMARKED
 
+    /** 삭제 시각을 채우고, 채웠으면 같은 트랜잭션에서 임베딩 행을 지운다. */
+    @Transactional
+    override fun delete(id: Long, now: Instant): Int {
+        val deleted = savedItemJpaRepository.markDeleted(id, now)
+        if (deleted == 1) embeddingJpaRepository.deleteBySavedItemId(id)
+        return deleted
+    }
+
     companion object {
         /** 처리가 끝난 저장물만 카테고리를 고칠 수 있다. 처리 중에 고치면 PROCESSING 에 갇힐 수 있다. */
         private val CATEGORY_CHANGEABLE = listOf(ProcessStatus.DONE, ProcessStatus.FAILED)

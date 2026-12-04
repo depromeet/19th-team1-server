@@ -131,15 +131,13 @@ class FakeSavedItemRepository : SavedItemRepository {
     fun all(): List<SavedItem> = items.values.toList()
 
     override fun confirm(id: Long, now: Instant): Int =
-        update(id, { it.deletedAt == null && it.confirmedAt == null }) { it.copy(confirmedAt = now, updatedAt = now) }
+        update(id, { it.deletedAt == null && it.confirmedAt == null }) { it.copy(confirmedAt = now) }
 
     override fun bookmark(id: Long, now: Instant): Int =
-        update(id, { it.deletedAt == null && it.bookmarkedAt == null }) { it.copy(bookmarkedAt = now, updatedAt = now) }
+        update(id, { it.deletedAt == null && it.bookmarkedAt == null }) { it.copy(bookmarkedAt = now) }
 
-    override fun unbookmark(id: Long, now: Instant): Int =
-        update(id, { it.deletedAt == null && it.bookmarkedAt != null }) {
-            it.copy(bookmarkedAt = null, updatedAt = now)
-        }
+    override fun unbookmark(id: Long): Int =
+        update(id, { it.deletedAt == null && it.bookmarkedAt != null }) { it.copy(bookmarkedAt = null) }
 
     /** 테스트 준비용. 저장소 계약을 거치지 않고 [item] 을 그대로 넣는다. ID 가 없으면 새로 매긴다. */
     fun put(item: SavedItem): SavedItem {

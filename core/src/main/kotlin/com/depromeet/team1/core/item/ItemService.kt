@@ -168,7 +168,7 @@ class ItemService(
     /** S-5 북마크 끄기. 이미 꺼져 있어도 성공이다. */
     fun unbookmark(memberId: Long, itemId: Long) {
         findMine(memberId, itemId)
-        savedItemRepository.unbookmark(itemId, clock.instant())
+        savedItemRepository.unbookmark(itemId)
     }
 
     /** S-11 조회 기록. 부를 때마다 조회 기록을 남긴다. 확인으로 바꾸지 않는다. */

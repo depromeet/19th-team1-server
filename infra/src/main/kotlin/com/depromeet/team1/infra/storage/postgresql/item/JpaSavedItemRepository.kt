@@ -168,7 +168,7 @@ class JpaSavedItemRepository(
     override fun bookmark(id: Long, now: Instant): Int = savedItemJpaRepository.updateBookmarked(id, now)
 
     @Transactional
-    override fun unbookmark(id: Long, now: Instant): Int = savedItemJpaRepository.updateUnbookmarked(id, now)
+    override fun unbookmark(id: Long): Int = savedItemJpaRepository.updateUnbookmarked(id)
 
     private fun ItemFilter.unconfirmedOnly() = this == ItemFilter.UNCONFIRMED
 

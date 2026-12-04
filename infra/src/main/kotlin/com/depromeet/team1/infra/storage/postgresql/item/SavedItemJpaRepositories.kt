@@ -130,7 +130,7 @@ interface SavedItemJpaRepository : JpaRepository<SavedItemJpaEntity, Long> {
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query(
         """
-        update SavedItemJpaEntity e set e.confirmedAt = :now, e.updatedAt = :now
+        update SavedItemJpaEntity e set e.confirmedAt = :now
         where e.id = :id and e.deletedAt is null and e.confirmedAt is null
         """,
     )
@@ -139,7 +139,7 @@ interface SavedItemJpaRepository : JpaRepository<SavedItemJpaEntity, Long> {
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query(
         """
-        update SavedItemJpaEntity e set e.bookmarkedAt = :now, e.updatedAt = :now
+        update SavedItemJpaEntity e set e.bookmarkedAt = :now
         where e.id = :id and e.deletedAt is null and e.bookmarkedAt is null
         """,
     )
@@ -148,11 +148,11 @@ interface SavedItemJpaRepository : JpaRepository<SavedItemJpaEntity, Long> {
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query(
         """
-        update SavedItemJpaEntity e set e.bookmarkedAt = null, e.updatedAt = :now
+        update SavedItemJpaEntity e set e.bookmarkedAt = null
         where e.id = :id and e.deletedAt is null and e.bookmarkedAt is not null
         """,
     )
-    fun updateUnbookmarked(@Param("id") id: Long, @Param("now") now: Instant): Int
+    fun updateUnbookmarked(@Param("id") id: Long): Int
 }
 
 /**

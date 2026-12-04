@@ -248,7 +248,7 @@ class JpaSavedItemRepositoryTest : StorageTest() {
     }
 
     @Test
-    fun `확인하면 확인 시각을 채우고 version 은 그대로다`() {
+    fun `확인하면 확인 시각만 채우고 version 과 수정 시각은 그대로다`() {
         val id = savedItemRepository.insert(newItem()).id
 
         val updated = savedItemRepository.confirm(id, NOW.plusSeconds(10))
@@ -257,6 +257,7 @@ class JpaSavedItemRepositoryTest : StorageTest() {
         assertEquals(1, updated)
         assertEquals(NOW.plusSeconds(10), found.confirmedAt)
         assertEquals(0, found.version)
+        assertEquals(NOW, found.updatedAt)
     }
 
     @Test
@@ -271,7 +272,7 @@ class JpaSavedItemRepositoryTest : StorageTest() {
     }
 
     @Test
-    fun `북마크를 켜면 북마크 시각을 채우고 version 은 그대로다`() {
+    fun `북마크를 켜면 북마크 시각만 채우고 version 과 수정 시각은 그대로다`() {
         val id = savedItemRepository.insert(newItem()).id
 
         val updated = savedItemRepository.bookmark(id, NOW.plusSeconds(10))
@@ -280,6 +281,7 @@ class JpaSavedItemRepositoryTest : StorageTest() {
         assertEquals(1, updated)
         assertEquals(NOW.plusSeconds(10), found.bookmarkedAt)
         assertEquals(0, found.version)
+        assertEquals(NOW, found.updatedAt)
     }
 
     @Test
@@ -294,23 +296,24 @@ class JpaSavedItemRepositoryTest : StorageTest() {
     }
 
     @Test
-    fun `북마크를 끄면 북마크 시각을 비우고 version 은 그대로다`() {
+    fun `북마크를 끄면 북마크 시각만 비우고 version 과 수정 시각은 그대로다`() {
         val id = savedItemRepository.insert(newItem()).id
         savedItemRepository.bookmark(id, NOW.plusSeconds(10))
 
-        val updated = savedItemRepository.unbookmark(id, NOW.plusSeconds(20))
+        val updated = savedItemRepository.unbookmark(id)
 
         val found = assertNotNull(savedItemRepository.findById(id))
         assertEquals(1, updated)
         assertNull(found.bookmarkedAt)
         assertEquals(0, found.version)
+        assertEquals(NOW, found.updatedAt)
     }
 
     @Test
     fun `꺼진 북마크를 다시 끄면 바꾸지 않는다`() {
         val id = savedItemRepository.insert(newItem()).id
 
-        val updated = savedItemRepository.unbookmark(id, NOW.plusSeconds(10))
+        val updated = savedItemRepository.unbookmark(id)
 
         assertEquals(0, updated)
         assertNull(savedItemRepository.findById(id)?.bookmarkedAt)

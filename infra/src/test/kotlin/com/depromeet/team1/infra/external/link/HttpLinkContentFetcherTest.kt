@@ -391,22 +391,25 @@ class HttpLinkContentFetcherTest {
 
     @Test
     fun `네이버 블로그 글 주소가 아니면 모바일 주소로 바꾸지 않는다`() {
+        // 최종 주소는 요청한 주소다. ASCII 밖의 글자(전각 숫자)는 퍼센트 인코딩해 요청하므로 인코딩된 형태가 된다.
         val paths = listOf(
-            "section.blog.naver.com/ThemePost/123",
-            "blog.naver.com/someone/category",
-            "blog.naver.com/Other.naver?blogId=someone&logNo=223000000000",
-            "blog.naver.com/someone?logNo=223000000000",
-            "blog.naver.com/PostView.naver?blogId=a/b&logNo=223000000000",
-            "blog.naver.com/someone/２２３",
+            "section.blog.naver.com/ThemePost/123" to "section.blog.naver.com/ThemePost/123",
+            "blog.naver.com/someone/category" to "blog.naver.com/someone/category",
+            "blog.naver.com/Other.naver?blogId=someone&logNo=223000000000" to
+                "blog.naver.com/Other.naver?blogId=someone&logNo=223000000000",
+            "blog.naver.com/someone?logNo=223000000000" to "blog.naver.com/someone?logNo=223000000000",
+            "blog.naver.com/PostView.naver?blogId=a/b&logNo=223000000000" to
+                "blog.naver.com/PostView.naver?blogId=a/b&logNo=223000000000",
+            "blog.naver.com/someone/２２３" to "blog.naver.com/someone/%EF%BC%92%EF%BC%92%EF%BC%93",
         )
 
-        for (path in paths) {
+        for ((path, requestedPath) in paths) {
             web.enqueue(html(200, ARTICLE_HTML))
             val result = fetcher.fetch(localUrl(path))
 
             val requested = assertNotNull(takePageRequest(), path).url
             assertEquals(path.substringBefore('/'), requested.host, path)
-            assertEquals(localUrl(path), result.finalUrl, path)
+            assertEquals(localUrl(requestedPath), result.finalUrl, path)
         }
     }
 
@@ -1102,6 +1105,23 @@ class HttpLinkContentFetcherTest {
         val result = fetcher.fetch(localUrl("myblog.example/post#comments"))
 
         assertEquals(localUrl("myblog.example/post?page=2"), result.finalUrl)
+    }
+
+    @Test
+    fun `붙여 넣은 주소에 인코딩하지 않은 한글이 있으면 UTF-8 퍼센트 인코딩으로 요청한다`() {
+        // velog 처럼 글 주소에 한글 제목이 들어가는 사이트를 사용자가 한글이 보이는 형태로 붙여 넣는 경우다.
+        web.enqueue(html(200, ARTICLE_HTML))
+
+        val result = fetcher.fetch(localUrl("myblog.example/@someone/바뀐-서비스"))
+
+        assertNull(result.miss)
+        assertNotNull(web.takeRequest(1, TimeUnit.SECONDS))
+        val page = assertNotNull(web.takeRequest(1, TimeUnit.SECONDS))
+        assertEquals("/@someone/%EB%B0%94%EB%80%90-%EC%84%9C%EB%B9%84%EC%8A%A4", page.url.encodedPath)
+        assertEquals(
+            localUrl("myblog.example/@someone/%EB%B0%94%EB%80%90-%EC%84%9C%EB%B9%84%EC%8A%A4"),
+            result.finalUrl,
+        )
     }
 
     @Test

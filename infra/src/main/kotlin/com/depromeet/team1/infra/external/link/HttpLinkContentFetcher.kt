@@ -222,7 +222,8 @@ class HttpLinkContentFetcher(
 
     private fun fetchWebPage(url: String, platform: Platform, requestedBefore: List<String>): FetchedLink {
         // 요청에는 문자열이 아니라 주소 객체를 넘긴다. 문자열을 넘기면 다시 해석돼 검사한 것과 다른 주소가 될 수 있다.
-        val uri = URI.create(url)
+        // 사용자가 붙여 넣은 주소의 한글은 브라우저처럼 UTF-8 퍼센트 인코딩으로 바꾼다. 그대로 두면 Apache 가 `?` 로 깨뜨려 보낸다.
+        val uri = URI.create(percentEncodeForUri(url))
         return try {
             if (!robotsRules(uri).isAllowed(url)) return missed(url, platform, FetchMiss.ROBOTS_DISALLOWED)
             fetchHtml(uri, platform, requestedBefore)

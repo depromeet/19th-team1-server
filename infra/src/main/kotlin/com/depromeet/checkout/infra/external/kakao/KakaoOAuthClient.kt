@@ -48,6 +48,7 @@ class KakaoOAuthClient(private val properties: KakaoProperties) : OAuthClient {
     /**
      * 어드민 키로 연결을 끊는다(`POST /v1/user/unlink`). 어드민 키가 없으면(local) 부르지 않고 경고만 남긴다.
      * 앱과 연결되지 않은 계정(400, 카카오 코드 -101)은 이미 끊긴 것으로 보고 성공으로 끝낸다.
+     * 호출 한도 초과(429)는 다른 실패와 구분해 [AuthError.AUTH_OAUTH_RATE_LIMITED] 로 던진다.
      * 연결은 끊었는데 탈퇴 저장이 실패해 다시 요청한 경우가 여기에 걸린다.
      */
     override fun unlink(providerUserId: String) {
@@ -72,6 +73,10 @@ class KakaoOAuthClient(private val properties: KakaoProperties) : OAuthClient {
                         .getOrNull()
                     if (code != NOT_LINKED_USER) throw unavailable("연결 끊기", "status=400 code=$code")
                     log.info("카카오 연결 끊기: 이미 앱과 연결되지 않은 계정이다(code={})", code)
+                }
+                .onStatus({ it.value() == 429 }) { _, _ ->
+                    log.warn("카카오 연결 끊기 실패: 호출 한도 초과(status=429)")
+                    throw AppException(AuthError.AUTH_OAUTH_RATE_LIMITED, "kakao 연결 끊기: status=429")
                 }
                 .toBodilessEntity()
         }

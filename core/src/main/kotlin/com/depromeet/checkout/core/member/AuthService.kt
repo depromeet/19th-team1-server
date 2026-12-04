@@ -24,6 +24,7 @@ class AuthService(
     private val itemService: ItemService,
     private val clock: Clock,
     private val behaviorEventService: BehaviorEventService,
+    private val memberWithdrawalService: MemberWithdrawalService,
 ) {
     private val oauthClients: Map<AuthProvider, OAuthClient> = oauthClients.associateBy { it.provider }
 
@@ -142,8 +143,10 @@ class AuthService(
      * 데이터는 지우지 않고 보관한다(PRD COMMON-04, 30일 뒤 삭제는 후속). 끊은 제공자 계정으로 다시 로그인하면 새 회원이 된다.
      *
      * 제공자 호출이 있어 트랜잭션을 걸지 않는다. 연결 끊기가 실패하면 아무것도 바꾸지 않고 실패해 다시 요청할 수 있다.
-     * 연결은 끊었는데 저장이 실패하면, 다시 요청할 때 제공자가 이미 끊긴 계정으로 답하고 구현은 이를 성공으로 본다.
-     * 토큰 삭제가 실패해도 탈퇴한 회원의 토큰은 재발급([reissue])과 요청마다 회원 확인([MemberStatusService])에서 거절된다.
+     * 그다음 회원 · 로그인 수단 · 리프레시 토큰은 [MemberWithdrawalService] 가 한 트랜잭션으로 커밋한다. 저장이 실패하면 모두 되돌아가고,
+     * 다시 요청할 때 제공자가 이미 끊긴 계정으로 답하면 구현은 이를 성공으로 본다.
+     * 같은 회원의 탈퇴가 동시에 오면 회원 행의 조건부 갱신으로 하나만 저장하고, 늦은 쪽은 이벤트 없이 성공으로 끝낸다.
+     * 사유 이벤트는 커밋 뒤에 남기고, 남기지 못해도 탈퇴는 성공이다([BehaviorEventService.record]).
      */
     fun withdraw(memberId: Long, reasons: Set<WithdrawalReason>) {
         if (reasons.isEmpty()) throw AppException(CommonError.INVALID_INPUT, "탈퇴 사유 없음 memberId=$memberId")
@@ -156,8 +159,7 @@ class AuthService(
             val client = checkNotNull(oauthClients[credential.provider]) { "로그인 제공자 구현이 없다: ${credential.provider}" }
             client.unlink(credential.providerUserId)
         }
-        memberRepository.withdraw(member.withdraw(clock.instant()))
-        refreshTokenRepository.deleteAllByMemberId(memberId)
+        if (!memberWithdrawalService.withdraw(member.withdraw(clock.instant()))) return
         behaviorEventService.record(
             BehaviorEventName.MEMBER_WITHDRAWN,
             memberId,

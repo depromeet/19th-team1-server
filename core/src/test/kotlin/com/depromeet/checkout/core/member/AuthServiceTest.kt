@@ -32,6 +32,7 @@ class AuthServiceTest {
         itemService(),
         Clock.fixed(NOW, ZoneOffset.UTC),
         BehaviorEventService(events, Clock.fixed(NOW, ZoneOffset.UTC)),
+        MemberWithdrawalService(memberRepository, refreshTokenRepository),
     )
     private val consentService = MemberConsentService(memberRepository)
 
@@ -422,6 +423,27 @@ class AuthServiceTest {
             mapOf("reasons" to listOf("CHAT_HARD_TO_FIND", "USE_LESS_THAN_EXPECTED")),
             event.properties,
         )
+    }
+
+    @Test
+    fun `카카오 연결을 끊는 동안 같은 회원의 다른 탈퇴가 먼저 끝나면 탈퇴 이벤트를 다시 남기지 않는다`() {
+        val memberId = signedUpMemberId()
+        kakao.duringNextUnlink = { authService.withdraw(memberId, setOf(WithdrawalReason.OTHER)) }
+
+        authService.withdraw(memberId, setOf(WithdrawalReason.CHAT_HARD_TO_FIND))
+
+        assertEquals(listOf(listOf("OTHER")), events.all().map { it.properties["reasons"] })
+    }
+
+    @Test
+    fun `탈퇴 이벤트를 남기지 못해도 탈퇴는 성공한다`() {
+        val memberId = signedUpMemberId()
+        events.failing = true
+
+        authService.withdraw(memberId, setOf(WithdrawalReason.OTHER))
+
+        assertEquals(MemberStatus.WITHDRAWN, memberRepository.findById(memberId)!!.status)
+        assertEquals(emptyList(), refreshTokenRepository.findAll(memberId))
     }
 
     @Test

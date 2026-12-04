@@ -1,6 +1,6 @@
 # 지표와 이벤트
 
-프리런칭에서 서버가 관리하는 지표와, 지표를 계산하는 데 쓰는 이벤트를 정의한다. 지표는 최소한으로 두고, 쌓인 데이터를 분석해 팀에 기준 수치와 추가 지표를 제안한다. 이벤트 모델과 저장소(`core`의 `metric` 패키지), 저장 테이블(`analytics.behavior_event`)이 있다. 지금 기록하는 이벤트는 원문 열기(S-4)와 조회 기록(S-11)이고, `BehaviorEventService`로 남긴다. 기능과 PRD 기능 ID는 [plan/scope.md](plan/scope.md)에 있다.
+프리런칭에서 서버가 관리하는 지표와, 지표를 계산하는 데 쓰는 이벤트를 정의한다. 지표는 최소한으로 두고, 쌓인 데이터를 분석해 팀에 기준 수치와 추가 지표를 제안한다. 이벤트 모델과 저장소(`core`의 `metric` 패키지), 저장 테이블(`analytics.behavior_event`)이 있다. 지금 기록하는 이벤트는 원문 열기(S-4), 조회 기록(S-11), 회원 탈퇴(A-8)이고, `BehaviorEventService`로 남긴다. 기능과 PRD 기능 ID는 [plan/scope.md](plan/scope.md)에 있다.
 
 ## 1. 원칙
 

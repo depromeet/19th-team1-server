@@ -16,16 +16,20 @@ fun authService(
     members: MemberRepository = FakeMemberRepository(),
     itemService: ItemService = itemService(),
     clock: Clock = Clock.fixed(FIXTURE_NOW, ZoneOffset.UTC),
-): AuthService = AuthService(
-    emptyList(),
-    members,
-    FakeRefreshTokenRepository(),
-    FakeAccessTokenIssuer(),
-    AuthSettings(refreshTokenReuseGrace = Duration.ofSeconds(30)),
-    itemService,
-    clock,
-    BehaviorEventService(FakeBehaviorEventRepository(), clock),
-)
+): AuthService {
+    val refreshTokens = FakeRefreshTokenRepository()
+    return AuthService(
+        emptyList(),
+        members,
+        refreshTokens,
+        FakeAccessTokenIssuer(),
+        AuthSettings(refreshTokenReuseGrace = Duration.ofSeconds(30)),
+        itemService,
+        clock,
+        BehaviorEventService(FakeBehaviorEventRepository(), clock),
+        MemberWithdrawalService(members, refreshTokens),
+    )
+}
 
 /** 모든 약관(외부 AI 전송 포함)에 동의한 회원. 외부 AI 로 보낼 수 있다. */
 fun agreedMember(id: Long? = null, now: Instant = FIXTURE_NOW): Member = Member.create("회원", null, now).copy(

@@ -208,6 +208,16 @@ class MemberControllerTest {
     }
 
     @Test
+    fun `탈퇴 사유에 null 이 들어 있으면 400 으로 응답한다`() {
+        mockMvc
+            .perform(leave(TestJwt.token(42), """{"reasons":[null]}"""))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+
+        verifyNoInteractions(authService)
+    }
+
+    @Test
     fun `모르는 탈퇴 사유 코드면 400 으로 응답한다`() {
         mockMvc
             .perform(leave(TestJwt.token(42), """{"reasons":["TOO_EXPENSIVE"]}"""))

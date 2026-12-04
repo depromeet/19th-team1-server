@@ -16,7 +16,8 @@ interface OAuthClient {
 
     /**
      * 탈퇴할 때 제공자 계정과 앱의 연결을 끊는다. [providerUserId] 는 로그인 수단의 제공자 사용자 ID 다.
-     * 이미 끊긴 계정이면 성공으로 본다. 그 밖의 실패는 [AuthError.AUTH_OAUTH_UNAVAILABLE] 로 던진다.
+     * 이미 끊긴 계정이면 성공으로 본다. 호출 한도 초과는 [AuthError.AUTH_OAUTH_RATE_LIMITED], 그 밖의 실패는
+     * [AuthError.AUTH_OAUTH_UNAVAILABLE] 로 던진다.
      */
     fun unlink(providerUserId: String)
 }

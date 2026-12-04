@@ -228,6 +228,15 @@ class KakaoOAuthClientTest {
     }
 
     @Test
+    fun `연결 끊기 호출 한도를 넘으면 다른 실패와 구분해 호출 한도 초과로 바꾼다`() {
+        server.enqueue(json(429, """{"msg":"rate limit","code":-10}"""))
+
+        val error = assertFailsWith<AppException> { client.unlink("4012345678") }
+
+        assertEquals(AuthError.AUTH_OAUTH_RATE_LIMITED, error.errorCode)
+    }
+
+    @Test
     fun `연결 끊기 중 카카오 서버 오류는 연동 실패로 바꾼다`() {
         server.enqueue(json(500, """{"msg":"internal","code":-1}"""))
 

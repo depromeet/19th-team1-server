@@ -33,6 +33,7 @@ class AuthTokenTest {
         itemService(),
         Clock.fixed(now, ZoneOffset.UTC),
         BehaviorEventService(FakeBehaviorEventRepository(), Clock.fixed(now, ZoneOffset.UTC)),
+        MemberWithdrawalService(memberRepository, refreshTokenRepository),
     )
 
     private val authService = authServiceAt(NOW)

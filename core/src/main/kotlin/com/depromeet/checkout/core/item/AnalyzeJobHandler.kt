@@ -9,7 +9,7 @@ import com.depromeet.checkout.core.job.JobType
 import com.depromeet.checkout.core.job.ProcessingJob
 import com.depromeet.checkout.core.job.ProcessingJobRepository
 import com.depromeet.checkout.core.llm.LlmError
-import com.depromeet.checkout.core.member.AuthService
+import com.depromeet.checkout.core.member.MemberConsentService
 import org.slf4j.LoggerFactory
 import java.time.Clock
 
@@ -19,7 +19,7 @@ import java.time.Clock
  *
  * 처음 정리 · 다시 정리(INITIAL · RETRY)만 저장물의 화면 상태를 바꾼다. 정리 완료(DONE)는 벡터를 저장할 때 바꾼다([EmbedJobHandler]).
  *
- * 외부 AI 로 보낼 수 없는 회원([AuthService.canSendToExternalAi])이면 수집 · 분석 없이 작업만 끝낸다. 저장물은 정리 중으로도,
+ * 외부 AI 로 보낼 수 없는 회원([MemberConsentService.canSendToExternalAi])이면 수집 · 분석 없이 작업만 끝낸다. 저장물은 정리 중으로도,
  * 정리 실패로도 바꾸지 않아 처음 정리면 정리 전(PENDING)에 남는다.
  */
 class AnalyzeJobHandler(
@@ -27,7 +27,7 @@ class AnalyzeJobHandler(
     private val jobRepository: ProcessingJobRepository,
     private val fetcher: LinkContentFetcher,
     private val analyzer: ItemAnalyzer,
-    private val authService: AuthService,
+    private val consentService: MemberConsentService,
     private val clock: Clock,
 ) : JobHandler {
     override val jobType = JobType.ANALYZE
@@ -35,7 +35,7 @@ class AnalyzeJobHandler(
     override fun onStart(job: ProcessingJob) {
         if (!job.changesScreenStatus()) return
         val memberId = itemRepository.findById(job.savedItemId)?.memberId
-        if (memberId != null && !authService.canSendToExternalAi(memberId)) return
+        if (memberId != null && !consentService.canSendToExternalAi(memberId)) return
         itemRepository.updateProcessStatus(job.savedItemId, ProcessStatus.PROCESSING, null, clock.instant())
     }
 
@@ -43,7 +43,7 @@ class AnalyzeJobHandler(
         val item = itemRepository.findById(job.savedItemId)?.takeIf { it.deletedAt == null }
             ?: throw JobFailure(ERROR_ITEM_DELETED, retryable = false)
 
-        if (!authService.canSendToExternalAi(item.memberId)) {
+        if (!consentService.canSendToExternalAi(item.memberId)) {
             log.info("외부 AI 로 보낼 수 없는 회원이라 분석을 건너뛴다: jobId={}, savedItemId={}", job.id, item.id)
             return JobResult.NOTHING
         }

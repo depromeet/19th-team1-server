@@ -1,6 +1,7 @@
 package com.depromeet.checkout.core.member
 
 import com.depromeet.checkout.core.common.error.AppException
+import com.depromeet.checkout.core.item.itemService
 import org.junit.jupiter.api.Test
 import java.security.MessageDigest
 import java.time.Clock
@@ -27,6 +28,7 @@ class AuthTokenTest {
         refreshTokenRepository,
         FakeAccessTokenIssuer(),
         AuthSettings(refreshTokenReuseGrace = reuseGrace),
+        itemService(),
         Clock.fixed(now, ZoneOffset.UTC),
     )
 

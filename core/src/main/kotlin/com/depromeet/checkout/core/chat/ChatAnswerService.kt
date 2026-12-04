@@ -4,7 +4,7 @@ import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.item.ItemService
 import com.depromeet.checkout.core.llm.LlmError
 import com.depromeet.checkout.core.member.AuthError
-import com.depromeet.checkout.core.member.AuthService
+import com.depromeet.checkout.core.member.MemberConsentService
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import java.time.Clock
@@ -17,7 +17,7 @@ import java.time.Clock
  *
  * 답변 만들기: 질문 벡터로 내 저장물을 찾고([ItemService.searchRelated]), 기준값을 넘는 것이 없으면 LLM 을 부르지 않고
  * 관련 저장물 없음으로 답한다. 있으면 찾은 저장물만 답변기에 주고, 관련 저장물은 최대 [ChatAnswer.MAX_SOURCES] 개다.
- * 외부 AI 로 보낼 수 없는 회원([AuthService.canSendToExternalAi])이면 질문 벡터 · 답변기를 부르지 않고 ERROR 로 끝낸다.
+ * 외부 AI 로 보낼 수 없는 회원([MemberConsentService.canSendToExternalAi])이면 질문 벡터 · 답변기를 부르지 않고 ERROR 로 끝낸다.
  */
 @Service
 class ChatAnswerService(
@@ -25,7 +25,7 @@ class ChatAnswerService(
     private val messageRepository: ChatMessageRepository,
     private val itemService: ItemService,
     private val answerer: ChatAnswerer,
-    private val authService: AuthService,
+    private val consentService: MemberConsentService,
     private val clock: Clock,
 ) {
     /** 시도 번호가 지났으면 아무것도 하지 않고, 저장할 때 차례가 지났으면(30초 실패, 다시 묻기) 결과를 버린다. */
@@ -69,7 +69,7 @@ class ChatAnswerService(
     }
 
     private fun answer(memberId: Long, messageId: Long, question: String): ChatAnswer {
-        if (!authService.canSendToExternalAi(memberId)) throw AppException(AuthError.AUTH_TERMS_AGREEMENT_REQUIRED)
+        if (!consentService.canSendToExternalAi(memberId)) throw AppException(AuthError.AUTH_TERMS_AGREEMENT_REQUIRED)
         val hits = itemService.searchRelated(memberId, question, messageId, ChatAnswer.MAX_SOURCES)
         if (hits.isEmpty()) return ChatAnswer.notFound()
         val draft = answerer.answer(ChatAnswerRequest(memberId, messageId, question, hits.map { ChatCandidate.of(it) }))

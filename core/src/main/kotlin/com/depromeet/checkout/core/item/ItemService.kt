@@ -3,6 +3,7 @@ package com.depromeet.checkout.core.item
 import com.depromeet.checkout.core.common.KoreanDay
 import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.common.error.CommonError
+import com.depromeet.checkout.core.job.JobReason
 import com.depromeet.checkout.core.job.ProcessingJobService
 import com.depromeet.checkout.core.llm.EmbeddingRequest
 import com.depromeet.checkout.core.llm.EmbeddingTask
@@ -61,11 +62,29 @@ class ItemService(
         )
     }
 
+    /**
+     * 저장물을 정리(ANALYZE) 작업에 넣고, 작업이 커밋된 뒤 발행한다. 만든 작업 ID 를 돌려준다.
+     * 같은 저장물에 진행 중인 정리 작업이 있으면 만들지도 발행하지도 않고 null 이다.
+     * 저장물의 화면 상태는 바꾸지 않는다. 처음 정리 · 다시 정리(INITIAL · RETRY)는 작업이 시작될 때 정리 중이 된다([AnalyzeJobHandler]).
+     *
+     * 검사(약관 동의, 한도, 저장물 상태)는 부르는 쪽이 먼저 한다. 발행이 있어 트랜잭션 밖에서 부른다.
+     * 트랜잭션 안에서 부르면 커밋 전에 발행돼 워커가 작업을 찾지 못하고, 재발행 예약 작업이 보낼 때까지 늦어진다.
+     */
+    fun enqueueAnalyze(itemId: Long, reason: JobReason): Long? =
+        writeService.createAnalyzeJob(itemId, reason, clock.instant())?.also { publish(it) }
+
+    /**
+     * 외부 AI 전송에 다시 동의한 회원의, 정리 전(PENDING)에 멈춘 저장물을 이어서 정리한다(PRD COMMON-03). 넣은 작업 수를 돌려준다.
+     * 철회 동안 정리 작업은 저장물을 정리 전에 둔 채 끝나므로([AnalyzeJobHandler]), 정리 전 저장물마다 처음 정리 작업을 다시 넣는다.
+     */
+    fun resumePendingItems(memberId: Long): Int =
+        savedItemRepository.findPendingIds(memberId).count { enqueueAnalyze(it, JobReason.INITIAL) != null }
+
     private fun publish(jobId: Long) {
         try {
             jobService.publish(jobId)
         } catch (e: Exception) {
-            log.warn("저장 뒤 작업 발행 실패, 재발행에 맡긴다: jobId={}, cause={}", jobId, e.javaClass.simpleName)
+            log.warn("작업 발행 실패, 재발행에 맡긴다: jobId={}, cause={}", jobId, e.javaClass.simpleName)
         }
     }
 

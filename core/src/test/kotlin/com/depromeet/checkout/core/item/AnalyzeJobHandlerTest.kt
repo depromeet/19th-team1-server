@@ -10,9 +10,9 @@ import com.depromeet.checkout.core.job.JobType
 import com.depromeet.checkout.core.job.ProcessingJob
 import com.depromeet.checkout.core.llm.LlmError
 import com.depromeet.checkout.core.member.FakeMemberRepository
+import com.depromeet.checkout.core.member.MemberConsentService
 import com.depromeet.checkout.core.member.agreedMember
 import com.depromeet.checkout.core.member.aiTransferWithdrawnMember
-import com.depromeet.checkout.core.member.authService
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.time.Instant
@@ -31,7 +31,7 @@ class AnalyzeJobHandlerTest {
         save(agreedMember(id = MEMBER))
         save(aiTransferWithdrawnMember(id = WITHDRAWN_MEMBER))
     }
-    private val handler = AnalyzeJobHandler(items, jobs, fetcher, analyzer, authService(members, clock), clock)
+    private val handler = AnalyzeJobHandler(items, jobs, fetcher, analyzer, MemberConsentService(members), clock)
 
     @Test
     fun `처음 정리를 시작하면 저장물이 정리 중이 된다`() {

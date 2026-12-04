@@ -221,6 +221,9 @@ class JpaSavedItemRepository(
         return entities.map { it.toDomain() }
     }
 
+    override fun findPendingIds(memberId: Long): List<Long> =
+        importJpaRepository.findIdsByStatus(memberId, ProcessStatus.PENDING)
+
     override fun findMineByIds(memberId: Long, ids: Collection<Long>): List<SavedItem> {
         if (ids.isEmpty()) return emptyList()
         return importJpaRepository.findMineByIds(memberId, ids).map { it.toDomain() }

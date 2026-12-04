@@ -2,8 +2,8 @@ package com.depromeet.checkout.core.member
 
 import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.common.error.CommonError
+import com.depromeet.checkout.core.item.ItemService
 import org.springframework.stereotype.Service
-import org.springframework.transaction.annotation.Transactional
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.time.Clock
@@ -19,6 +19,7 @@ class AuthService(
     private val refreshTokenRepository: RefreshTokenRepository,
     private val accessTokenIssuer: AccessTokenIssuer,
     private val settings: AuthSettings,
+    private val itemService: ItemService,
     private val clock: Clock,
 ) {
     private val oauthClients: Map<AuthProvider, OAuthClient> = oauthClients.associateBy { it.provider }
@@ -50,8 +51,10 @@ class AuthService(
     /**
      * 약관에 동의한다. 아직 동의하지 않은 필수 약관이 [termsTypes] 에 모두 있어야 한다. 이미 동의한 약관은 다시 기록하지 않는다.
      * 동의 기록은 회원 행의 이력 뒤에 붙인다. 회원이 없으면(토큰은 유효하나 행이 없음) 로그인이 필요하다고 거절한다.
+     *
+     * 이 동의로 외부 AI 로 보낼 수 없던 회원이 보낼 수 있게 되면(외부 AI 전송 다시 동의 등) 정리 전에 멈춘 저장물을 이어서 정리한다
+     * ([ItemService.resumePendingItems]). 작업 발행이 있어 트랜잭션을 걸지 않는다. 동의 기록은 저장소 메서드 하나로 커밋한다.
      */
-    @Transactional
     fun agreeToTerms(memberId: Long, termsTypes: Set<TermsType>) {
         val member = memberRepository.findById(memberId)
             ?: throw AppException(AuthError.AUTH_UNAUTHORIZED, "약관 동의할 회원이 없다 memberId=$memberId")
@@ -62,7 +65,12 @@ class AuthService(
 
         val now = clock.instant()
         val agreements = member.newTermsAgreements(termsTypes, now)
-        if (agreements.isNotEmpty()) memberRepository.appendTermsAgreements(memberId, agreements, now)
+        if (agreements.isEmpty()) return
+        memberRepository.appendTermsAgreements(memberId, agreements, now)
+
+        if (!member.canSendToExternalAi() && memberRepository.findById(memberId)?.canSendToExternalAi() == true) {
+            itemService.resumePendingItems(memberId)
+        }
     }
 
     /** 내 정보(A-5). 로그인 방식은 연결을 끊지 않은 로그인 수단의 제공자다. */
@@ -101,25 +109,6 @@ class AuthService(
         val withdrawal = findMember(memberId).newTermsWithdrawal(type, now) ?: return
         memberRepository.appendTermsAgreements(memberId, listOf(withdrawal), now)
     }
-
-    /**
-     * 외부 AI 로 보내는 API 가 처음에 부르는 검사. 보낼 수 없는 회원이면 403 [AuthError.AUTH_TERMS_AGREEMENT_REQUIRED] 로 거절한다.
-     * 기준은 [Member.canSendToExternalAi] 다. 회원이 없으면(토큰은 유효하나 행이 없음) 로그인이 필요하다고 거절한다.
-     */
-    fun requireExternalAiAllowed(memberId: Long) {
-        val member = memberRepository.findById(memberId)
-            ?: throw AppException(AuthError.AUTH_UNAUTHORIZED, "memberId=$memberId")
-        if (!member.canSendToExternalAi()) {
-            throw AppException(
-                AuthError.AUTH_TERMS_AGREEMENT_REQUIRED,
-                "외부 AI 로 보낼 수 없는 회원 memberId=$memberId missing=${member.missingRequiredTerms()}",
-            )
-        }
-    }
-
-    /** 워커가 외부 AI 를 부르기 전에 확인한다. 회원이 없으면 거짓이다. 기준은 [Member.canSendToExternalAi] 다. */
-    fun canSendToExternalAi(memberId: Long): Boolean =
-        memberRepository.findById(memberId)?.canSendToExternalAi() ?: false
 
     /**
      * 리프레시 토큰으로 새 토큰 쌍을 발급하고 쓴 토큰은 폐기한다(로테이션, revoked_at 기록). 새 토큰은 쓴 토큰의 묶음([RefreshToken.familyId])을 물려받는다.

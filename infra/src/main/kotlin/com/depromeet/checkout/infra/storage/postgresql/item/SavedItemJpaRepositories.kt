@@ -302,7 +302,7 @@ interface SavedItemEmbeddingJpaRepository : JpaRepository<SavedItemEmbeddingJpaE
 }
 
 /**
- * 가져오기 조회(I-2 · I-5). 지우지 않은 회원의 저장물만 본다.
+ * 가져오기 조회(I-2 · I-5)와 정리 전 저장물 찾기(다시 동의 이어 가기). 지우지 않은 회원의 저장물만 본다.
  * 전체 목록은 정리가 끝났고([done]) 카테고리가 있는 것을 뺀다. [unclassifiedOnly] 는 정리가 끝났고 카테고리가 없는 것만 남긴다.
  * 순서는 저장한 시각, ID 내림차순이다. 인덱스 idx_saved_item_member_created 를 탄다.
  */
@@ -341,6 +341,12 @@ interface SavedItemImportJpaRepository : Repository<SavedItemJpaEntity, Long> {
         @Param("afterId") afterId: Long,
         limit: Limit,
     ): List<SavedItemJpaEntity>
+
+    @Query(
+        "select e.id from SavedItemJpaEntity e " +
+            "where e.memberId = :memberId and e.deletedAt is null and e.processStatus = :status",
+    )
+    fun findIdsByStatus(@Param("memberId") memberId: Long, @Param("status") status: ProcessStatus): List<Long>
 
     @Query("select e from SavedItemJpaEntity e where e.memberId = :memberId and e.deletedAt is null and e.id in :ids")
     fun findMineByIds(@Param("memberId") memberId: Long, @Param("ids") ids: Collection<Long>): List<SavedItemJpaEntity>

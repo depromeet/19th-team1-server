@@ -214,6 +214,21 @@ class ItemReclassifyTest {
         assertEquals(ImportChip.PROCESSING, status.items.single().chip)
     }
 
+    @Test
+    fun `재분류 중에 카테고리를 직접 고르면 정리 상태 카드도 재분류 중이 아니다`() {
+        val itemId = service.save(memberId, "https://example.com/chosen", null).card.itemId
+        jobs.all().forEach { jobs.failUnfinished(it.id!!, "TEST", null, NOW) }
+        items.updateProcessStatus(itemId, ProcessStatus.DONE, null, NOW)
+        service.reclassify(memberId, itemId)
+        service.chooseCategory(memberId, itemId, Category.PLACE)
+
+        val card = service.save(memberId, "https://example.com/chosen", null).card
+
+        assertFalse(card.reclassifying)
+        assertNull(card.chip)
+        assertEquals(ItemReclassifyState.HIDDEN, service.detail(memberId, itemId).reclassify)
+    }
+
     private fun unclassified(): Long =
         items.put(savedItem(memberId = memberId, category = null, createdAt = SAVED_AT)).id!!
 

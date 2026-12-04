@@ -259,6 +259,37 @@ class AnalyzeJobHandlerTest {
     }
 
     @Test
+    fun `재분류는 분석 결과의 카테고리를 AI 출처로 채우고 처리 상태는 정리 완료 그대로 둔다`() {
+        val item = items.put(savedItem(processStatus = ProcessStatus.DONE, category = null, memo = "친구 추천 맛집"))
+
+        handler.handle(jobFor(item, JobReason.CATEGORY_CHANGED)).save()
+
+        val saved = items.findById(item.id!!)!!
+        assertEquals(Category.PLACE, saved.category)
+        assertEquals(CategorySource.AI, saved.categorySource)
+        assertEquals(ProcessStatus.DONE, saved.processStatus)
+    }
+
+    @Test
+    fun `재분류 작업이 실행될 때 카테고리가 이미 정해졌으면 수집 · 분석 없이 아무것도 저장하지 않는다`() {
+        val item = items.put(
+            savedItem(
+                processStatus = ProcessStatus.DONE,
+                category = Category.SHOPPING,
+                categorySource = CategorySource.USER,
+                summary = "이전 요약",
+            ),
+        )
+
+        val nextJobId = handler.handle(jobFor(item, JobReason.CATEGORY_CHANGED)).save()
+
+        assertTrue(fetcher.requests.isEmpty())
+        assertTrue(analyzer.requests.isEmpty())
+        assertEquals(item, items.findById(item.id!!))
+        assertNull(nextJobId)
+    }
+
+    @Test
     fun `재분류에서 분석기를 부르지 않으면 직접 고른 카테고리를 그대로 둔다`() {
         val item = items.put(
             savedItem(

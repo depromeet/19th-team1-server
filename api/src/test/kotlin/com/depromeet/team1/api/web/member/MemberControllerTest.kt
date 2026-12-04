@@ -11,7 +11,6 @@ import com.depromeet.team1.core.member.AuthService
 import com.depromeet.team1.core.member.MyInfo
 import com.depromeet.team1.core.member.TermsAgreementStatus
 import com.depromeet.team1.core.member.TermsType
-import org.hamcrest.Matchers.nullValue
 import org.junit.jupiter.api.Test
 import org.mockito.BDDMockito.given
 import org.mockito.BDDMockito.willThrow
@@ -117,7 +116,7 @@ class MemberControllerTest {
         mockMvc
             .perform(get("/api/v1/members/me").header(HttpHeaders.AUTHORIZATION, "Bearer ${TestJwt.token(42)}"))
             .andExpect(status().isOk)
-            .andExpect(jsonPath("$.data.email").value(nullValue()))
+            .andExpect(jsonPath("$.data.email").value(null as Any?))
     }
 
     @Test
@@ -150,7 +149,7 @@ class MemberControllerTest {
             .andExpect(jsonPath("$.data.agreements[0].agreed").value(true))
             .andExpect(jsonPath("$.data.agreements[0].agreedAt").value("2026-12-12T03:00:00Z"))
             .andExpect(jsonPath("$.data.agreements[1].type").value("AI_TRANSFER"))
-            .andExpect(jsonPath("$.data.agreements[1].agreedAt").value(nullValue()))
+            .andExpect(jsonPath("$.data.agreements[1].agreedAt").value(null as Any?))
     }
 
     @Test

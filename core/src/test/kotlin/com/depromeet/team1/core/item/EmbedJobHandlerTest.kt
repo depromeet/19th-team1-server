@@ -15,6 +15,10 @@ import com.depromeet.team1.core.llm.LlmError
 import com.depromeet.team1.core.llm.LlmPurpose
 import com.depromeet.team1.core.llm.LlmService
 import com.depromeet.team1.core.llm.LlmUsageSettings
+import com.depromeet.team1.core.member.FakeMemberRepository
+import com.depromeet.team1.core.member.agreedMember
+import com.depromeet.team1.core.member.aiTransferWithdrawnMember
+import com.depromeet.team1.core.member.authService
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.time.Instant
@@ -37,7 +41,11 @@ class EmbedJobHandlerTest {
         LlmUsageSettings(memberDailyTokenLimit = 1_000_000, globalDailyTokenLimit = 10_000_000),
         clock,
     )
-    private val handler = EmbedJobHandler(items, llmService, clock)
+    private val members = FakeMemberRepository().apply {
+        save(agreedMember(id = MEMBER))
+        save(aiTransferWithdrawnMember(id = WITHDRAWN_MEMBER))
+    }
+    private val handler = EmbedJobHandler(items, llmService, authService(members, clock), clock)
 
     @Test
     fun `제목 · 요약 · 주제어 · 메모로 벡터를 만든다`() {
@@ -50,6 +58,21 @@ class EmbedJobHandlerTest {
         assertEquals(EmbeddingTask.DOCUMENT, request.task)
         assertEquals("제목", request.title)
         assertEquals("성수동 카페 소개\n주제어: 성수동, 카페\n메모: 주말에 가 볼 곳", request.text)
+    }
+
+    @Test
+    fun `외부 AI 전송 동의를 철회한 회원이면 벡터 없이 건너뛰고 정리 중에 그대로 둔다`() {
+        val item = analyzedItem(summary = "요약", memo = "메모", memberId = WITHDRAWN_MEMBER)
+
+        val next = handler.handle(jobFor(item)).save()
+
+        assertNull(next)
+        assertTrue(embeddingClient.requests.isEmpty())
+        assertTrue(usages.all().isEmpty())
+        assertNull(items.findEmbedding(item.id!!))
+        val saved = items.findById(item.id)!!
+        assertEquals(ProcessStatus.PROCESSING, saved.processStatus)
+        assertNull(saved.failCode)
     }
 
     @Test
@@ -180,10 +203,27 @@ class EmbedJobHandlerTest {
         assertEquals(ProcessStatus.DONE, items.findById(item.id!!)!!.processStatus)
     }
 
-    private fun analyzedItem(summary: String?, memo: String? = null, version: Long = 1): SavedItem = items.put(
-        savedItem(processStatus = ProcessStatus.PROCESSING, summary = summary, memo = memo, version = version),
+    private fun analyzedItem(
+        summary: String?,
+        memo: String? = null,
+        version: Long = 1,
+        memberId: Long = MEMBER,
+    ): SavedItem = items.put(
+        savedItem(
+            memberId = memberId,
+            processStatus = ProcessStatus.PROCESSING,
+            summary = summary,
+            memo = memo,
+            version = version,
+        ),
     )
 
     private fun jobFor(item: SavedItem, reason: JobReason = JobReason.INITIAL): ProcessingJob =
         jobs.create(ProcessingJob.create(item.id!!, JobType.EMBED, reason, clock.instant()))!!
+
+    companion object {
+        /** 저장물 픽스처의 기본 회원. 모든 약관에 동의했다. */
+        private const val MEMBER = 1L
+        private const val WITHDRAWN_MEMBER = 2L
+    }
 }

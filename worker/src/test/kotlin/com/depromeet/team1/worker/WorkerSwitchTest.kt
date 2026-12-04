@@ -60,8 +60,14 @@ class WorkerSwitchTest {
     )
     private val chatRepository = FakeChatRepository()
     private val chatMessageRepository = FakeChatMessageRepository(chatRepository, clock)
-    private val chatAnswerService =
-        ChatAnswerService(chatRepository, chatMessageRepository, itemService(clock = clock), FakeChatAnswerer(), clock)
+    private val chatAnswerService = ChatAnswerService(
+        chatRepository,
+        chatMessageRepository,
+        itemService(clock = clock),
+        FakeChatAnswerer(),
+        authService,
+        clock,
+    )
 
     @Test
     fun `WORKER_ENABLED 가 false 여도 채팅 답변 실행기는 뜬다`() {

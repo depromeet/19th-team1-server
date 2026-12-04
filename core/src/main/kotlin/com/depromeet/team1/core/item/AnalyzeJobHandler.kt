@@ -9,6 +9,8 @@ import com.depromeet.team1.core.job.JobType
 import com.depromeet.team1.core.job.ProcessingJob
 import com.depromeet.team1.core.job.ProcessingJobRepository
 import com.depromeet.team1.core.llm.LlmError
+import com.depromeet.team1.core.member.AuthService
+import org.slf4j.LoggerFactory
 import java.time.Clock
 
 /**
@@ -16,28 +18,35 @@ import java.time.Clock
  * 저장은 [JobResult] 로 돌려줘 작업 완료와 한 트랜잭션에서 한다.
  *
  * 처음 정리 · 다시 정리(INITIAL · RETRY)만 저장물의 화면 상태를 바꾼다. 정리 완료(DONE)는 벡터를 저장할 때 바꾼다([EmbedJobHandler]).
+ *
+ * 외부 AI 로 보낼 수 없는 회원([AuthService.canSendToExternalAi])이면 수집 · 분석 없이 작업만 끝낸다. 저장물은 정리 중으로도,
+ * 정리 실패로도 바꾸지 않아 처음 정리면 정리 전(PENDING)에 남는다.
  */
 class AnalyzeJobHandler(
     private val itemRepository: SavedItemRepository,
     private val jobRepository: ProcessingJobRepository,
     private val fetcher: LinkContentFetcher,
     private val analyzer: ItemAnalyzer,
+    private val authService: AuthService,
     private val clock: Clock,
 ) : JobHandler {
     override val jobType = JobType.ANALYZE
 
     override fun onStart(job: ProcessingJob) {
-        if (job.changesScreenStatus()) {
-            itemRepository.updateProcessStatus(job.savedItemId, ProcessStatus.PROCESSING, null, clock.instant())
-        }
+        if (!job.changesScreenStatus()) return
+        val memberId = itemRepository.findById(job.savedItemId)?.memberId
+        if (memberId != null && !authService.canSendToExternalAi(memberId)) return
+        itemRepository.updateProcessStatus(job.savedItemId, ProcessStatus.PROCESSING, null, clock.instant())
     }
 
     override fun handle(job: ProcessingJob): JobResult {
         val item = itemRepository.findById(job.savedItemId)?.takeIf { it.deletedAt == null }
             ?: throw JobFailure(ERROR_ITEM_DELETED, retryable = false)
 
-        // TODO(동의 확인): AuthService.canSendToExternalAi(item.memberId) 가 false 면 수집 · 분석 없이 건너뛴다.
-        //  feat/79-ai-transfer-agreement 가 main 에 머지되면 붙인다. 멈춤 · 이어 가기는 이번 범위가 아니다.
+        if (!authService.canSendToExternalAi(item.memberId)) {
+            log.info("외부 AI 로 보낼 수 없는 회원이라 분석을 건너뛴다: jobId={}, savedItemId={}", job.id, item.id)
+            return JobResult.NOTHING
+        }
 
         val fetched = fetch(item)
         val analysis = analyze(job, item, fetched)
@@ -130,6 +139,8 @@ class AnalyzeJobHandler(
     }
 
     companion object {
+        private val log = LoggerFactory.getLogger(AnalyzeJobHandler::class.java)
+
         const val ERROR_ITEM_DELETED = "ITEM_DELETED"
         const val ERROR_VERSION_CONFLICT = "ITEM_VERSION_CONFLICT"
 

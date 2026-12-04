@@ -15,6 +15,7 @@ import com.depromeet.team1.core.member.Member
 import com.depromeet.team1.core.member.TermsAction
 import com.depromeet.team1.core.member.TermsAgreement
 import com.depromeet.team1.core.member.TermsType
+import com.depromeet.team1.core.member.authService
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import java.time.Duration
@@ -41,12 +42,16 @@ class ChatServiceTest {
         clock,
     )
     private val items = FakeSavedItemRepository()
-    private val itemService = itemService(
-        items = items,
-        embeddingClient = FakeEmbeddingClient(vectorOf = { floatArrayOf(1f, 0f) }),
-        clock = clock,
+    private val embeddingClient = FakeEmbeddingClient(vectorOf = { floatArrayOf(1f, 0f) })
+    private val itemService = itemService(items = items, embeddingClient = embeddingClient, clock = clock)
+    private val answerService = ChatAnswerService(
+        chatRepository,
+        messageRepository,
+        itemService,
+        answerer,
+        authService(memberRepository, clock),
+        clock,
     )
-    private val answerService = ChatAnswerService(chatRepository, messageRepository, itemService, answerer, clock)
     private var memberId = 0L
 
     @BeforeEach
@@ -386,6 +391,21 @@ class ChatServiceTest {
         answerService.generate(answer.id!!, answer.attempt)
 
         assertEquals(ChatMessageFailCode.ERROR, messageRepository.findById(answer.id!!)!!.failCode)
+    }
+
+    @Test
+    fun `답변을 만들 때 외부 AI 전송 동의를 철회했으면 질문 벡터 · 답변기 없이 ERROR 로 끝낸다`() {
+        searchable(10)
+        val answer = service.ask(memberId, "질문").answer.message
+        withdrawAiTransfer()
+
+        answerService.generate(answer.id!!, answer.attempt)
+
+        assertTrue(embeddingClient.requests.isEmpty())
+        assertTrue(answerer.requests.isEmpty())
+        val stored = messageRepository.findById(answer.id!!)!!
+        assertEquals(ChatMessageStatus.FAILED, stored.status)
+        assertEquals(ChatMessageFailCode.ERROR, stored.failCode)
     }
 
     @Test

@@ -15,6 +15,9 @@ import com.depromeet.team1.core.item.FakeSavedItemRepository
 import com.depromeet.team1.core.item.SavedItemEmbedding
 import com.depromeet.team1.core.item.itemService
 import com.depromeet.team1.core.item.savedItem
+import com.depromeet.team1.core.member.FakeMemberRepository
+import com.depromeet.team1.core.member.agreedMember
+import com.depromeet.team1.core.member.authService
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import java.time.Duration
@@ -54,6 +57,7 @@ class ExecutorChatAnswerRunnerTest {
             messageRepository,
             itemService(items = items, clock = clock),
             blockingAnswerer,
+            authService(FakeMemberRepository().apply { listOf(1L, 2L).forEach { save(agreedMember(id = it)) } }, clock),
             clock,
         ),
         concurrency = 1,

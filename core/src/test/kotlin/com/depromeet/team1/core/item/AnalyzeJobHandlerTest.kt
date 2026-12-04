@@ -9,6 +9,10 @@ import com.depromeet.team1.core.job.JobStatus
 import com.depromeet.team1.core.job.JobType
 import com.depromeet.team1.core.job.ProcessingJob
 import com.depromeet.team1.core.llm.LlmError
+import com.depromeet.team1.core.member.FakeMemberRepository
+import com.depromeet.team1.core.member.agreedMember
+import com.depromeet.team1.core.member.aiTransferWithdrawnMember
+import com.depromeet.team1.core.member.authService
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.time.Instant
@@ -23,7 +27,11 @@ class AnalyzeJobHandlerTest {
     private val jobs = FakeProcessingJobRepository()
     private val fetcher = FakeLinkContentFetcher()
     private val analyzer = FakeItemAnalyzer()
-    private val handler = AnalyzeJobHandler(items, jobs, fetcher, analyzer, clock)
+    private val members = FakeMemberRepository().apply {
+        save(agreedMember(id = MEMBER))
+        save(aiTransferWithdrawnMember(id = WITHDRAWN_MEMBER))
+    }
+    private val handler = AnalyzeJobHandler(items, jobs, fetcher, analyzer, authService(members, clock), clock)
 
     @Test
     fun `처음 정리를 시작하면 저장물이 정리 중이 된다`() {
@@ -41,6 +49,23 @@ class AnalyzeJobHandlerTest {
         handler.onStart(jobFor(item, JobReason.CATEGORY_CHANGED))
 
         assertEquals(ProcessStatus.DONE, items.findById(item.id!!)!!.processStatus)
+    }
+
+    @Test
+    fun `외부 AI 전송 동의를 철회한 회원이면 수집 · 분석 없이 건너뛰고 정리 전에 그대로 둔다`() {
+        val item = pendingItem(memberId = WITHDRAWN_MEMBER)
+        val job = jobFor(item)
+        handler.onStart(job)
+
+        val nextJobId = handler.handle(job).save()
+
+        assertNull(nextJobId)
+        assertTrue(fetcher.requests.isEmpty())
+        assertTrue(analyzer.requests.isEmpty())
+        val saved = items.findById(item.id!!)!!
+        assertEquals(ProcessStatus.PENDING, saved.processStatus)
+        assertNull(saved.failCode)
+        assertNull(saved.category)
     }
 
     @Test
@@ -251,8 +276,15 @@ class AnalyzeJobHandlerTest {
         assertEquals(ProcessStatus.DONE, items.findById(item.id!!)!!.processStatus)
     }
 
-    private fun pendingItem(memo: String? = null): SavedItem = items.put(
-        savedItem(processStatus = ProcessStatus.PENDING, category = null, title = null, ogImageUrl = null, memo = memo),
+    private fun pendingItem(memo: String? = null, memberId: Long = MEMBER): SavedItem = items.put(
+        savedItem(
+            memberId = memberId,
+            processStatus = ProcessStatus.PENDING,
+            category = null,
+            title = null,
+            ogImageUrl = null,
+            memo = memo,
+        ),
     )
 
     private fun jobFor(item: SavedItem, reason: JobReason = JobReason.INITIAL): ProcessingJob =
@@ -269,4 +301,10 @@ class AnalyzeJobHandlerTest {
         categoryData = null,
         promptVersion = null,
     )
+
+    companion object {
+        /** 저장물 픽스처의 기본 회원. 모든 약관에 동의했다. */
+        private const val MEMBER = 1L
+        private const val WITHDRAWN_MEMBER = 2L
+    }
 }

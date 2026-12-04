@@ -251,6 +251,31 @@ class EmbedJobHandlerTest {
     }
 
     @Test
+    fun `다시 정리 중에 메모 벡터 작업이 먼저 끝나도 정리 완료로 바꾸지 않는다`() {
+        // 메모를 바꾼 직후 다시 정리를 눌러 저장물이 정리 중이다. 정리 완료는 다시 정리의 벡터 작업이 정한다.
+        val item = analyzedItem(summary = "요약", memo = "메모")
+
+        handler.handle(jobFor(item, JobReason.MEMO_CHANGED)).save()
+
+        assertTrue(items.findEmbedding(item.id!!) != null)
+        assertEquals(ProcessStatus.PROCESSING, items.findById(item.id)!!.processStatus)
+    }
+
+    @Test
+    fun `다시 정리 중에 메모 벡터 작업이 실패해도 정리 실패로 바꾸지 않는다`() {
+        val item = analyzedItem(summary = "요약", memo = "메모")
+
+        handler.onFailed(
+            jobFor(item, JobReason.MEMO_CHANGED),
+            JobFailure(LlmError.LLM_UNAVAILABLE.name, retryable = true),
+        )
+
+        val saved = items.findById(item.id!!)!!
+        assertEquals(ProcessStatus.PROCESSING, saved.processStatus)
+        assertNull(saved.failCode)
+    }
+
+    @Test
     fun `정리가 끝난 저장물의 벡터 만들기가 실패해도 화면 상태는 그대로다`() {
         val item = items.put(savedItem(processStatus = ProcessStatus.DONE, summary = "요약"))
 

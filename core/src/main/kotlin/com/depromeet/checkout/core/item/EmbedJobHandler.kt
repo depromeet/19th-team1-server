@@ -3,6 +3,7 @@ package com.depromeet.checkout.core.item
 import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.job.JobFailure
 import com.depromeet.checkout.core.job.JobHandler
+import com.depromeet.checkout.core.job.JobReason
 import com.depromeet.checkout.core.job.JobResult
 import com.depromeet.checkout.core.job.JobType
 import com.depromeet.checkout.core.job.ProcessingJob
@@ -19,8 +20,9 @@ import java.time.Clock
  * EMBED 작업: 실행할 때의 저장물로 검색 벡터를 만들어 저장한다. 벡터는 제목 + 요약 + 주제어 + 메모로 만들고,
  * 요약도 메모도 없으면 만들지 않는다.
  *
- * 처음 정리(정리 중인 저장물)는 벡터를 저장하는 트랜잭션에서 정리 완료가 된다. 벡터를 만들 재료가 없으면 벡터 없이 완료가 된다.
- * 정리가 끝난 저장물(메모 변경 등)의 화면 상태는 바꾸지 않는다.
+ * 처음 정리 · 다시 정리(INITIAL · RETRY)의 벡터 작업은 정리 중인 저장물을 벡터를 저장하는 트랜잭션에서 정리 완료로 바꾼다.
+ * 벡터를 만들 재료가 없으면 벡터 없이 완료가 된다. 메모 변경 · 재분류의 벡터 작업은 화면 상태를 바꾸지 않는다. 저장물이 다른 작업(다시 정리)으로
+ * 정리 중이어도 그 작업이 정리 완료 · 실패를 정한다.
  *
  * 외부 AI 로 보낼 수 없는 회원([MemberConsentService.canSendToExternalAi])이면 임베딩 호출 없이 작업만 끝낸다. 처음 정리 중이던 저장물은
  * 정리 전(PENDING)으로 되돌리고, 그사이 다시 동의했으면 처음 정리 작업을 다시 넣는다([pauseForExternalAiWithdrawal]).
@@ -52,18 +54,18 @@ class EmbedJobHandler(
             val current = itemRepository.findById(item.id)?.takeIf { it.deletedAt == null }
                 ?: throw JobFailure(ERROR_ITEM_DELETED, retryable = false)
             embedding?.let { itemRepository.saveEmbedding(it) }
-            if (current.processStatus == ProcessStatus.PROCESSING) {
+            if (job.isFirstProcessing() && current.processStatus == ProcessStatus.PROCESSING) {
                 itemRepository.updateProcessStatus(item.id, ProcessStatus.DONE, null, now)
             }
             null
         }
     }
 
-    /** 처음 정리 중에 벡터를 끝내 만들지 못하면 정리 실패로 끝낸다. 그대로 두면 정리 중에서 멈추기 때문이다. */
+    /** 처음 정리 · 다시 정리의 벡터를 끝내 만들지 못하면 정리 실패로 끝낸다. 그대로 두면 정리 중에서 멈추기 때문이다. */
     override fun onFailed(job: ProcessingJob, failure: JobFailure) {
         if (failure.errorCode == ERROR_ITEM_DELETED) return
         val item = itemRepository.findById(job.savedItemId) ?: return
-        if (item.processStatus != ProcessStatus.PROCESSING) return
+        if (!job.isFirstProcessing() || item.processStatus != ProcessStatus.PROCESSING) return
         val reason = if (failure.errorCode == LlmError.LLM_LIMIT_EXCEEDED.name) {
             ItemFailReason.DAILY_LIMIT
         } else {
@@ -92,6 +94,8 @@ class EmbedJobHandler(
             createdAt = clock.instant(),
         )
     }
+
+    private fun ProcessingJob.isFirstProcessing() = reason == JobReason.INITIAL || reason == JobReason.RETRY
 
     companion object {
         private val log = LoggerFactory.getLogger(EmbedJobHandler::class.java)

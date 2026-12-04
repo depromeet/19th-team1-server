@@ -48,6 +48,11 @@ class AnalyzeJobHandler(
             log.info("외부 AI 로 보낼 수 없는 회원이라 분석을 건너뛴다: jobId={}, savedItemId={}", job.id, item.id)
             return pauseIfWithdrawn(job)
         }
+        // 시작할 때 철회 상태라 정리 중으로 바꾸지 않았는데 그사이 다시 동의했으면 여기서 맞춘다.
+        // 정리 완료는 이어지는 벡터 작업이 정리 중인 저장물에만 하고, 다시 동의할 때의 이어 가기는 이 작업이 실행 중이라 넣지 못한다.
+        if (job.changesScreenStatus() && item.processStatus != ProcessStatus.PROCESSING) {
+            itemRepository.updateProcessStatus(item.id!!, ProcessStatus.PROCESSING, null, clock.instant())
+        }
 
         val fetched = fetch(item)
         val analysis = analyze(job, item, fetched)

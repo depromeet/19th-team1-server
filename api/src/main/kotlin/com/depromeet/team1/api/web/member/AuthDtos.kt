@@ -1,7 +1,10 @@
 package com.depromeet.team1.api.web.member
 
+import com.depromeet.team1.core.member.AuthProvider
 import com.depromeet.team1.core.member.IssuedTokens
 import com.depromeet.team1.core.member.LoginResult
+import com.depromeet.team1.core.member.MyInfo
+import com.depromeet.team1.core.member.TermsAgreementStatus
 import com.depromeet.team1.core.member.TermsType
 import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.constraints.NotBlank
@@ -74,3 +77,60 @@ data class TermsAgreementRequest(
     @NotEmpty
     val termsTypes: Set<TermsType>,
 )
+
+data class MyInfoResponse(
+    val memberId: Long,
+    @Schema(description = "카카오 닉네임")
+    val nickname: String,
+    @Schema(description = "로그인 방식. 지금은 KAKAO")
+    val loginProvider: AuthProvider,
+    @Schema(description = "가린 카카오 이메일(@ 앞 두 글자만 남김). 카카오 이메일이 없으면 null", example = "hy****@kakao.com")
+    val email: String?,
+    @Schema(description = "가입 시각")
+    val joinedAt: Instant,
+    @Schema(description = "로그인 응답과 같은 뜻. 참이면 약관 동의 화면을 띄운다. 외부 AI 전송 동의를 철회한 것만으로는 참이 되지 않는다")
+    val termsAgreementRequired: Boolean,
+    @Schema(description = "외부 AI 전송 동의 상태. 거짓이면 외부 AI 로 보내는 동작(저장, 채팅 질문 등)이 403 이다. termsAgreementRequired 와 별개다")
+    val aiTransferAgreed: Boolean,
+) {
+    companion object {
+        fun from(info: MyInfo) = MyInfoResponse(
+            memberId = info.memberId,
+            nickname = info.nickname,
+            loginProvider = info.loginProvider,
+            email = info.email,
+            joinedAt = info.joinedAt,
+            termsAgreementRequired = info.termsAgreementRequired,
+            aiTransferAgreed = info.aiTransferAgreed,
+        )
+    }
+}
+
+data class TermsAgreementStatusesResponse(val agreements: List<TermsAgreementStatusResponse>) {
+    companion object {
+        fun from(statuses: List<TermsAgreementStatus>) =
+            TermsAgreementStatusesResponse(statuses.map(TermsAgreementStatusResponse::from))
+    }
+}
+
+data class TermsAgreementStatusResponse(
+    val type: TermsType,
+    @Schema(description = "가입할 때 필수로 받는 약관인지")
+    val required: Boolean,
+    @Schema(description = "지금 받는 약관 버전")
+    val version: String,
+    @Schema(description = "지금 버전에 동의한 상태인지. 외부 AI 전송 동의는 철회하지 않았으면 참이다")
+    val agreed: Boolean,
+    @Schema(description = "지금 버전에 마지막으로 동의한 시각. 동의 기록이 없으면 null")
+    val agreedAt: Instant?,
+) {
+    companion object {
+        fun from(status: TermsAgreementStatus) = TermsAgreementStatusResponse(
+            type = status.type,
+            required = status.required,
+            version = status.version,
+            agreed = status.agreed,
+            agreedAt = status.agreedAt,
+        )
+    }
+}

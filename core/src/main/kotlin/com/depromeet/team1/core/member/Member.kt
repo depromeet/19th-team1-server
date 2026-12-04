@@ -35,6 +35,45 @@ data class Member(
     /** 지금 버전에 아직 동의하지 않은 필수 약관. */
     fun missingRequiredTerms(): Set<TermsType> = TermsType.entries.filter { it.required }.toSet() - agreedCurrentTerms()
 
+    /**
+     * 외부 AI(LLM)로 회원의 정보를 보내도 되는지. 활성 회원이고, 필수 약관에 모두 동의했고, 외부 AI 전송 동의를 철회하지 않았어야 한다.
+     * 외부 AI 로 보내는 API 와 워커가 같은 기준으로 쓴다.
+     */
+    fun canSendToExternalAi(): Boolean =
+        status == MemberStatus.ACTIVE && missingRequiredTerms().isEmpty() && !aiTransferWithdrawn()
+
+    /**
+     * [type] 을 철회할 때 이력에 더할 기록. 이미 철회한 상태면 null 이다. 동의 기록이 없어도 철회 기록을 남긴다.
+     * 철회할 수 없는 종류면 실패한다. 서비스가 먼저 걸러 400 으로 거절한다.
+     */
+    fun newTermsWithdrawal(type: TermsType, now: Instant): TermsAgreement? {
+        require(type.withdrawable) { "철회할 수 없는 약관이다: $type" }
+        if (termsAgreements.lastOrNull { it.type == type }?.action == TermsAction.WITHDRAWN) return null
+        return TermsAgreement(type, type.currentVersion, TermsAction.WITHDRAWN, now)
+    }
+
+    /**
+     * 약관 종류마다 동의 상태. 동의 여부는 지금 버전의 마지막 기록이 동의인지다.
+     * 외부 AI 전송 동의만 기록이 없으면 동의한 상태로 본다([canSendToExternalAi] 와 같다). 이때 동의 시각은 없다.
+     */
+    fun termsAgreementStatuses(): List<TermsAgreementStatus> {
+        val agreed = agreedCurrentTerms()
+        return TermsType.entries.map { type ->
+            val current = termsAgreements.filter { it.type == type && it.version == type.currentVersion }
+            TermsAgreementStatus(
+                type = type,
+                required = type.required,
+                version = type.currentVersion,
+                agreed = if (type == TermsType.AI_TRANSFER) !aiTransferWithdrawn() else type in agreed,
+                agreedAt = current.lastOrNull { it.action == TermsAction.AGREED }?.at,
+            )
+        }
+    }
+
+    /** 외부 AI 전송 동의의 마지막 기록이 철회인지. 버전과 관계없이 마지막 기록을 본다. */
+    private fun aiTransferWithdrawn(): Boolean =
+        termsAgreements.lastOrNull { it.type == TermsType.AI_TRANSFER }?.action == TermsAction.WITHDRAWN
+
     /** [types] 의 지금 버전에 동의할 때 이력에 더할 기록. 이미 동의한 상태인 종류는 빼고, 더할 것이 없으면 빈 목록이다. */
     fun newTermsAgreements(types: Set<TermsType>, now: Instant): List<TermsAgreement> =
         (types - agreedCurrentTerms()).map { TermsAgreement(it, it.currentVersion, TermsAction.AGREED, now) }

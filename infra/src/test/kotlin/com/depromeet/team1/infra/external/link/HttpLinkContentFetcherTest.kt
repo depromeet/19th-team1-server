@@ -171,6 +171,7 @@ class HttpLinkContentFetcherTest {
         assertEquals(CollectLevel.LINK_MEMO, result.collectLevel)
         assertEquals(url, result.finalUrl)
         assertEquals(FetchMiss.NOT_REQUESTED, result.miss)
+        assertEquals("무신사", result.title)
     }
 
     @Test
@@ -391,22 +392,25 @@ class HttpLinkContentFetcherTest {
 
     @Test
     fun `네이버 블로그 글 주소가 아니면 모바일 주소로 바꾸지 않는다`() {
+        // 최종 주소는 요청한 주소다. ASCII 밖의 글자(전각 숫자)는 퍼센트 인코딩해 요청하므로 인코딩된 형태가 된다.
         val paths = listOf(
-            "section.blog.naver.com/ThemePost/123",
-            "blog.naver.com/someone/category",
-            "blog.naver.com/Other.naver?blogId=someone&logNo=223000000000",
-            "blog.naver.com/someone?logNo=223000000000",
-            "blog.naver.com/PostView.naver?blogId=a/b&logNo=223000000000",
-            "blog.naver.com/someone/２２３",
+            "section.blog.naver.com/ThemePost/123" to "section.blog.naver.com/ThemePost/123",
+            "blog.naver.com/someone/category" to "blog.naver.com/someone/category",
+            "blog.naver.com/Other.naver?blogId=someone&logNo=223000000000" to
+                "blog.naver.com/Other.naver?blogId=someone&logNo=223000000000",
+            "blog.naver.com/someone?logNo=223000000000" to "blog.naver.com/someone?logNo=223000000000",
+            "blog.naver.com/PostView.naver?blogId=a/b&logNo=223000000000" to
+                "blog.naver.com/PostView.naver?blogId=a/b&logNo=223000000000",
+            "blog.naver.com/someone/２２３" to "blog.naver.com/someone/%EF%BC%92%EF%BC%92%EF%BC%93",
         )
 
-        for (path in paths) {
+        for ((path, requestedPath) in paths) {
             web.enqueue(html(200, ARTICLE_HTML))
             val result = fetcher.fetch(localUrl(path))
 
             val requested = assertNotNull(takePageRequest(), path).url
             assertEquals(path.substringBefore('/'), requested.host, path)
-            assertEquals(localUrl(path), result.finalUrl, path)
+            assertEquals(localUrl(requestedPath), result.finalUrl, path)
         }
     }
 
@@ -772,6 +776,62 @@ class HttpLinkContentFetcherTest {
     }
 
     @Test
+    fun `웹 페이지의 도메인이 없으면 페이지를 요청하지 않고 '없는 링크' 예외를 던진다`() {
+        val dns = FakeDnsResolver().apply { registerUnknown("nowhere.example") }
+        val fetcher = fetcherWith(dns)
+
+        val error = assertFailsWith<AppException> { fetcher.fetch(localUrl("nowhere.example/post")) }
+
+        assertEquals(LinkError.LINK_NOT_FOUND, error.errorCode)
+        assertEquals(0, pages.pageRequests)
+    }
+
+    @Test
+    fun `넘어간 페이지의 도메인이 없으면 '없는 링크' 예외를 던진다`() {
+        val dns = FakeDnsResolver().apply { registerUnknown("nowhere.example") }
+        val fetcher = fetcherWith(dns)
+        web.enqueue(redirect(localUrl("nowhere.example/post")))
+
+        val error = assertFailsWith<AppException> { fetcher.fetch(localUrl("bit.ly/3abcXYZ")) }
+
+        assertEquals(LinkError.LINK_NOT_FOUND, error.errorCode)
+    }
+
+    @Test
+    fun `robots_txt가 없는 도메인으로 넘기면 따라가지 않고 robots_txt가 없는 것으로 본다`() {
+        val dns = FakeDnsResolver().apply { registerUnknown("nowhere.example") }
+        val fetcher = fetcherWith(dns)
+        pages.robotsByHost["myblog.example"] = redirect(localUrl("nowhere.example/robots.txt"))
+        web.enqueue(html(200, ARTICLE_HTML))
+
+        val result = fetcher.fetch(localUrl("myblog.example/post"))
+
+        assertNull(result.miss)
+        assertEquals(1, pages.pageRequests)
+    }
+
+    @Test
+    fun `oEmbed 호스트를 찾지 못하면 링크 탓이 아니라 '받을 수 없음' 예외를 던진다`() {
+        // .invalid 는 해석되지 않도록 예약된 최상위 도메인이다 (RFC 6761).
+        val fetcher = HttpLinkContentFetcher(
+            LinkFetchProperties(youtubeOembedUrl = "http://oembed.invalid/oembed", userAgent = TEST_USER_AGENT),
+            dnsResolver = FakeDnsResolver(),
+            allowLocalServer = true,
+        )
+
+        val error = assertFailsWith<AppException> { fetcher.fetch("https://www.youtube.com/watch?v=abc123def45") }
+
+        assertEquals(LinkError.LINK_UNAVAILABLE, error.errorCode)
+    }
+
+    private fun fetcherWith(dns: FakeDnsResolver) = HttpLinkContentFetcher(
+        LinkFetchProperties(youtubeOembedUrl = youtube.url("/oembed").toString(), userAgent = TEST_USER_AGENT),
+        dnsResolver = dns,
+        allowLocalServer = true,
+        clock = clock,
+    )
+
+    @Test
     fun `서버가 503과 Retry-After를 줘도 다시 요청하지 않는다`() {
         web.enqueue(MockResponse.Builder().code(503).addHeader("Retry-After", "1").build())
         web.enqueue(html(200, ARTICLE_HTML))
@@ -1049,6 +1109,23 @@ class HttpLinkContentFetcherTest {
     }
 
     @Test
+    fun `붙여 넣은 주소에 인코딩하지 않은 한글이 있으면 UTF-8 퍼센트 인코딩으로 요청한다`() {
+        // velog 처럼 글 주소에 한글 제목이 들어가는 사이트를 사용자가 한글이 보이는 형태로 붙여 넣는 경우다.
+        web.enqueue(html(200, ARTICLE_HTML))
+
+        val result = fetcher.fetch(localUrl("myblog.example/@someone/바뀐-서비스"))
+
+        assertNull(result.miss)
+        assertNotNull(web.takeRequest(1, TimeUnit.SECONDS))
+        val page = assertNotNull(web.takeRequest(1, TimeUnit.SECONDS))
+        assertEquals("/@someone/%EB%B0%94%EB%80%90-%EC%84%9C%EB%B9%84%EC%8A%A4", page.url.encodedPath)
+        assertEquals(
+            localUrl("myblog.example/@someone/%EB%B0%94%EB%80%90-%EC%84%9C%EB%B9%84%EC%8A%A4"),
+            result.finalUrl,
+        )
+    }
+
+    @Test
     fun `넘길 주소에 인코딩하지 않은 한글이 있으면 UTF-8로 읽어 따라간다`() {
         // 일부 서버는 Location 에 한글을 UTF-8 바이트 그대로 싣는다. 브라우저는 이를 UTF-8 로 읽어 따라간다.
         web.enqueue(MockResponse.Builder().code(301).addHeaderLenient("Location", "/태그/글").build())
@@ -1096,6 +1173,26 @@ class HttpLinkContentFetcherTest {
         assertEquals(FetchMiss.NOT_REQUESTED, result.miss)
         assertEquals(localUrl("www.instagram.com/p/abc"), result.finalUrl)
         assertEquals(1, pages.pageRequests)
+    }
+
+    @Test
+    fun `단축 주소가 지원하지 않는 링크로 넘기면 넘어간 곳의 사이트 이름을 제목으로 준다`() {
+        web.enqueue(redirect(localUrl("www.coupang.com/vp/products/1")))
+
+        val result = fetcher.fetch(localUrl("bit.ly/3abcXYZ"))
+
+        assertEquals(FetchMiss.NOT_REQUESTED, result.miss)
+        assertEquals("쿠팡", result.title)
+    }
+
+    @Test
+    fun `링크만 남는 인스타그램 · 유튜브 채널은 제목을 주지 않는다`() {
+        for (url in listOf("https://www.instagram.com/p/abc", "https://www.youtube.com/@someone")) {
+            val result = fetcher.fetch(url)
+
+            assertEquals(FetchMiss.NOT_REQUESTED, result.miss, url)
+            assertNull(result.title, url)
+        }
     }
 
     @Test

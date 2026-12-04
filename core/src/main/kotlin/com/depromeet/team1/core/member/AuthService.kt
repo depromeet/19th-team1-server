@@ -1,6 +1,7 @@
 package com.depromeet.team1.core.member
 
 import com.depromeet.team1.core.common.error.AppException
+import com.depromeet.team1.core.common.error.CommonError
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.security.MessageDigest
@@ -64,6 +65,62 @@ class AuthService(
         if (agreements.isNotEmpty()) memberRepository.appendTermsAgreements(memberId, agreements, now)
     }
 
+    /** 내 정보(A-5). 로그인 방식은 연결을 끊지 않은 로그인 수단의 제공자다. */
+    fun myInfo(memberId: Long): MyInfo {
+        val member = findMember(memberId)
+        val credentials = memberRepository.findCredentials(memberId)
+        val credential = checkNotNull(
+            credentials.firstOrNull { it.revokedAt == null } ?: credentials.maxByOrNull { it.createdAt },
+        ) {
+            "회원의 로그인 수단이 없다 memberId=$memberId"
+        }
+        return MyInfo(
+            memberId = memberId,
+            nickname = member.nickname,
+            loginProvider = credential.provider,
+            email = member.email?.let(MyInfo::maskEmail),
+            joinedAt = member.createdAt,
+            termsAgreementRequired = member.missingRequiredTerms().isNotEmpty(),
+            aiTransferAgreed = member.canSendToExternalAi(),
+        )
+    }
+
+    /** 약관 동의 상태(A-6). */
+    fun termsAgreementStatuses(memberId: Long): List<TermsAgreementStatus> =
+        findMember(memberId).termsAgreementStatuses()
+
+    /**
+     * 약관 동의를 철회한다(A-7). 철회할 수 있는 것은 외부 AI 전송 동의뿐이고, 다른 종류는 400 으로 거절한다.
+     * 이미 철회한 상태면 기록하지 않는다. 다시 동의는 [agreeToTerms] 로 받는다.
+     */
+    fun withdrawTerms(memberId: Long, type: TermsType) {
+        if (!type.withdrawable) {
+            throw AppException(CommonError.INVALID_INPUT, "철회할 수 없는 약관 memberId=$memberId type=$type")
+        }
+        val now = clock.instant()
+        val withdrawal = findMember(memberId).newTermsWithdrawal(type, now) ?: return
+        memberRepository.appendTermsAgreements(memberId, listOf(withdrawal), now)
+    }
+
+    /**
+     * 외부 AI 로 보내는 API 가 처음에 부르는 검사. 보낼 수 없는 회원이면 403 [AuthError.AUTH_TERMS_AGREEMENT_REQUIRED] 로 거절한다.
+     * 기준은 [Member.canSendToExternalAi] 다. 회원이 없으면(토큰은 유효하나 행이 없음) 로그인이 필요하다고 거절한다.
+     */
+    fun requireExternalAiAllowed(memberId: Long) {
+        val member = memberRepository.findById(memberId)
+            ?: throw AppException(AuthError.AUTH_UNAUTHORIZED, "memberId=$memberId")
+        if (!member.canSendToExternalAi()) {
+            throw AppException(
+                AuthError.AUTH_TERMS_AGREEMENT_REQUIRED,
+                "외부 AI 로 보낼 수 없는 회원 memberId=$memberId missing=${member.missingRequiredTerms()}",
+            )
+        }
+    }
+
+    /** 워커가 외부 AI 를 부르기 전에 확인한다. 회원이 없으면 거짓이다. 기준은 [Member.canSendToExternalAi] 다. */
+    fun canSendToExternalAi(memberId: Long): Boolean =
+        memberRepository.findById(memberId)?.canSendToExternalAi() ?: false
+
     /**
      * 리프레시 토큰으로 새 토큰 쌍을 발급하고 쓴 토큰은 폐기한다(로테이션, revoked_at 기록). 새 토큰은 쓴 토큰의 묶음([RefreshToken.familyId])을 물려받는다.
      * 로테이션으로 폐기된 토큰이 다시 오면, 폐기된 지 유예 시간([AuthSettings.refreshTokenReuseGrace]) 안이면
@@ -110,6 +167,10 @@ class AuthService(
         rejectIfExpired(stored, now)
         return issueTokens(stored.memberId, stored.familyId, now)
     }
+
+    /** 토큰은 유효하나 회원 행이 없으면 로그인이 필요하다고 거절한다. */
+    private fun findMember(memberId: Long): Member = memberRepository.findById(memberId)
+        ?: throw AppException(AuthError.AUTH_UNAUTHORIZED, "회원이 없다 memberId=$memberId")
 
     /** 탈퇴 처리에서 토큰을 지우지 못했더라도 탈퇴한 회원에게 토큰을 주지 않는다. */
     private fun rejectIfWithdrawn(memberId: Long) {

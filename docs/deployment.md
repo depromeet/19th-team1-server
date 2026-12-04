@@ -61,7 +61,7 @@ CI가 `develop`·`main` 푸시에서 이미지를 만들어 GHCR에 올린다. �
 | --- | --- | --- |
 | `SPRING_PROFILES_ACTIVE` | 앱, 서버 | `dev` 또는 `prod`. 비우면 `local` |
 | `APP_IMAGE_TAG` | 서버 Compose | `app` 서비스의 이미지 태그. 개발 서버는 `develop`. 되돌릴 때는 이력 태그(3절) |
-| `SITE_ADDRESS` | 서버 Compose | Caddy가 받는 호스트 이름. 이 이름으로 HTTPS 인증서를 받는다. 개발 서버는 고정 IP의 임시 sslip.io 주소(실제 값은 팀 디스코드에 공유) |
+| `SITE_ADDRESS` | 서버 Compose | Caddy가 받는 호스트 이름. 이 이름으로 HTTPS 인증서를 받는다. 개발 서버는 `dev-api.check-out.dev`. 12/7까지는 고정 IP의 임시 sslip.io 주소(실제 값은 팀 디스코드에 공유)도 쉼표로 함께 적어 받고, 이후 뺀다 |
 | `DB_URL` | 앱, 로컬 | JDBC URL (예: `jdbc:postgresql://localhost:5432/DB이름`). 서버는 Compose가 `DB_NAME`으로 만들어 넘기므로 `.env`에 두지 않는다 |
 | `DB_USERNAME`, `DB_PASSWORD` | 앱, Compose | DB 계정. PostgreSQL 컨테이너가 처음 뜰 때 이 계정을 만든다 |
 | `DB_NAME` | Compose | PostgreSQL 컨테이너가 처음 뜰 때 만들 DB. 서버 Compose는 `DB_URL`도 이 이름으로 만든다 |
@@ -131,7 +131,7 @@ CI가 `develop`·`main` 푸시에서 이미지를 만들어 GHCR에 올린다. �
 | 항목 | 개발 |
 | --- | --- |
 | 서버 | Lightsail `team1-dev`, Ubuntu 24.04, 2GB 메모리·2 vCPU·60GB |
-| 고정 IP·주소 | Lightsail 고정 IP · 임시 sslip.io 주소 (실제 값은 팀 디스코드에 공유). 도메인을 정하기 전 임시 주소다 |
+| 고정 IP·주소 | Lightsail 고정 IP (실제 값은 팀 디스코드에 공유) · `dev-api.check-out.dev`. Porkbun DNS의 A 레코드가 고정 IP를 가리킨다. 12/7까지는 임시 sslip.io 주소도 받는다 |
 | 방화벽 | 22, 80, 443 (IPv4·IPv6) |
 | 이미지 태그 (`APP_IMAGE_TAG`) | `develop`. `develop` 이미지가 생기기 전에는 `main` |
 | 프로필 (`SPRING_PROFILES_ACTIVE`) | `dev` |
@@ -182,13 +182,13 @@ CI가 `develop`·`main` 푸시에서 이미지를 만들어 GHCR에 올린다. �
 ```bash
 cd /srv/team1
 docker compose up -d
-curl -fsS https://<SITE_ADDRESS>/actuator/health   # 200, {"status":"UP"}. 인증서는 Caddy가 처음 뜰 때 받는다
+curl -fsS https://<호스트>/actuator/health        # SITE_ADDRESS의 호스트 하나. 200, {"status":"UP"}. 인증서는 Caddy가 처음 뜰 때 받는다
 docker stats --no-stream                            # 메모리 확인
 ```
 
 - 새 이미지 배포는 3절 명령(`docker compose pull app && docker compose up -d --no-deps app`)을 `/srv/team1`에서 실행한다. `develop` 푸시에서는 CI가 실행한다(아래 "자동 배포").
 - 되돌리기는 `.env`의 `APP_IMAGE_TAG`를 이력 태그(3절)로 바꾸고 같은 명령을 실행한다. 되돌린 뒤에는 원래 태그(`develop`·`main`)로 돌려놓아야 다음 배포가 최신 이미지를 받는다.
-- `.env`를 고친 뒤에는 `docker compose up -d --force-recreate app`으로 앱을 다시 만든다. `docker compose restart`는 `.env`를 다시 읽지 않는다.
+- `.env`를 고친 뒤에는 그 값을 쓰는 컨테이너를 다시 만든다. 앱 설정은 `docker compose up -d --force-recreate app`, `SITE_ADDRESS`는 `docker compose up -d --force-recreate caddy`다. 인증서는 볼륨에 남아 Caddy를 다시 만들어도 이미 받은 호스트는 다시 받지 않는다. `docker compose restart`는 `.env`를 다시 읽지 않는다.
 - `docker compose down`은 쓰지 않는다. 모든 컨테이너를 멈추고 지워 DB와 HTTPS까지 끊기고, `-v`를 붙이면 인증서 볼륨이 지워져 인증서를 다시 받아야 한다.
 
 ### 자동 배포
@@ -206,7 +206,7 @@ docker stats --no-stream                            # 메모리 확인
 | Secret | `DEPLOY_SSH_KEY` | 배포 전용 SSH 개인키. 공개키는 서버 `deploy` 사용자에 등록한다 |
 | Variable | `DEPLOY_HOST`, `DEPLOY_USER` | 서버 고정 IP, `deploy` |
 | Variable | `DEPLOY_KNOWN_HOSTS` | 서버 호스트 키 한 줄(`ssh-keyscan -t ed25519 <고정 IP>`). 다른 키면 접속하지 않는다 |
-| Variable | `DEV_HEALTH_URL` | `https://<SITE_ADDRESS>/actuator/health` |
+| Variable | `DEV_HEALTH_URL` | `https://dev-api.check-out.dev/actuator/health` |
 
 ## 8. 로컬 실행
 

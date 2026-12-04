@@ -204,19 +204,26 @@ class HttpLinkContentFetcher(
      * 요청의 외부 오류를 내부 예외로 바꾼다. 호출 한도 초과(429)는 다른 오류와 구분한다.
      * 원인 예외는 붙이지 않는다. 원인의 메시지에 요청 주소가 들어 있어 에러 로그에 그대로 찍히기 때문이다.
      * 연결 직전에 막은 내부 주소([UnsafeAddressException])는 외부 오류가 아니라 받지 않기로 한 경우라 그대로 던져, 부른 쪽이 위험한 주소 누락으로 바꾼다.
+     * DNS 가 호스트를 찾지 못하면 [unknownHost] 를 던진다. 링크의 호스트(웹 페이지·robots.txt)는 없는 링크([LinkError.LINK_NOT_FOUND])로 보고,
+     * 우리가 정한 호스트(oEmbed)는 받을 수 없음으로 둔다. 없는 도메인과 DNS 서버의 잠깐 오류는 같은 예외라 구분하지 않는다.
      */
-    private fun <T> call(block: () -> T): T = try {
+    private fun <T> call(unknownHost: LinkError = LinkError.LINK_UNAVAILABLE, block: () -> T): T = try {
         block()
     } catch (e: RestClientResponseException) {
         throw AppException(e.statusCode.toLinkError() ?: LinkError.LINK_UNAVAILABLE, "status=${e.statusCode.value()}")
     } catch (e: RestClientException) {
-        if (e.cause is UnsafeAddressException) throw e
-        throw AppException(LinkError.LINK_UNAVAILABLE, e.javaClass.simpleName)
+        when (e.cause) {
+            // UnsafeAddressException 도 UnknownHostException 이라 먼저 본다.
+            is UnsafeAddressException -> throw e
+            is UnknownHostException -> throw AppException(unknownHost, "UnknownHostException")
+            else -> throw AppException(LinkError.LINK_UNAVAILABLE, e.javaClass.simpleName)
+        }
     }
 
     private fun fetchWebPage(url: String, platform: Platform, requestedBefore: List<String>): FetchedLink {
         // 요청에는 문자열이 아니라 주소 객체를 넘긴다. 문자열을 넘기면 다시 해석돼 검사한 것과 다른 주소가 될 수 있다.
-        val uri = URI.create(url)
+        // 사용자가 붙여 넣은 주소의 한글은 브라우저처럼 UTF-8 퍼센트 인코딩으로 바꾼다. 그대로 두면 Apache 가 `?` 로 깨뜨려 보낸다.
+        val uri = URI.create(percentEncodeForUri(url))
         return try {
             if (!robotsRules(uri).isAllowed(url)) return missed(url, platform, FetchMiss.ROBOTS_DISALLOWED)
             fetchHtml(uri, platform, requestedBefore)
@@ -264,7 +271,7 @@ class HttpLinkContentFetcher(
      * 그보다 많이 넘기거나 받을 수 없는 주소로 넘기면 robots.txt 가 없는 것(모두 허용)으로 본다.
      */
     private fun fetchRobotsRules(robotsUrl: URI, redirectsLeft: Int = MAX_REDIRECTS): BaseRobotRules {
-        val outcome = call {
+        val outcome = call(unknownHost = LinkError.LINK_NOT_FOUND) {
             webClient.get().uri(robotsUrl).exchange { _, response ->
                 val location = response.redirectLocation()
                 when {
@@ -299,6 +306,11 @@ class HttpLinkContentFetcher(
                     // 넘어간 호스트가 내부 IP 면 받을 수 없는 주소다. 페이지 주소는 안전하므로 페이지까지 막지 않는다.
                     if (e.cause !is UnsafeAddressException) throw e
                     ROBOTS_UNAVAILABLE
+                } catch (e: AppException) {
+                    // 넘어간 호스트가 없는 도메인이어도 받을 수 없는 주소다. 페이지의 호스트는 있으므로 페이지까지 없는 링크로 끝내지 않는다.
+                    // robots.txt 의 404·410 은 규칙(모두 허용)이 되므로 여기 오는 LINK_NOT_FOUND 는 없는 도메인뿐이다.
+                    if (e.errorCode != LinkError.LINK_NOT_FOUND) throw e
+                    ROBOTS_UNAVAILABLE
                 }
             }
             is RobotsRules -> outcome.rules
@@ -308,7 +320,7 @@ class HttpLinkContentFetcher(
     private fun fetchHtml(uri: URI, platform: Platform, requestedBefore: List<String>): FetchedLink {
         val url = uri.toString()
         // 응답 변환기를 거치지 않고 바이트로 받는다. 변환기는 Content-Type 의 모르는 charset 에서 예외를 던진다.
-        val outcome = call {
+        val outcome = call(unknownHost = LinkError.LINK_NOT_FOUND) {
             webClient.get().uri(uri).exchange { _, response ->
                 val location = response.redirectLocation()
                 when {
@@ -611,12 +623,15 @@ private val IPV6_EMBEDDING_IPV4 = listOf(
 /** 요청하면 안 되는 주소. 해석기가 던질 수 있는 [UnknownHostException] 으로 둔다. */
 private class UnsafeAddressException(host: String) : UnknownHostException("요청하지 않는 주소: $host")
 
-/** 요청하지 않은 링크의 결과. 수집 수준은 경로로 정하므로 LINK_MEMO 다. */
+/**
+ * 요청하지 않은 링크의 결과. 수집 수준은 경로로 정하므로 LINK_MEMO 다.
+ * 지원하지 않는 링크면 사이트 이름을 제목으로 준다. 단축 주소에서 넘어온 링크는 저장할 때 이름을 몰랐으므로 여기서 붙는다.
+ */
 private fun notRequested(url: String, platform: Platform) = FetchedLink(
     finalUrl = url,
     platform = platform,
     collectLevel = CollectLevel.LINK_MEMO,
-    title = null,
+    title = LinkSites.siteTitle(url),
     author = null,
     description = null,
     body = null,

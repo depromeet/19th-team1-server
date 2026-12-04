@@ -5,6 +5,7 @@ import java.time.Instant
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class MemberTest {
@@ -128,6 +129,64 @@ class MemberTest {
             .copy(termsAgreements = requiredAgreed(NOW), status = MemberStatus.WITHDRAWN, withdrawnAt = LATER)
 
         assertFalse(member.canSendToExternalAi())
+    }
+
+    @Test
+    fun `외부 AI 전송 동의를 철회하면 지금 버전의 철회 기록을 만든다`() {
+        val member = Member.create("나현", null, NOW).copy(termsAgreements = listOf(agreed(TermsType.AI_TRANSFER, NOW)))
+
+        assertEquals(withdrawn(TermsType.AI_TRANSFER, LATER), member.newTermsWithdrawal(TermsType.AI_TRANSFER, LATER))
+    }
+
+    @Test
+    fun `외부 AI 전송 동의 기록이 없는 회원이 철회해도 철회 기록을 만든다`() {
+        val member = Member.create("나현", null, NOW)
+
+        assertEquals(withdrawn(TermsType.AI_TRANSFER, LATER), member.newTermsWithdrawal(TermsType.AI_TRANSFER, LATER))
+    }
+
+    @Test
+    fun `이미 철회한 상태면 철회 기록을 다시 만들지 않는다`() {
+        val member = Member.create("나현", null, NOW)
+            .copy(termsAgreements = listOf(agreed(TermsType.AI_TRANSFER, NOW), withdrawn(TermsType.AI_TRANSFER, LATER)))
+
+        assertNull(member.newTermsWithdrawal(TermsType.AI_TRANSFER, LATER.plusSeconds(60)))
+    }
+
+    @Test
+    fun `철회할 수 없는 약관은 철회 기록을 만들 수 없다`() {
+        val member = Member.create("나현", null, NOW).copy(termsAgreements = requiredAgreed(NOW))
+
+        assertFailsWith<IllegalArgumentException> { member.newTermsWithdrawal(TermsType.SERVICE, LATER) }
+    }
+
+    @Test
+    fun `약관 동의 상태는 종류마다 지금 버전의 동의 여부와 마지막 동의 시각을 준다`() {
+        val member = Member.create("나현", null, NOW).copy(
+            termsAgreements = listOf(
+                agreed(TermsType.SERVICE, NOW),
+                agreed(TermsType.AI_TRANSFER, NOW),
+                withdrawn(TermsType.AI_TRANSFER, LATER),
+            ),
+        )
+
+        val statuses = member.termsAgreementStatuses().associateBy { it.type }
+
+        assertEquals(TermsAgreementStatus(TermsType.SERVICE, true, "1", true, NOW), statuses[TermsType.SERVICE])
+        assertEquals(TermsAgreementStatus(TermsType.PRIVACY, true, "1", false, null), statuses[TermsType.PRIVACY])
+        assertEquals(
+            TermsAgreementStatus(TermsType.AI_TRANSFER, false, "1", false, NOW),
+            statuses[TermsType.AI_TRANSFER],
+        )
+    }
+
+    @Test
+    fun `외부 AI 전송 동의 기록이 없으면 동의한 상태로 보고 동의 시각은 없다`() {
+        val member = Member.create("나현", null, NOW).copy(termsAgreements = requiredAgreed(NOW))
+
+        val status = member.termsAgreementStatuses().single { it.type == TermsType.AI_TRANSFER }
+
+        assertEquals(TermsAgreementStatus(TermsType.AI_TRANSFER, false, "1", true, null), status)
     }
 
     private fun requiredAgreed(at: Instant) = TermsType.entries.filter { it.required }.map { agreed(it, at) }

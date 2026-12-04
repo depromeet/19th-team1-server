@@ -1,5 +1,7 @@
 package com.depromeet.team1.core.llm
 
+import java.time.Duration
+
 /**
  * LLM 텍스트 생성. 벤더마다 구현을 두고, 벤더를 넘기는 처리까지 감싼 구현 하나만 빈으로 띄운다(`docs/architecture.md` 경계 인터페이스).
  *
@@ -14,10 +16,14 @@ interface LlmClient {
     fun generate(request: LlmRequest): LlmResponse
 }
 
-/** [systemInstruction] 은 모델에 주는 지시문, [prompt] 는 사용자 차례의 입력이다. 둘 다 로그에 남기지 않는다. */
-data class LlmRequest(val systemInstruction: String?, val prompt: String) {
+/**
+ * [systemInstruction] 은 모델에 주는 지시문, [prompt] 는 사용자 차례의 입력이다. 둘 다 로그에 남기지 않는다.
+ * [timeout] 을 주면 구현의 기본 응답 타임아웃 대신 쓴다(채팅 답변은 30초 실패 기준보다 짧게 둔다).
+ */
+data class LlmRequest(val systemInstruction: String?, val prompt: String, val timeout: Duration? = null) {
     init {
         require(prompt.isNotBlank()) { "프롬프트는 비어 있을 수 없다" }
+        require(timeout == null || (!timeout.isNegative && !timeout.isZero)) { "타임아웃은 0 보다 길다" }
     }
 }
 

@@ -15,6 +15,8 @@ import org.springframework.web.client.RestClient
 import org.springframework.web.client.RestClientException
 import org.springframework.web.client.RestClientResponseException
 import java.net.http.HttpClient
+import java.time.Duration
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Gemini API(generateContent) 텍스트 생성. Gemini 응답 DTO 는 이 파일 밖으로 내보내지 않고 [LlmResponse] 로 바꿔 돌려준다.
@@ -22,19 +24,26 @@ import java.net.http.HttpClient
  * 프롬프트와 응답 원문은 로그·예외 메시지에 남기지 않는다. 실패는 상태 코드와 예외 종류만 남긴다.
  */
 class GeminiLlmClient(private val properties: GeminiProperties) : LlmClient {
-    private val restClient: RestClient = RestClient.builder()
-        .requestFactory(
-            JdkClientHttpRequestFactory(
-                HttpClient.newBuilder().connectTimeout(properties.connectTimeout).build(),
-            ).apply { setReadTimeout(properties.readTimeout) },
-        )
-        .build()
+    /** 응답 타임아웃마다 하나씩 만든다. 기본값과 채팅 답변의 타임아웃 두 가지만 쓴다. */
+    private val restClients = ConcurrentHashMap<Duration, RestClient>()
+
+    private fun restClient(timeout: Duration?): RestClient = restClients.computeIfAbsent(
+        timeout ?: properties.readTimeout,
+    ) {
+        RestClient.builder()
+            .requestFactory(
+                JdkClientHttpRequestFactory(
+                    HttpClient.newBuilder().connectTimeout(properties.connectTimeout).build(),
+                ).apply { setReadTimeout(it) },
+            )
+            .build()
+    }
 
     override fun generate(request: LlmRequest): LlmResponse {
         // local 에서는 키 없이도 뜬다(LlmClientConfiguration). 이때는 Gemini 를 부르지 않고 실패시킨다.
         if (!properties.isConfigured()) throw unavailable("키 없음")
         val response = call {
-            restClient.post()
+            restClient(request.timeout).post()
                 .uri("${properties.baseUrl}/v1beta/models/{model}:generateContent", properties.model)
                 .header(API_KEY_HEADER, properties.apiKey)
                 .contentType(MediaType.APPLICATION_JSON)

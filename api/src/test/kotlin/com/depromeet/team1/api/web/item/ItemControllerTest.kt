@@ -20,8 +20,12 @@ import com.depromeet.team1.core.item.ItemService
 import com.depromeet.team1.core.item.Platform
 import com.depromeet.team1.core.item.ProcessStatus
 import com.depromeet.team1.core.member.AuthError
+import com.depromeet.team1.core.metric.EntryPath
 import org.junit.jupiter.api.Test
 import org.mockito.BDDMockito.given
+import org.mockito.BDDMockito.then
+import org.mockito.BDDMockito.willThrow
+import org.mockito.Mockito.verify
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest
 import org.springframework.context.annotation.Import
@@ -32,8 +36,10 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.ResultActions
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.content
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import java.time.Instant
@@ -301,6 +307,24 @@ class ItemControllerTest {
     }
 
     @Test
+    fun `S-10 저장물을 지우면 204 이고 본문이 없다`() {
+        mockMvc.perform(authorized(delete("/api/v1/items/55")))
+            .andExpect(status().isNoContent)
+            .andExpect(content().string(""))
+
+        then(itemService).should().delete(42, 55)
+    }
+
+    @Test
+    fun `S-10 내 저장물이 아니면 404 ITEM_NOT_FOUND 다`() {
+        willThrow(AppException(ItemError.ITEM_NOT_FOUND)).given(itemService).delete(42, 55)
+
+        mockMvc.perform(authorized(delete("/api/v1/items/55")))
+            .andExpect(status().isNotFound)
+            .andExpect(jsonPath("$.code").value("ITEM_NOT_FOUND"))
+    }
+
+    @Test
     fun `저장물 ID 가 숫자가 아니면 400 INVALID_INPUT 이다`() {
         mockMvc.perform(authorized(get("/api/v1/items/abc")))
             .andExpect(status().isBadRequest)
@@ -311,6 +335,73 @@ class ItemControllerTest {
     fun `토큰이 없으면 401 이다`() {
         mockMvc.perform(get("/api/v1/items/summary"))
             .andExpect(status().isUnauthorized)
+    }
+
+    @Test
+    fun `S-4 원문 열기는 들어온 곳을 넘기고 204 다`() {
+        mockMvc.perform(authorized(post("/api/v1/items/55/open")).json("""{"entryPath":"CHAT"}"""))
+            .andExpect(status().isNoContent)
+
+        verify(itemService).open(42, 55, EntryPath.CHAT)
+    }
+
+    @Test
+    fun `S-4 모르는 entryPath 는 들어온 곳 없이 넘긴다`() {
+        mockMvc.perform(authorized(post("/api/v1/items/55/open")).json("""{"entryPath":"HOME"}"""))
+            .andExpect(status().isNoContent)
+
+        verify(itemService).open(42, 55, null)
+    }
+
+    @Test
+    fun `S-4 내 저장물이 아니면 404 ITEM_NOT_FOUND 다`() {
+        willThrow(AppException(ItemError.ITEM_NOT_FOUND)).given(itemService).open(42, 55, EntryPath.DETAIL)
+
+        mockMvc.perform(authorized(post("/api/v1/items/55/open")).json("""{"entryPath":"DETAIL"}"""))
+            .andExpect(status().isNotFound)
+            .andExpect(jsonPath("$.code").value("ITEM_NOT_FOUND"))
+    }
+
+    @Test
+    fun `S-5 북마크 켜기는 204 다`() {
+        mockMvc.perform(authorized(post("/api/v1/items/55/bookmark")))
+            .andExpect(status().isNoContent)
+
+        verify(itemService).bookmark(42, 55)
+    }
+
+    @Test
+    fun `S-5 북마크 끄기는 204 다`() {
+        mockMvc.perform(authorized(delete("/api/v1/items/55/bookmark")))
+            .andExpect(status().isNoContent)
+
+        verify(itemService).unbookmark(42, 55)
+    }
+
+    @Test
+    fun `S-5 내 저장물이 아니면 404 ITEM_NOT_FOUND 다`() {
+        willThrow(AppException(ItemError.ITEM_NOT_FOUND)).given(itemService).bookmark(42, 55)
+
+        mockMvc.perform(authorized(post("/api/v1/items/55/bookmark")))
+            .andExpect(status().isNotFound)
+            .andExpect(jsonPath("$.code").value("ITEM_NOT_FOUND"))
+    }
+
+    @Test
+    fun `S-11 조회 기록은 들어온 곳을 넘기고 204 다`() {
+        mockMvc.perform(authorized(post("/api/v1/items/55/view")).json("""{"entryPath":"COLLECTION"}"""))
+            .andExpect(status().isNoContent)
+
+        verify(itemService).view(42, 55, EntryPath.COLLECTION)
+    }
+
+    @Test
+    fun `S-11 내 저장물이 아니면 404 ITEM_NOT_FOUND 다`() {
+        willThrow(AppException(ItemError.ITEM_NOT_FOUND)).given(itemService).view(42, 55, EntryPath.COLLECTION)
+
+        mockMvc.perform(authorized(post("/api/v1/items/55/view")).json("""{"entryPath":"COLLECTION"}"""))
+            .andExpect(status().isNotFound)
+            .andExpect(jsonPath("$.code").value("ITEM_NOT_FOUND"))
     }
 
     private fun card(id: Long, title: String? = "브런치", thumbnailUrl: String? = "https://img.example.com/$id.png") =

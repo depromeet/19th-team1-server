@@ -4,6 +4,7 @@ import com.depromeet.team1.api.web.common.ApiResponse
 import com.depromeet.team1.api.web.common.CurrentMemberId
 import com.depromeet.team1.core.item.ItemFilter
 import com.depromeet.team1.core.item.ItemService
+import com.depromeet.team1.core.metric.EntryPath
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
 import io.swagger.v3.oas.annotations.tags.Tag
@@ -20,7 +21,7 @@ import org.springframework.web.bind.annotation.RestController
 
 /**
  * 컬렉션 · 저장물 상세 API (spec `be/api-collection.md` S-1 ~ S-11).
- * S-1 · S-2 · S-3 · S-8 은 동작한다. 나머지는 계약만 열어 두고 501 이고, E3-2 · E3-3 · E3-5 · E3-6 · E4-7에서 서비스 호출로 바꾼다.
+ * S-6 · S-9 는 계약만 열어 두고 501 이고, E3-5 · E4-7에서 서비스 호출로 바꾼다. 나머지는 동작한다.
  */
 @Tag(
     name = "컬렉션",
@@ -70,8 +71,7 @@ class ItemController(private val itemService: ItemService) {
 
     @Operation(
         summary = "S-4 원문 열기 (확인)",
-        description = NOT_IMPLEMENTED_NOTE +
-            "처음 열면 확인으로 바뀐다. 이미 확인이면 그대로 두고 204 다. 열 때마다 원문 열기 기록을 남긴다. " +
+        description = "처음 열면 확인으로 바뀐다. 이미 확인이면 그대로 두고 204 다. 열 때마다 원문 열기 기록을 남긴다. " +
             "정리 상태와 관계없이, 동의를 철회해도 부를 수 있다. 400 INVALID_INPUT(entryPath 없음), 404 ITEM_NOT_FOUND.",
     )
     @PostMapping("/items/{itemId}/open")
@@ -80,27 +80,25 @@ class ItemController(private val itemService: ItemService) {
         @Parameter(hidden = true) @CurrentMemberId memberId: Long,
         @PathVariable itemId: Long,
         @RequestBody request: ItemOpenRequest,
-    ): Unit = notImplemented("S-4")
+    ) = itemService.open(memberId, itemId, EntryPath.from(request.entryPath))
 
     @Operation(
         summary = "S-5 북마크 켜기",
-        description = NOT_IMPLEMENTED_NOTE +
-            "이미 켜져 있어도 204 다. 정리 상태와 관계없이, 동의를 철회해도 부를 수 있다. 404 ITEM_NOT_FOUND.",
+        description = "이미 켜져 있어도 204 다. 정리 상태와 관계없이, 동의를 철회해도 부를 수 있다. 404 ITEM_NOT_FOUND.",
     )
     @PostMapping("/items/{itemId}/bookmark")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    fun bookmark(@Parameter(hidden = true) @CurrentMemberId memberId: Long, @PathVariable itemId: Long): Unit =
-        notImplemented("S-5")
+    fun bookmark(@Parameter(hidden = true) @CurrentMemberId memberId: Long, @PathVariable itemId: Long) =
+        itemService.bookmark(memberId, itemId)
 
     @Operation(
         summary = "S-5 북마크 끄기",
-        description = NOT_IMPLEMENTED_NOTE +
-            "이미 꺼져 있어도 204 다. 정리 상태와 관계없이, 동의를 철회해도 부를 수 있다. 404 ITEM_NOT_FOUND.",
+        description = "이미 꺼져 있어도 204 다. 정리 상태와 관계없이, 동의를 철회해도 부를 수 있다. 404 ITEM_NOT_FOUND.",
     )
     @DeleteMapping("/items/{itemId}/bookmark")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    fun unbookmark(@Parameter(hidden = true) @CurrentMemberId memberId: Long, @PathVariable itemId: Long): Unit =
-        notImplemented("S-5")
+    fun unbookmark(@Parameter(hidden = true) @CurrentMemberId memberId: Long, @PathVariable itemId: Long) =
+        itemService.unbookmark(memberId, itemId)
 
     @Operation(
         summary = "S-6 메모 쓰기 · 고치기 · 지우기",
@@ -157,19 +155,18 @@ class ItemController(private val itemService: ItemService) {
 
     @Operation(
         summary = "S-10 저장물 삭제",
-        description = NOT_IMPLEMENTED_NOTE +
-            "정리 중이어도 지울 수 있고 정리는 멈춘다. 하루 저장 개수는 그대로다. 이미 지운 내 저장물을 다시 지우면 204 다. " +
+        description = "지우면 목록 · 현황 개수 · 가져오기 목록에서 빠지고, 다음 질문부터 채팅에서 찾지 않는다. " +
+            "이미 받은 답변의 관련 저장물은 deleted 로 보인다. 정리 중이어도 지울 수 있고 정리는 멈춘다. 하루 저장 개수는 그대로다. 이미 지운 내 저장물을 다시 지우면 204 다. " +
             "동의를 철회해도 부를 수 있다. 404 ITEM_NOT_FOUND(없는 저장물, 다른 회원의 저장물).",
     )
     @DeleteMapping("/items/{itemId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     fun delete(@Parameter(hidden = true) @CurrentMemberId memberId: Long, @PathVariable itemId: Long): Unit =
-        notImplemented("S-10")
+        itemService.delete(memberId, itemId)
 
     @Operation(
         summary = "S-11 조회 기록",
-        description = NOT_IMPLEMENTED_NOTE +
-            "부를 때마다 조회 기록을 남긴다. 웹은 상세에 들어올 때 한 번만 보낸다. " +
+        description = "부를 때마다 조회 기록을 남긴다. 웹은 상세에 들어올 때 한 번만 보낸다. " +
             "정리 상태와 관계없이, 동의를 철회해도 부를 수 있다. 400 INVALID_INPUT(entryPath 없음), 404 ITEM_NOT_FOUND.",
     )
     @PostMapping("/items/{itemId}/view")
@@ -178,5 +175,5 @@ class ItemController(private val itemService: ItemService) {
         @Parameter(hidden = true) @CurrentMemberId memberId: Long,
         @PathVariable itemId: Long,
         @RequestBody request: ItemViewRequest,
-    ): Unit = notImplemented("S-11")
+    ) = itemService.view(memberId, itemId, EntryPath.from(request.entryPath))
 }

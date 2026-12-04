@@ -2,8 +2,7 @@ package com.depromeet.checkout.core.chat
 
 import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.common.error.CommonError
-import com.depromeet.checkout.core.member.AuthError
-import com.depromeet.checkout.core.member.MemberRepository
+import com.depromeet.checkout.core.member.MemberConsentService
 import org.springframework.stereotype.Service
 import java.time.Clock
 import java.time.Instant
@@ -18,7 +17,7 @@ import java.time.Instant
 class ChatService(
     private val chatRepository: ChatRepository,
     private val messageRepository: ChatMessageRepository,
-    private val memberRepository: MemberRepository,
+    private val consentService: MemberConsentService,
     private val writer: ChatWriteService,
     private val runner: ChatAnswerRunner,
     private val clock: Clock,
@@ -32,7 +31,7 @@ class ChatService(
         val lastId = chat?.let { messageRepository.findLast(it.id!!)?.id }
         return ChatScreen(
             chatId = chat?.id,
-            savedItems = chatRepository.findSavedItemState(memberId),
+            savedItems = savedItemState(memberId),
             dailyLimit = dailyLimit(memberId, now),
             messages = views(page.takeLast(limit), lastId),
             hasMore = page.size > limit,
@@ -46,7 +45,7 @@ class ChatService(
         ) {
             throw AppException(CommonError.INVALID_INPUT, "질문 길이=${content.length}")
         }
-        requireTermsAgreed(memberId)
+        consentService.requireExternalAiAllowed(memberId)
         val now = clock.instant()
         val (question, answer) = writer.ask(memberId, content, now)
         startIfGenerating(answer)
@@ -55,7 +54,7 @@ class ChatService(
             chatId = question.chatId,
             question = questionView,
             answer = answerView,
-            hasProcessingItems = chatRepository.findSavedItemState(memberId).hasProcessingItems,
+            hasProcessingItems = savedItemState(memberId).hasProcessingItems,
             dailyLimit = dailyLimit(memberId, now),
         )
     }
@@ -69,7 +68,7 @@ class ChatService(
     }
 
     fun retry(memberId: Long, messageId: Long): ChatMessageDetail {
-        requireTermsAgreed(memberId)
+        consentService.requireExternalAiAllowed(memberId)
         val retried = writer.retry(memberId, messageId, clock.instant())
         startIfGenerating(retried)
         return detail(memberId, retried, retried.id)
@@ -83,22 +82,19 @@ class ChatService(
         if (answer.status == ChatMessageStatus.GENERATING) runner.start(answer.id!!, answer.attempt)
     }
 
-    /** 필수 약관 동의가 남았거나 외부 AI 전송 동의를 철회한 회원은 외부 AI 로 보내는 일을 할 수 없다(`Member.canSendToExternalAi`). */
-    private fun requireTermsAgreed(memberId: Long) {
-        val member =
-            memberRepository.findById(memberId) ?: throw AppException(AuthError.AUTH_UNAUTHORIZED, "memberId=$memberId")
-        val missing = member.missingRequiredTerms()
-        if (!member.canSendToExternalAi()) {
-            throw AppException(
-                AuthError.AUTH_TERMS_AGREEMENT_REQUIRED,
-                "memberId=$memberId missing=$missing",
-            )
-        }
+    /**
+     * 외부 AI 로 보낼 수 없는 회원(외부 AI 전송 동의 철회 등)은 저장물 정리가 멈춰 있으므로, 정리 전 · 정리 중 저장물이 있어도
+     * hasProcessingItems 를 거짓으로 준다(PRD COMMON-03). 기준은 정리 작업이 멈추는 기준과 같다([MemberConsentService.canSendToExternalAi]).
+     */
+    private fun savedItemState(memberId: Long): ChatSavedItemState {
+        val state = chatRepository.findSavedItemState(memberId)
+        if (!state.hasProcessingItems || consentService.canSendToExternalAi(memberId)) return state
+        return state.copy(hasProcessingItems = false)
     }
 
     private fun detail(memberId: Long, message: ChatMessage, lastId: Long?) = ChatMessageDetail(
         message = views(listOf(message), lastId).single(),
-        hasProcessingItems = chatRepository.findSavedItemState(memberId).hasProcessingItems,
+        hasProcessingItems = savedItemState(memberId).hasProcessingItems,
         dailyLimit = dailyLimit(memberId, clock.instant()),
     )
 

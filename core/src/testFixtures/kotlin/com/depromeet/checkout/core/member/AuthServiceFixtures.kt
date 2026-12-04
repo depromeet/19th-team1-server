@@ -1,5 +1,7 @@
 package com.depromeet.checkout.core.member
 
+import com.depromeet.checkout.core.item.ItemService
+import com.depromeet.checkout.core.item.itemService
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -7,9 +9,10 @@ import java.time.ZoneOffset
 
 private val FIXTURE_NOW: Instant = Instant.parse("2026-12-04T03:00:00Z")
 
-/** 회원 저장소만 바꿔 끼우는 [AuthService]. 로그인 제공자는 없다. */
+/** 회원 저장소와 저장물 서비스만 바꿔 끼우는 [AuthService]. 로그인 제공자는 없다. */
 fun authService(
     members: MemberRepository = FakeMemberRepository(),
+    itemService: ItemService = itemService(),
     clock: Clock = Clock.fixed(FIXTURE_NOW, ZoneOffset.UTC),
 ): AuthService = AuthService(
     emptyList(),
@@ -17,6 +20,7 @@ fun authService(
     FakeRefreshTokenRepository(),
     FakeAccessTokenIssuer(),
     AuthSettings(refreshTokenReuseGrace = Duration.ofSeconds(30)),
+    itemService,
     clock,
 )
 

@@ -107,6 +107,21 @@ class JpaSavedItemImportTest : StorageTest() {
         assertEquals(emptyList(), savedItemRepository.findMineByIds(MEMBER, emptyList()))
     }
 
+    @Test
+    fun `정리 전 저장물 ID 는 지우지 않은 내 정리 전 저장물만 준다`() {
+        val pending = item(status = ProcessStatus.PENDING)
+        val pendingOld = item(savedAt = NOW.minusSeconds(60), status = ProcessStatus.PENDING)
+        item(status = ProcessStatus.PROCESSING)
+        item(status = ProcessStatus.DONE)
+        item(status = ProcessStatus.FAILED)
+        item(status = ProcessStatus.PENDING, deleted = true)
+        item(status = ProcessStatus.PENDING, memberId = OTHER_MEMBER)
+
+        val ids = savedItemRepository.findPendingIds(MEMBER)
+
+        assertEquals(setOf(pending, pendingOld), ids.toSet())
+    }
+
     private fun item(
         memberId: Long = MEMBER,
         savedAt: Instant = NOW,

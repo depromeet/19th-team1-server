@@ -184,6 +184,10 @@ class FakeSavedItemRepository : SavedItemRepository {
         }
         .take(limit)
 
+    override fun findPendingIds(memberId: Long): List<Long> = items.values
+        .filter { it.memberId == memberId && it.deletedAt == null && it.processStatus == ProcessStatus.PENDING }
+        .map { it.id!! }
+
     override fun findMineByIds(memberId: Long, ids: Collection<Long>): List<SavedItem> =
         ids.toSet().mapNotNull { items[it]?.takeIf { item -> item.memberId == memberId && item.deletedAt == null } }
 

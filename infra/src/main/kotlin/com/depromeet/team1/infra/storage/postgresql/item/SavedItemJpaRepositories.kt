@@ -126,6 +126,33 @@ interface SavedItemJpaRepository : JpaRepository<SavedItemJpaEntity, Long> {
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update SavedItemJpaEntity e set e.deletedAt = :now where e.id = :id and e.deletedAt is null")
     fun markDeleted(@Param("id") id: Long, @Param("now") now: Instant): Int
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(
+        """
+        update SavedItemJpaEntity e set e.confirmedAt = :now, e.updatedAt = :now
+        where e.id = :id and e.deletedAt is null and e.confirmedAt is null
+        """,
+    )
+    fun updateConfirmed(@Param("id") id: Long, @Param("now") now: Instant): Int
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(
+        """
+        update SavedItemJpaEntity e set e.bookmarkedAt = :now, e.updatedAt = :now
+        where e.id = :id and e.deletedAt is null and e.bookmarkedAt is null
+        """,
+    )
+    fun updateBookmarked(@Param("id") id: Long, @Param("now") now: Instant): Int
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(
+        """
+        update SavedItemJpaEntity e set e.bookmarkedAt = null, e.updatedAt = :now
+        where e.id = :id and e.deletedAt is null and e.bookmarkedAt is not null
+        """,
+    )
+    fun updateUnbookmarked(@Param("id") id: Long, @Param("now") now: Instant): Int
 }
 
 /**

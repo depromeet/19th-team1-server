@@ -161,6 +161,15 @@ class JpaSavedItemRepository(
     override fun countCards(memberId: Long, filter: ItemFilter): Long =
         collectionJpaRepository.count(memberId, ProcessStatus.DONE, filter.unconfirmedOnly(), filter.bookmarkedOnly())
 
+    @Transactional
+    override fun confirm(id: Long, now: Instant): Int = savedItemJpaRepository.updateConfirmed(id, now)
+
+    @Transactional
+    override fun bookmark(id: Long, now: Instant): Int = savedItemJpaRepository.updateBookmarked(id, now)
+
+    @Transactional
+    override fun unbookmark(id: Long, now: Instant): Int = savedItemJpaRepository.updateUnbookmarked(id, now)
+
     private fun ItemFilter.unconfirmedOnly() = this == ItemFilter.UNCONFIRMED
 
     private fun ItemFilter.bookmarkedOnly() = this == ItemFilter.BOOKMARKED

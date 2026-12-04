@@ -68,4 +68,16 @@ interface SavedItemRepository {
      * 이미 지운 저장물이면 아무것도 바꾸지 않는다. 갱신한 행 수(0 또는 1)를 돌려준다.
      */
     fun delete(id: Long, now: Instant): Int
+
+    // 아래 확인 · 북마크는 그 컬럼과 updated_at 만 바꾸고 version 은 올리지 않는다. 지운 저장물은 바꾸지 않는다.
+    // 이미 그 상태면 아무것도 바꾸지 않고 0 을 돌려준다. 몇 번 불러도 결과가 같다.
+
+    /** 원문을 처음 열면 확인 시각을 채운다. 이미 확인이면 처음 시각을 그대로 둔다. */
+    fun confirm(id: Long, now: Instant): Int
+
+    /** 북마크를 켠다. 이미 켜져 있으면 처음 시각을 그대로 둔다. */
+    fun bookmark(id: Long, now: Instant): Int
+
+    /** 북마크를 끈다. */
+    fun unbookmark(id: Long, now: Instant): Int
 }

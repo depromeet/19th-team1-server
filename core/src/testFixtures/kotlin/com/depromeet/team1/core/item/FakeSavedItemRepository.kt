@@ -130,6 +130,17 @@ class FakeSavedItemRepository : SavedItemRepository {
     /** 테스트 확인용. 지운 것을 포함한 모든 저장물. */
     fun all(): List<SavedItem> = items.values.toList()
 
+    override fun confirm(id: Long, now: Instant): Int =
+        update(id, { it.deletedAt == null && it.confirmedAt == null }) { it.copy(confirmedAt = now, updatedAt = now) }
+
+    override fun bookmark(id: Long, now: Instant): Int =
+        update(id, { it.deletedAt == null && it.bookmarkedAt == null }) { it.copy(bookmarkedAt = now, updatedAt = now) }
+
+    override fun unbookmark(id: Long, now: Instant): Int =
+        update(id, { it.deletedAt == null && it.bookmarkedAt != null }) {
+            it.copy(bookmarkedAt = null, updatedAt = now)
+        }
+
     /** 테스트 준비용. 저장소 계약을 거치지 않고 [item] 을 그대로 넣는다. ID 가 없으면 새로 매긴다. */
     fun put(item: SavedItem): SavedItem {
         val saved = item.copy(id = item.id ?: nextId++)

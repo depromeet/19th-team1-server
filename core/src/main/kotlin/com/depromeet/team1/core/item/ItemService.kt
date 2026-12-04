@@ -6,6 +6,9 @@ import com.depromeet.team1.core.common.error.CommonError
 import com.depromeet.team1.core.job.ProcessingJobService
 import com.depromeet.team1.core.member.AuthError
 import com.depromeet.team1.core.member.MemberRepository
+import com.depromeet.team1.core.metric.BehaviorEventName
+import com.depromeet.team1.core.metric.BehaviorEventService
+import com.depromeet.team1.core.metric.EntryPath
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import java.time.Clock
@@ -23,6 +26,7 @@ class ItemService(
     private val limitSettings: ItemLimitSettings,
     private val domains: RegistrableDomains,
     private val memberRepository: MemberRepository,
+    private val behaviorEventService: BehaviorEventService,
     private val clock: Clock,
 ) {
     /**
@@ -145,10 +149,52 @@ class ItemService(
         }
     }
 
+    // 원문 열기 · 북마크 · 조회 기록(S-4 · S-5 · S-11)은 정리 상태와 약관 동의에 관계없이 받는다(spec 공통 규칙).
+    // 트랜잭션을 걸지 않는다. 확인 · 북마크는 저장소 UPDATE 한 번이고, 기록이 실패해도 확인을 되돌리지 않는다.
+
+    /** S-4 원문 열기. 처음 열면 확인으로 바꾸고, 열 때마다 원문 열기 기록을 남긴다. */
+    fun open(memberId: Long, itemId: Long, entryPath: EntryPath?) {
+        findMine(memberId, itemId)
+        savedItemRepository.confirm(itemId, clock.instant())
+        recordEntry(BehaviorEventName.ITEM_ORIGINAL_OPENED, memberId, entryPath, OPEN_ENTRY_PATHS)
+    }
+
+    /** S-5 북마크 켜기. 이미 켜져 있어도 성공이다. */
+    fun bookmark(memberId: Long, itemId: Long) {
+        findMine(memberId, itemId)
+        savedItemRepository.bookmark(itemId, clock.instant())
+    }
+
+    /** S-5 북마크 끄기. 이미 꺼져 있어도 성공이다. */
+    fun unbookmark(memberId: Long, itemId: Long) {
+        findMine(memberId, itemId)
+        savedItemRepository.unbookmark(itemId, clock.instant())
+    }
+
+    /** S-11 조회 기록. 부를 때마다 조회 기록을 남긴다. 확인으로 바꾸지 않는다. */
+    fun view(memberId: Long, itemId: Long, entryPath: EntryPath?) {
+        findMine(memberId, itemId)
+        recordEntry(BehaviorEventName.ITEM_VIEWED, memberId, entryPath, VIEW_ENTRY_PATHS)
+    }
+
+    /** 이 API 에서 받는 들어온 곳이 아니면(모르는 값 포함) 기록만 건너뛴다. */
+    private fun recordEntry(
+        eventName: BehaviorEventName,
+        memberId: Long,
+        entryPath: EntryPath?,
+        accepted: Set<EntryPath>,
+    ) {
+        if (entryPath == null || entryPath !in accepted) return
+        behaviorEventService.record(eventName, memberId, mapOf(ENTRY_PATH to entryPath.name))
+    }
+
     companion object {
         const val RECENT_SIZE = 4
         const val UNCONFIRMED_THUMBNAIL_SIZE = 2
         const val PAGE_MAX = 50
+        private const val ENTRY_PATH = "entryPath"
+        private val OPEN_ENTRY_PATHS = setOf(EntryPath.DETAIL, EntryPath.CHAT)
+        private val VIEW_ENTRY_PATHS = setOf(EntryPath.DASHBOARD, EntryPath.COLLECTION, EntryPath.IMPORT_DETAIL)
 
         private val log = LoggerFactory.getLogger(ItemService::class.java)
     }

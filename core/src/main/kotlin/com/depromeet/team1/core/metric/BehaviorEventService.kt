@@ -1,0 +1,24 @@
+package com.depromeet.team1.core.metric
+
+import org.slf4j.LoggerFactory
+import org.springframework.stereotype.Service
+import java.time.Clock
+
+/**
+ * 행동 이벤트를 남긴다(docs/metrics.md). 지표용 기록이라 실패해도 부른 쪽의 동작을 막지 않는다.
+ * 트랜잭션을 걸지 않는다. 부른 쪽 트랜잭션 안에서 실패해 함께 롤백되지 않게, 트랜잭션 밖에서 부른다.
+ */
+@Service
+class BehaviorEventService(private val repository: BehaviorEventRepository, private val clock: Clock) {
+    fun record(eventName: BehaviorEventName, memberId: Long, properties: Map<String, Any>) {
+        try {
+            repository.save(BehaviorEvent(eventName, memberId, properties, clock.instant()))
+        } catch (e: Exception) {
+            log.warn("행동 이벤트를 남기지 못했다 event={} memberId={}", eventName.code, memberId, e)
+        }
+    }
+
+    companion object {
+        private val log = LoggerFactory.getLogger(BehaviorEventService::class.java)
+    }
+}

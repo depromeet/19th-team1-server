@@ -9,6 +9,10 @@ import com.depromeet.team1.core.member.Member
 import com.depromeet.team1.core.member.TermsAction
 import com.depromeet.team1.core.member.TermsAgreement
 import com.depromeet.team1.core.member.TermsType
+import com.depromeet.team1.core.metric.BehaviorEvent
+import com.depromeet.team1.core.metric.BehaviorEventName
+import com.depromeet.team1.core.metric.EntryPath
+import com.depromeet.team1.core.metric.FakeBehaviorEventRepository
 import org.junit.jupiter.api.Test
 import java.time.Instant
 import kotlin.test.assertEquals
@@ -19,7 +23,8 @@ import kotlin.test.assertNull
 class ItemServiceTest {
     private val repository = FakeSavedItemRepository()
     private val memberRepository = FakeMemberRepository()
-    private val service = itemService(repository, memberRepository, clock = FixedClock(NOW))
+    private val events = FakeBehaviorEventRepository()
+    private val service = itemService(repository, memberRepository, behaviorEvents = events, clock = FixedClock(NOW))
 
     init {
         check(memberRepository.save(agreedMember()).id == MEMBER)
@@ -302,12 +307,169 @@ class ItemServiceTest {
         assertEquals(NOW, repository.findById(id)?.deletedAt)
     }
 
+    @Test
+    fun `미확인 저장물의 원문을 열면 확인으로 바뀐다`() {
+        val id = put()
+
+        service.open(MEMBER, id, EntryPath.DETAIL)
+
+        assertEquals(NOW, repository.findById(id)?.confirmedAt)
+    }
+
+    @Test
+    fun `이미 확인한 저장물의 원문을 열면 처음 확인 시각을 그대로 둔다`() {
+        val id = put(confirmedAt = BASE)
+
+        service.open(MEMBER, id, EntryPath.DETAIL)
+
+        assertEquals(BASE, repository.findById(id)?.confirmedAt)
+    }
+
+    @Test
+    fun `채팅에서 원문을 열어도 확인으로 바뀐다`() {
+        val id = put()
+
+        service.open(MEMBER, id, EntryPath.CHAT)
+
+        assertEquals(NOW, repository.findById(id)?.confirmedAt)
+    }
+
+    @Test
+    fun `원문을 열 때마다 원문 열기 기록을 들어온 곳과 함께 남긴다`() {
+        val id = put()
+
+        service.open(MEMBER, id, EntryPath.CHAT)
+        service.open(MEMBER, id, EntryPath.DETAIL)
+
+        assertEquals(
+            listOf(opened(EntryPath.CHAT), opened(EntryPath.DETAIL)),
+            events.all(),
+        )
+    }
+
+    @Test
+    fun `원문 열기에 맞지 않는 들어온 곳이면 확인만 하고 기록은 남기지 않는다`() {
+        val ids = listOf(put(), put(savedAt = BASE.plusSeconds(1)))
+
+        service.open(MEMBER, ids[0], null)
+        service.open(MEMBER, ids[1], EntryPath.COLLECTION)
+
+        assertEquals(listOf(NOW, NOW), ids.map { repository.findById(it)?.confirmedAt })
+        assertEquals(emptyList(), events.all())
+    }
+
+    @Test
+    fun `기록을 남기지 못해도 원문 열기는 확인으로 바뀐다`() {
+        val id = put()
+        events.failing = true
+
+        service.open(MEMBER, id, EntryPath.DETAIL)
+
+        assertEquals(NOW, repository.findById(id)?.confirmedAt)
+    }
+
+    @Test
+    fun `정리가 끝나지 않았거나 실패한 저장물도 원문을 열고 북마크하고 조회 기록을 남긴다`() {
+        val ids = listOf(ProcessStatus.PENDING, ProcessStatus.PROCESSING, ProcessStatus.FAILED)
+            .mapIndexed { index, status -> put(savedAt = BASE.plusSeconds(index.toLong()), status = status) }
+
+        ids.forEach {
+            service.open(MEMBER, it, EntryPath.DETAIL)
+            service.bookmark(MEMBER, it)
+            service.view(MEMBER, it, EntryPath.COLLECTION)
+        }
+
+        ids.forEach {
+            val item = assertNotNull(repository.findById(it))
+            assertEquals(NOW, item.confirmedAt)
+            assertEquals(NOW, item.bookmarkedAt)
+        }
+        assertEquals(6, events.all().size)
+    }
+
+    @Test
+    fun `북마크를 두 번 켜도 켜진 상태다`() {
+        val id = put()
+
+        service.bookmark(MEMBER, id)
+        service.bookmark(MEMBER, id)
+
+        assertEquals(NOW, repository.findById(id)?.bookmarkedAt)
+    }
+
+    @Test
+    fun `북마크를 두 번 꺼도 꺼진 상태다`() {
+        val id = put(bookmarkedAt = BASE)
+
+        service.unbookmark(MEMBER, id)
+        service.unbookmark(MEMBER, id)
+
+        assertNull(repository.findById(id)?.bookmarkedAt)
+    }
+
+    @Test
+    fun `조회 기록은 부를 때마다 들어온 곳과 함께 남긴다`() {
+        val id = put()
+
+        service.view(MEMBER, id, EntryPath.COLLECTION)
+        service.view(MEMBER, id, EntryPath.DASHBOARD)
+
+        assertEquals(listOf(viewed(EntryPath.COLLECTION), viewed(EntryPath.DASHBOARD)), events.all())
+    }
+
+    @Test
+    fun `조회 기록에 맞지 않는 들어온 곳이면 기록 없이 끝난다`() {
+        val id = put()
+
+        service.view(MEMBER, id, null)
+        service.view(MEMBER, id, EntryPath.DETAIL)
+
+        assertEquals(emptyList(), events.all())
+    }
+
+    @Test
+    fun `조회 기록은 저장물을 확인으로 바꾸지 않는다`() {
+        val id = put()
+
+        service.view(MEMBER, id, EntryPath.COLLECTION)
+
+        assertNull(repository.findById(id)?.confirmedAt)
+    }
+
+    @Test
+    fun `없거나 다른 회원의 것이거나 지운 저장물은 원문 열기 북마크 조회 기록 모두 ITEM_NOT_FOUND 다`() {
+        val ids = listOf(999L, put(memberId = OTHER_MEMBER), put(savedAt = BASE.plusSeconds(1), deletedAt = BASE))
+        val calls = listOf<(Long) -> Unit>(
+            { service.open(MEMBER, it, EntryPath.DETAIL) },
+            { service.bookmark(MEMBER, it) },
+            { service.unbookmark(MEMBER, it) },
+            { service.view(MEMBER, it, EntryPath.COLLECTION) },
+        )
+
+        ids.forEach { id ->
+            calls.forEach { call ->
+                val error = assertFailsWith<AppException> { call(id) }
+
+                assertEquals(ItemError.ITEM_NOT_FOUND, error.errorCode)
+            }
+        }
+        assertEquals(emptyList(), events.all())
+    }
+
+    private fun opened(entryPath: EntryPath) =
+        BehaviorEvent(BehaviorEventName.ITEM_ORIGINAL_OPENED, MEMBER, mapOf("entryPath" to entryPath.name), NOW)
+
+    private fun viewed(entryPath: EntryPath) =
+        BehaviorEvent(BehaviorEventName.ITEM_VIEWED, MEMBER, mapOf("entryPath" to entryPath.name), NOW)
+
     private fun put(
         memberId: Long = MEMBER,
         savedAt: Instant = BASE,
         status: ProcessStatus = ProcessStatus.DONE,
         deletedAt: Instant? = null,
         category: Category? = Category.CONTENT,
+        confirmedAt: Instant? = null,
+        bookmarkedAt: Instant? = null,
     ): Long = repository.put(
         savedItem(
             memberId = memberId,
@@ -315,6 +477,8 @@ class ItemServiceTest {
             processStatus = status,
             deletedAt = deletedAt,
             category = category,
+            confirmedAt = confirmedAt,
+            bookmarkedAt = bookmarkedAt,
         ),
     ).id!!
 

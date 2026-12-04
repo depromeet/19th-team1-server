@@ -182,13 +182,13 @@ CI가 `develop`·`main` 푸시에서 이미지를 만들어 GHCR에 올린다. �
 ```bash
 cd /srv/team1
 docker compose up -d
-curl -fsS https://<SITE_ADDRESS>/actuator/health   # 200, {"status":"UP"}. 인증서는 Caddy가 처음 뜰 때 받는다
+curl -fsS https://<호스트>/actuator/health        # SITE_ADDRESS의 호스트 하나. 200, {"status":"UP"}. 인증서는 Caddy가 처음 뜰 때 받는다
 docker stats --no-stream                            # 메모리 확인
 ```
 
 - 새 이미지 배포는 3절 명령(`docker compose pull app && docker compose up -d --no-deps app`)을 `/srv/team1`에서 실행한다. `develop` 푸시에서는 CI가 실행한다(아래 "자동 배포").
 - 되돌리기는 `.env`의 `APP_IMAGE_TAG`를 이력 태그(3절)로 바꾸고 같은 명령을 실행한다. 되돌린 뒤에는 원래 태그(`develop`·`main`)로 돌려놓아야 다음 배포가 최신 이미지를 받는다.
-- `.env`를 고친 뒤에는 `docker compose up -d --force-recreate app`으로 앱을 다시 만든다. `docker compose restart`는 `.env`를 다시 읽지 않는다.
+- `.env`를 고친 뒤에는 그 값을 쓰는 컨테이너를 다시 만든다. 앱 설정은 `docker compose up -d --force-recreate app`, `SITE_ADDRESS`는 `docker compose up -d --force-recreate caddy`다. 인증서는 볼륨에 남아 Caddy를 다시 만들어도 이미 받은 호스트는 다시 받지 않는다. `docker compose restart`는 `.env`를 다시 읽지 않는다.
 - `docker compose down`은 쓰지 않는다. 모든 컨테이너를 멈추고 지워 DB와 HTTPS까지 끊기고, `-v`를 붙이면 인증서 볼륨이 지워져 인증서를 다시 받아야 한다.
 
 ### 자동 배포

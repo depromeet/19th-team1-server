@@ -3,6 +3,8 @@ package com.depromeet.checkout.core.member
 import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.common.error.CommonError
 import com.depromeet.checkout.core.item.ItemService
+import com.depromeet.checkout.core.metric.BehaviorEventName
+import com.depromeet.checkout.core.metric.BehaviorEventService
 import org.springframework.stereotype.Service
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -11,7 +13,7 @@ import java.time.Instant
 import java.util.Base64
 import java.util.UUID
 
-/** 소셜 로그인과 가입, 최초 로그인 약관 동의, 토큰 발급·재발급·로그아웃. */
+/** 소셜 로그인과 가입, 최초 로그인 약관 동의, 토큰 발급·재발급·로그아웃, 탈퇴. */
 @Service
 class AuthService(
     oauthClients: List<OAuthClient>,
@@ -21,6 +23,8 @@ class AuthService(
     private val settings: AuthSettings,
     private val itemService: ItemService,
     private val clock: Clock,
+    private val behaviorEventService: BehaviorEventService,
+    private val memberWithdrawalService: MemberWithdrawalService,
 ) {
     private val oauthClients: Map<AuthProvider, OAuthClient> = oauthClients.associateBy { it.provider }
 
@@ -133,6 +137,35 @@ class AuthService(
             return reissueRotated(current, now)
         }
         return issueTokens(stored.memberId, stored.familyId, now)
+    }
+
+    /**
+     * 탈퇴한다(A-8). 제공자 연결을 끊고, 회원을 탈퇴 상태로 바꾸며 로그인 수단을 끊고, 회원의 리프레시 토큰을 모두 지운다.
+     * 데이터는 지우지 않고 보관한다(PRD COMMON-04, 30일 뒤 삭제는 후속). 끊은 제공자 계정으로 다시 로그인하면 새 회원이 된다.
+     *
+     * 제공자 호출이 있어 트랜잭션을 걸지 않는다. 연결 끊기가 실패하면 아무것도 바꾸지 않고 실패해 다시 요청할 수 있다.
+     * 그다음 회원 · 로그인 수단 · 리프레시 토큰은 [MemberWithdrawalService] 가 한 트랜잭션으로 커밋한다. 저장이 실패하면 모두 되돌아가고,
+     * 다시 요청할 때 제공자가 이미 끊긴 계정으로 답하면 구현은 이를 성공으로 본다.
+     * 같은 회원의 탈퇴가 동시에 오면 회원 행의 조건부 갱신으로 하나만 저장하고, 늦은 쪽은 이벤트 없이 성공으로 끝낸다.
+     * 사유 이벤트는 커밋 뒤에 남기고, 남기지 못해도 탈퇴는 성공이다([BehaviorEventService.record]).
+     */
+    fun withdraw(memberId: Long, reasons: Set<WithdrawalReason>) {
+        if (reasons.isEmpty()) throw AppException(CommonError.INVALID_INPUT, "탈퇴 사유 없음 memberId=$memberId")
+        val member = findMember(memberId)
+        if (member.status != MemberStatus.ACTIVE) {
+            throw AppException(AuthError.AUTH_UNAUTHORIZED, "이미 탈퇴한 회원 memberId=$memberId")
+        }
+
+        memberRepository.findCredentials(memberId).filter { it.revokedAt == null }.forEach { credential ->
+            val client = checkNotNull(oauthClients[credential.provider]) { "로그인 제공자 구현이 없다: ${credential.provider}" }
+            client.unlink(credential.providerUserId)
+        }
+        if (!memberWithdrawalService.withdraw(member.withdraw(clock.instant()))) return
+        behaviorEventService.record(
+            BehaviorEventName.MEMBER_WITHDRAWN,
+            memberId,
+            mapOf("reasons" to WithdrawalReason.entries.filter { it in reasons }.map { it.name }),
+        )
     }
 
     /** 리프레시 토큰 행을 지운다. 모르는 토큰이어도 실패하지 않는다. 다른 기기의 토큰은 그대로 둔다. */

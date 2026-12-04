@@ -51,6 +51,16 @@ class FakeMemberRepository : MemberRepository {
         return saved
     }
 
+    override fun withdraw(member: Member): Boolean {
+        val withdrawnAt = checkNotNull(member.withdrawnAt) { "탈퇴한 회원만 저장한다" }
+        if (members[member.id]?.status != MemberStatus.ACTIVE) return false
+        save(member)
+        credentials.replaceAll {
+            if (it.memberId == member.id && it.revokedAt == null) it.copy(revokedAt = withdrawnAt) else it
+        }
+        return true
+    }
+
     override fun appendTermsAgreements(memberId: Long, agreements: List<TermsAgreement>, now: Instant): Int {
         val member = members[memberId] ?: return 0
         members[memberId] = member.copy(termsAgreements = member.termsAgreements + agreements, updatedAt = now)

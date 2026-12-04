@@ -540,19 +540,27 @@ class ItemServiceTest {
     }
 
     @Test
-    fun `정리 실패 저장물에 카테고리를 고르면 정리 상태 목록에서 빠지고 확인에서는 완료다`() {
+    fun `미분류 저장물에 카테고리를 고르면 정리 상태 목록에서 빠지고 확인에서는 완료다`() {
+        val unclassified = put(status = ProcessStatus.DONE, category = null)
+
+        service.chooseCategory(MEMBER, unclassified, Category.PLACE)
+
+        assertEquals(emptyList(), service.importList(MEMBER, ImportFilter.ALL, cursor = null, size = 20).items)
+        assertEquals(listOf(unclassified), service.importStatus(MEMBER, listOf(unclassified)).completedItemIds)
+    }
+
+    @Test
+    fun `정리 실패 저장물은 카테고리를 골라도 정리 상태 목록에 남고 컬렉션에 들어가지 않는다`() {
         val failed = put(status = ProcessStatus.FAILED, category = null)
 
         service.chooseCategory(MEMBER, failed, Category.PLACE)
 
-        assertEquals(emptyList(), service.importList(MEMBER, ImportFilter.ALL, cursor = null, size = 20).items)
-        assertEquals(listOf(failed), service.importStatus(MEMBER, listOf(failed)).completedItemIds)
         assertEquals(
             listOf(failed),
-            service.list(MEMBER, ItemFilter.ALL, cursor = null, size = 20).items.map {
-                it.itemId
-            },
+            service.importList(MEMBER, ImportFilter.ALL, cursor = null, size = 20).items.map { it.itemId },
         )
+        assertEquals(listOf(failed), service.importStatus(MEMBER, listOf(failed)).items.map { it.itemId })
+        assertEquals(emptyList(), service.list(MEMBER, ItemFilter.ALL, cursor = null, size = 20).items)
     }
 
     @Test

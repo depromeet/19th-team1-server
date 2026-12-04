@@ -160,7 +160,7 @@ data class ImportLimitsResponse(
 data class ImportStatusResponse(
     @Schema(description = "아직 정리 상태 목록에 있는 저장물의 카드")
     val items: List<ImportCardResponse>,
-    @Schema(description = "정리 · 분류가 정상으로 끝나 목록에서 빠진 저장물. 정리 완료 토스트를 띄운다")
+    @Schema(description = "정리가 끝난 뒤 카테고리가 생겨 목록에서 빠진 저장물(AI 분류, 미분류에서 직접 고르기). 정리 완료 토스트를 띄운다")
     val completedItemIds: List<Long>,
 ) {
     companion object {

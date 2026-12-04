@@ -142,7 +142,6 @@ class JpaSavedItemRepository(
             collectionJpaRepository.findFirstPage(
                 memberId,
                 ProcessStatus.DONE,
-                ProcessStatus.FAILED,
                 filter.unconfirmedOnly(),
                 filter.bookmarkedOnly(),
                 Limit.of(limit),
@@ -151,7 +150,6 @@ class JpaSavedItemRepository(
             collectionJpaRepository.findPageAfter(
                 memberId,
                 ProcessStatus.DONE,
-                ProcessStatus.FAILED,
                 filter.unconfirmedOnly(),
                 filter.bookmarkedOnly(),
                 after.savedAt,
@@ -162,13 +160,8 @@ class JpaSavedItemRepository(
         return entities.map { it.toCard() }
     }
 
-    override fun countCards(memberId: Long, filter: ItemFilter): Long = collectionJpaRepository.count(
-        memberId,
-        ProcessStatus.DONE,
-        ProcessStatus.FAILED,
-        filter.unconfirmedOnly(),
-        filter.bookmarkedOnly(),
-    )
+    override fun countCards(memberId: Long, filter: ItemFilter): Long =
+        collectionJpaRepository.count(memberId, ProcessStatus.DONE, filter.unconfirmedOnly(), filter.bookmarkedOnly())
 
     @Transactional
     override fun confirm(id: Long, now: Instant): Int = savedItemJpaRepository.updateConfirmed(id, now)
@@ -208,7 +201,6 @@ class JpaSavedItemRepository(
         val entities = if (after == null) {
             importJpaRepository.findFirstPage(
                 memberId,
-                SETTLED,
                 ProcessStatus.DONE,
                 unclassifiedOnly,
                 Limit.of(limit),
@@ -216,7 +208,6 @@ class JpaSavedItemRepository(
         } else {
             importJpaRepository.findPageAfter(
                 memberId,
-                SETTLED,
                 ProcessStatus.DONE,
                 unclassifiedOnly,
                 after.savedAt,
@@ -238,8 +229,5 @@ class JpaSavedItemRepository(
 
         /** 처리가 끝난 저장물만 카테고리를 고칠 수 있다. 처리 중에 고치면 PROCESSING 에 갇힐 수 있다. */
         private val CATEGORY_CHANGEABLE = listOf(ProcessStatus.DONE, ProcessStatus.FAILED)
-
-        /** 정리가 끝났거나 실패한 상태. 이 상태에서 카테고리가 있으면 가져오기 목록에서 빠진다([SavedItem.isInImportList]). */
-        private val SETTLED = listOf(ProcessStatus.DONE, ProcessStatus.FAILED)
     }
 }

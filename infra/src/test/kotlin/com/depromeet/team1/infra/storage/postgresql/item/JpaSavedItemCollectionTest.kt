@@ -17,7 +17,7 @@ import java.time.Instant
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
-/** 컬렉션 조회(S-1 · S-2) 쿼리. 컬렉션 기준(정리 완료, 카테고리를 고른 정리 실패) · 지우지 않음 · 내 것 기준과 순서 · 이어 받기를 본다. */
+/** 컬렉션 조회(S-1 · S-2) 쿼리. 정리 완료 · 지우지 않음 · 내 것 기준과 순서 · 이어 받기를 본다. */
 class JpaSavedItemCollectionTest : StorageTest() {
     @Autowired
     private lateinit var savedItemRepository: SavedItemRepository
@@ -188,23 +188,22 @@ class JpaSavedItemCollectionTest : StorageTest() {
     }
 
     @Test
-    fun `카테고리를 직접 고른 정리 실패 저장물은 현황과 목록과 개수에 들어간다`() {
+    fun `카테고리를 직접 고른 정리 실패 저장물은 현황과 목록과 개수에 들어가지 않는다`() {
         val done = item()
         val chosen = item(savedAt = NOW.plusSeconds(1), status = ProcessStatus.FAILED)
-        item(savedAt = NOW.plusSeconds(2), status = ProcessStatus.FAILED)
-        savedItemRepository.changeCategory(chosen, Category.PLACE, NOW.plusSeconds(3))
+        savedItemRepository.changeCategory(chosen, Category.PLACE, NOW.plusSeconds(2))
 
         val summary = savedItemRepository.findCollectionSummary(MEMBER, recentLimit = 4, unconfirmedLimit = 2)
 
-        assertEquals(2, summary.totalCount)
-        assertEquals(2, summary.unconfirmedCount)
-        assertEquals(listOf(chosen, done), summary.recent.ids())
-        assertEquals(listOf(chosen, done), summary.latestUnconfirmed.ids())
+        assertEquals(1, summary.totalCount)
+        assertEquals(1, summary.unconfirmedCount)
+        assertEquals(listOf(done), summary.recent.ids())
+        assertEquals(listOf(done), summary.latestUnconfirmed.ids())
         assertEquals(
-            listOf(chosen, done),
+            listOf(done),
             savedItemRepository.findCards(MEMBER, ItemFilter.ALL, after = null, limit = 50).ids(),
         )
-        assertEquals(2, savedItemRepository.countCards(MEMBER, ItemFilter.ALL))
+        assertEquals(1, savedItemRepository.countCards(MEMBER, ItemFilter.ALL))
     }
 
     private fun item(

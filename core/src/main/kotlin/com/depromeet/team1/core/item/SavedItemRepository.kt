@@ -52,7 +52,7 @@ interface SavedItemRepository {
 
     fun findEmbedding(savedItemId: Long): SavedItemEmbedding?
 
-    // 아래 컬렉션 조회는 지우지 않은 [memberId] 의 컬렉션 저장물([SavedItem.isInCollection])만 본다. 순서는 저장한 시각, ID 내림차순이다.
+    // 아래 컬렉션 조회는 정리가 끝났고(DONE) 지우지 않은 [memberId] 의 저장물만 본다. 순서는 저장한 시각, ID 내림차순이다.
 
     /** 현황 카드(S-1). 개수 셋과 두 목록을 한 시점(같은 스냅샷)에서 읽는다. */
     fun findCollectionSummary(memberId: Long, recentLimit: Int, unconfirmedLimit: Int): ItemCollectionSummary

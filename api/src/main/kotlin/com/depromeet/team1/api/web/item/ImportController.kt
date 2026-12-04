@@ -54,7 +54,9 @@ class ImportController(private val itemService: ItemService) {
     @Operation(
         summary = "I-2 정리 상태 목록",
         description =
-        "지운 저장물은 빠진다. 최근 저장순. 정리가 끝났거나 실패한 저장물에 카테고리가 생기면(직접 고르기 포함) 두 목록에서 모두 빠진다. " +
+        "지운 저장물은 빠진다. 최근 저장순. " +
+            "정리가 끝난 뒤 카테고리가 생기면(AI 분류, 미분류에서 직접 고르기) 두 목록에서 모두 빠진다. " +
+            "정리 실패 저장물은 카테고리를 골라도 전체 목록에 남는다. " +
             "가져오기 탭을 보는 동안 바뀐 카드는 I-5 로 받는다. 동의를 철회해도 부를 수 있다. " +
             "400 INVALID_INPUT(잘못된 filter · cursor · size).",
     )

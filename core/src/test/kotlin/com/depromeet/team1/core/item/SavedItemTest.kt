@@ -87,25 +87,32 @@ class SavedItemTest {
     }
 
     @Test
-    fun `카테고리가 없는 정리 실패 · 정리 완료 저장물은 가져오기 전체 목록에 남는다`() {
+    fun `정리 실패 저장물은 카테고리를 골랐어도 가져오기 전체 목록에 남는다`() {
         val failed =
             savedItem(processStatus = ProcessStatus.FAILED, failCode = ItemFailReason.TEMPORARY, category = null)
-        val unclassified = savedItem(processStatus = ProcessStatus.DONE, category = null)
-
-        assertTrue(failed.isInImportList(ImportFilter.ALL))
-        assertTrue(unclassified.isInImportList(ImportFilter.ALL))
-    }
-
-    @Test
-    fun `정리가 끝났거나 실패했어도 카테고리가 생기면 가져오기 두 목록에서 빠진다`() {
-        val classified = savedItem(processStatus = ProcessStatus.DONE, categorySource = CategorySource.AI)
         val chosenOnFailed = savedItem(
             processStatus = ProcessStatus.FAILED,
             failCode = ItemFailReason.TEMPORARY,
             categorySource = CategorySource.USER,
         )
 
-        for (item in listOf(classified, chosenOnFailed)) {
+        assertTrue(failed.isInImportList(ImportFilter.ALL))
+        assertTrue(chosenOnFailed.isInImportList(ImportFilter.ALL))
+    }
+
+    @Test
+    fun `정리가 끝난 미분류 저장물은 가져오기 전체 목록에 남는다`() {
+        val unclassified = savedItem(processStatus = ProcessStatus.DONE, category = null)
+
+        assertTrue(unclassified.isInImportList(ImportFilter.ALL))
+    }
+
+    @Test
+    fun `정리가 끝난 뒤 카테고리가 생기면 가져오기 두 목록에서 빠진다`() {
+        val classifiedByAi = savedItem(processStatus = ProcessStatus.DONE, categorySource = CategorySource.AI)
+        val chosenOnUnclassified = savedItem(processStatus = ProcessStatus.DONE, categorySource = CategorySource.USER)
+
+        for (item in listOf(classifiedByAi, chosenOnUnclassified)) {
             assertFalse(item.isInImportList(ImportFilter.ALL))
             assertFalse(item.isInImportList(ImportFilter.UNCLASSIFIED))
         }
@@ -122,30 +129,6 @@ class SavedItemTest {
 
         assertTrue(unclassified.isInImportList(ImportFilter.UNCLASSIFIED))
         assertTrue(others.none { it.isInImportList(ImportFilter.UNCLASSIFIED) })
-    }
-
-    @Test
-    fun `컬렉션에는 정리 완료 저장물과 카테고리를 고른 정리 실패 저장물이 들어간다`() {
-        val done = savedItem(processStatus = ProcessStatus.DONE, category = null)
-        val chosenOnFailed = savedItem(
-            processStatus = ProcessStatus.FAILED,
-            failCode = ItemFailReason.TEMPORARY,
-            categorySource = CategorySource.USER,
-        )
-
-        assertTrue(done.isInCollection())
-        assertTrue(chosenOnFailed.isInCollection())
-    }
-
-    @Test
-    fun `정리 전 · 정리 중 · 카테고리가 없는 정리 실패 저장물은 컬렉션에 들어가지 않는다`() {
-        val items = listOf(
-            savedItem(processStatus = ProcessStatus.PENDING),
-            savedItem(processStatus = ProcessStatus.PROCESSING),
-            savedItem(processStatus = ProcessStatus.FAILED, failCode = ItemFailReason.TEMPORARY, category = null),
-        )
-
-        assertTrue(items.none { it.isInCollection() })
     }
 
     companion object {

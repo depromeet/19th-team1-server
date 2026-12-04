@@ -26,11 +26,11 @@ CI가 `develop`·`main` 푸시에서 이미지를 만들어 GHCR에 올린다. �
 
 | 이미지 | 용도 |
 | --- | --- |
-| `ghcr.io/depromeet/19th-team1-server:develop` | 개발 서버용 (`develop`의 최신) |
-| `ghcr.io/depromeet/19th-team1-server:main` | 운영 서버용 (`main`의 최신) |
+| `ghcr.io/depromeet/checkout-server:develop` | 개발 서버용 (`develop`의 최신) |
+| `ghcr.io/depromeet/checkout-server:main` | 운영 서버용 (`main`의 최신) |
 
 - 개발 서버용과 운영 서버용 이미지는 같은 패키지에 태그로 나뉜다. 컨테이너 안에서 `java org.springframework.boot.loader.launch.JarLauncher`로 실행하고, `app` 사용자(root 아님)로 돈다. 포트는 8080이다.
-- 직접 만들 때: `./gradlew :api:bootJar && docker build -t team1-server .`
+- 직접 만들 때: `./gradlew :api:bootJar && docker build -t checkout-server .`
 - GHCR 패키지는 공개다. 서버에서 로그인 없이 받는다.
 - 개발 서버 Compose 파일은 레포의 [deploy/compose.yaml](../deploy/compose.yaml)이다(7절). 이 이미지를 쓰는 서비스 이름은 `app`이고, 태그는 서버 `.env`의 `APP_IMAGE_TAG`로 준다(개발 서버는 `develop`). 아래 명령으로 새 이미지를 받아 그 서비스만 다시 띄운다.
 
@@ -38,7 +38,7 @@ CI가 `develop`·`main` 푸시에서 이미지를 만들어 GHCR에 올린다. �
   docker compose pull app && docker compose up -d --no-deps app
   ```
 
-  서비스의 이미지를 개발 서버는 `ghcr.io/depromeet/19th-team1-server:${APP_IMAGE_TAG:-develop}`, 운영 서버는 `…:${APP_IMAGE_TAG:-main}`처럼 두면, `APP_IMAGE_TAG`에 브랜치 이력 태그(`<브랜치>-<UTC 시각>-<커밋 7자리>`, 예: `main-20261120-153000-abc1234`)를 넣고 같은 명령을 실행해 이전 버전으로 되돌릴 수 있다. 브랜치별 최근 5개 이미지는 정리에서 지우지 않으므로 그 안에서는 언제든 되돌릴 수 있다([ci.md](ci.md) 4장 "보관"). 태그 목록은 GHCR 패키지 화면에서 본다.
+  서비스의 이미지를 개발 서버는 `ghcr.io/depromeet/checkout-server:${APP_IMAGE_TAG:-develop}`, 운영 서버는 `…:${APP_IMAGE_TAG:-main}`처럼 두면, `APP_IMAGE_TAG`에 브랜치 이력 태그(`<브랜치>-<UTC 시각>-<커밋 7자리>`, 예: `main-20261120-153000-abc1234`)를 넣고 같은 명령을 실행해 이전 버전으로 되돌릴 수 있다. 브랜치별 최근 5개 이미지는 정리에서 지우지 않으므로 그 안에서는 언제든 되돌릴 수 있다([ci.md](ci.md) 4장 "보관"). 태그 목록은 GHCR 패키지 화면에서 본다.
 
 ## 4. 프로필
 
@@ -169,7 +169,7 @@ CI가 `develop`·`main` 푸시에서 이미지를 만들어 GHCR에 올린다. �
 
 | 서비스 | 이미지 | 메모리 상한 | 바깥 포트 | 비고 |
 | --- | --- | --- | --- | --- |
-| `app` | `ghcr.io/depromeet/19th-team1-server:${APP_IMAGE_TAG}` | 768MB | 없음 | 힙 상한은 컨테이너 메모리의 55%(약 420MB, `JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=55`). `postgres`가 healthy가 된 뒤 뜬다 |
+| `app` | `ghcr.io/depromeet/checkout-server:${APP_IMAGE_TAG}` | 768MB | 없음 | 힙 상한은 컨테이너 메모리의 55%(약 420MB, `JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=55`). `postgres`가 healthy가 된 뒤 뜬다 |
 | `postgres` | `postgres:16` | 640MB | 없음 | `max_connections=30` (앱 풀 10 + 백업·수동 접속 여유) |
 | `caddy` | `caddy:2` | 없음 | 80, 443 | `SITE_ADDRESS`의 HTTPS 인증서를 자동으로 받고 `app:8080`으로 넘긴다 |
 

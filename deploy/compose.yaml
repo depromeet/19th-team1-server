@@ -12,7 +12,7 @@ x-logging: &logging
 
 services:
   app:
-    image: ghcr.io/depromeet/19th-team1-server:${APP_IMAGE_TAG:?.env 에 APP_IMAGE_TAG 를 설정하세요 (개발 서버는 develop)}
+    image: ghcr.io/depromeet/checkout-server:${APP_IMAGE_TAG:?.env 에 APP_IMAGE_TAG 를 설정하세요 (개발 서버는 develop)}
     env_file: .env
     environment:
       # DB 는 같은 Compose 의 postgres 서비스다. .env 의 DB_URL 은 쓰지 않는다.

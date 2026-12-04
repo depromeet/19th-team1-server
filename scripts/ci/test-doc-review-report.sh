@@ -65,7 +65,7 @@ sha=0123456789abcdef0123456789abcdef01234567
 # 7. spec 을 받았으면 머리에 대조한 spec 레포 시점(커밋)을 링크로 적는다
 run "$work/pass.json" false "$sha"
 # shellcheck disable=SC2016 # 백틱은 마크다운의 코드 표시라 그대로 비교한다
-has "spec 레포 기준: [0123456](https://github.com/depromeet/19th-team1-spec/commit/$sha) 시점의 \`PRD.md\`, \`be/*.md\` 전체와 대조" || fail "spec 기준 줄이 없음: $(cat "$work/out.md")"
+has "spec 레포 기준: [0123456](https://github.com/depromeet/checkout-spec/commit/$sha) 시점의 \`PRD.md\`, \`be/*.md\` 전체와 대조" || fail "spec 기준 줄이 없음: $(cat "$work/out.md")"
 
 # 8. spec 을 받지 못했으면 spec 쪽만 검사 못 함으로 적고, 서버 문서 결과는 그대로 적는다
 run "$work/pass.json" false ""
@@ -105,8 +105,8 @@ grep -qxF "### 서버 문서" "$work/out.md" || fail "서버 문서 절이 없�
 # 11. spec 쪽 지적의 문서 위치는 받은 커밋의 그 줄로 링크한다. 서버 문서 쪽은 그대로 적는다
 run "$work/mixed.json" false "$sha"
 # shellcheck disable=SC2016 # 백틱은 마크다운의 코드 표시라 그대로 비교한다
-has "| 어긋남 | [\`be/api-chat.md:40\`](https://github.com/depromeet/19th-team1-spec/blob/$sha/be/api-chat.md#L40) GET /api/v1/chats/current |" || fail "be 지적의 링크가 틀림: $(cat "$work/out.md")"
-has "| 확인 필요 | [\`PRD.md:120\`](https://github.com/depromeet/19th-team1-spec/blob/$sha/PRD.md#L120) - **INSIGHT-05**" || fail "PRD 지적의 링크가 틀림"
+has "| 어긋남 | [\`be/api-chat.md:40\`](https://github.com/depromeet/checkout-spec/blob/$sha/be/api-chat.md#L40) GET /api/v1/chats/current |" || fail "be 지적의 링크가 틀림: $(cat "$work/out.md")"
+has "| 확인 필요 | [\`PRD.md:120\`](https://github.com/depromeet/checkout-spec/blob/$sha/PRD.md#L120) - **INSIGHT-05**" || fail "PRD 지적의 링크가 틀림"
 # shellcheck disable=SC2016
 has '| 어긋남 | `docs/ci.md:5` s |' || fail "서버 문서 지적의 위치가 바뀜"
 # spec 커밋을 모르면 링크를 만들지 않고 위치만 적는다

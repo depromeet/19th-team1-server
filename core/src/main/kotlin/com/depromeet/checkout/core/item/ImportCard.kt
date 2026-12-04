@@ -12,12 +12,12 @@ enum class ImportChip {
     ;
 
     companion object {
-        /** 재분류 중(`PROCESSING`)은 재분류(E4-7)를 만들 때 더한다. */
-        fun of(status: ProcessStatus): ImportChip? = when (status) {
+        /** 재분류 중이면 처리 상태가 정리 완료여도 [PROCESSING] 이다(spec `be/api-import.md` 2절 `chip`). */
+        fun of(status: ProcessStatus, reclassifying: Boolean): ImportChip? = when (status) {
             ProcessStatus.PENDING -> PENDING
             ProcessStatus.PROCESSING -> PROCESSING
             ProcessStatus.FAILED -> FAILED
-            ProcessStatus.DONE -> null
+            ProcessStatus.DONE -> if (reclassifying) PROCESSING else null
         }
     }
 }
@@ -35,13 +35,25 @@ data class ImportCard(
     val retryable: Boolean,
     val memoNeeded: Boolean,
     val reclassifying: Boolean,
-    /** 정리 시작 시점의 기준. 다시 정리(E3-7) · 재분류(E4-7) 전까지는 저장한 시각이다. */
+    /**
+     * 정리 시작 시점("방금 전")의 기준. 저장 · 다시 정리 · 재분류를 요청한 시각과 멈춘 정리가 다시 이어진 시각 중 가장 최근이다
+     * (spec `be/api-import.md` 2절).
+     */
     val requestedAt: Instant,
     val savedAt: Instant,
 ) {
     companion object {
-        fun of(item: SavedItem, domains: RegistrableDomains): ImportCard {
-            val chip = ImportChip.of(item.processStatus)
+        /**
+         * [reclassifying] 은 진행 중인 재분류 작업이 있는지, [lastRequestedAt] 은 가장 최근 정리 작업을 만든 시각이다.
+         * 정리 작업이 없으면 null 이고 저장한 시각을 쓴다.
+         */
+        fun of(
+            item: SavedItem,
+            domains: RegistrableDomains,
+            reclassifying: Boolean,
+            lastRequestedAt: Instant?,
+        ): ImportCard {
+            val chip = ImportChip.of(item.processStatus, reclassifying)
             val failReason = item.failCode.takeIf { chip == ImportChip.FAILED }
             return ImportCard(
                 itemId = requireNotNull(item.id) { "저장한 저장물만 카드로 만든다" },
@@ -53,8 +65,8 @@ data class ImportCard(
                 failReason = failReason,
                 retryable = chip == ImportChip.FAILED && ItemRetryState.of(failReason) == ItemRetryState.AVAILABLE,
                 memoNeeded = isLinkOnly(item.processStatus, item.collectLevel) && item.memo == null,
-                reclassifying = false,
-                requestedAt = item.createdAt,
+                reclassifying = reclassifying,
+                requestedAt = lastRequestedAt ?: item.createdAt,
                 savedAt = item.createdAt,
             )
         }

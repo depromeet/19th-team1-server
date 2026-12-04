@@ -1,0 +1,96 @@
+package com.depromeet.checkout.infra.storage.postgresql.job
+
+import com.depromeet.checkout.core.item.CollectLevel
+import com.depromeet.checkout.core.item.Platform
+import com.depromeet.checkout.core.item.SavedItem
+import com.depromeet.checkout.core.item.SavedItemRepository
+import com.depromeet.checkout.core.job.JobReason
+import com.depromeet.checkout.core.job.JobType
+import com.depromeet.checkout.core.job.ProcessingJob
+import com.depromeet.checkout.core.job.ProcessingJobRepository
+import com.depromeet.checkout.infra.storage.postgresql.StorageTest
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import java.time.Instant
+import kotlin.test.assertEquals
+
+/** 재분류(S-9) 작업 조회: 재분류 중인 저장물, 오늘 재분류 요청 수. 재분류 작업은 `ANALYZE` · `CATEGORY_CHANGED` 다. */
+class JpaProcessingJobReclassifyTest : StorageTest() {
+    @Autowired
+    private lateinit var jobRepository: ProcessingJobRepository
+
+    @Autowired
+    private lateinit var savedItemRepository: SavedItemRepository
+
+    private var sequence = 0
+
+    @Test
+    fun `진행 중인 재분류 작업만 찾는다`() {
+        val reclassifying = item()
+        val queued = item()
+        val running = item()
+        val finished = item()
+        val retrying = item()
+        val other = item()
+        val pending = create(reclassifying)
+        jobRepository.markQueued(create(queued).id!!, NOW)
+        jobRepository.start(create(running).id!!, NOW, NOW)
+        create(finished).id!!.let { jobRepository.failUnfinished(it, "TEST", null, NOW) }
+        jobRepository.create(ProcessingJob.create(retrying, JobType.ANALYZE, JobReason.RETRY, NOW))
+
+        val found = jobRepository.findActiveReclassify(listOf(reclassifying, queued, running, finished, retrying))
+
+        assertEquals(setOf(reclassifying, queued, running), found.map { it.savedItemId }.toSet())
+        assertEquals(pending.createdAt, found.single { it.savedItemId == reclassifying }.createdAt)
+        assertEquals(emptyList(), jobRepository.findActiveReclassify(listOf(other)))
+    }
+
+    @Test
+    fun `저장물을 하나도 주지 않으면 재분류 작업도 없다`() {
+        assertEquals(emptyList(), jobRepository.findActiveReclassify(emptyList()))
+    }
+
+    @Test
+    fun `오늘 재분류 요청 수는 끝난 작업과 지운 저장물까지 그 회원 것만 센다`() {
+        val first = item()
+        val deleted = item()
+        create(first).id!!.let { jobRepository.failUnfinished(it, "TEST", null, NOW) }
+        create(first)
+        create(deleted)
+        savedItemRepository.delete(deleted, NOW)
+        create(item(), at = TODAY_START.minusSeconds(1))
+        jobRepository.create(ProcessingJob.create(item(), JobType.ANALYZE, JobReason.RETRY, NOW))
+        create(item(memberId = OTHER_MEMBER))
+
+        val count = jobRepository.countReclassifySince(MEMBER, TODAY_START)
+
+        assertEquals(3, count)
+    }
+
+    private fun create(savedItemId: Long, at: Instant = NOW): ProcessingJob =
+        jobRepository.create(ProcessingJob.create(savedItemId, JobType.ANALYZE, JobReason.CATEGORY_CHANGED, at))!!
+
+    private fun item(memberId: Long = MEMBER): Long {
+        val number = ++sequence
+        return savedItemRepository.insert(
+            SavedItem.create(
+                memberId = memberId,
+                originalUrl = "https://blog.example.com/reclassify/$number",
+                normalizedUrl = "https://blog.example.com/reclassify/$number",
+                normalizedUrlHash = number.toString(16).padStart(64, '0'),
+                platform = Platform.BLOG,
+                collectLevel = CollectLevel.AUTO,
+                memo = null,
+                now = NOW,
+            ),
+        ).id
+    }
+
+    companion object {
+        private const val MEMBER = 1L
+        private const val OTHER_MEMBER = 2L
+
+        /** [NOW](2026-11-21T03:00Z)의 한국 시간 하루 시작. */
+        private val TODAY_START: Instant = Instant.parse("2026-11-20T15:00:00Z")
+    }
+}

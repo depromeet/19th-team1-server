@@ -100,10 +100,20 @@ enum class ItemReclassifyState {
     ;
 
     companion object {
-        /** [IN_PROGRESS] · [LIMIT_REACHED] 는 재분류(E4-7)를 만들 때 더한다. 그때까지 주지 않는다. */
-        fun of(processStatus: ProcessStatus, category: Category?): ItemReclassifyState = when {
+        /**
+         * [reclassifying] 은 진행 중인 재분류 작업이 있는지, [limitReached] 는 오늘 재분류를 다 썼는지다.
+         * 재분류 중에 카테고리를 직접 고르면 고른 값을 따르므로 버튼이 없다.
+         */
+        fun of(
+            processStatus: ProcessStatus,
+            category: Category?,
+            reclassifying: Boolean,
+            limitReached: Boolean,
+        ): ItemReclassifyState = when {
             processStatus == ProcessStatus.FAILED || category != null -> HIDDEN
             processStatus == ProcessStatus.PENDING || processStatus == ProcessStatus.PROCESSING -> NOT_READY
+            reclassifying -> IN_PROGRESS
+            limitReached -> LIMIT_REACHED
             else -> AVAILABLE
         }
     }

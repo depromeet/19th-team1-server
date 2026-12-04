@@ -59,22 +59,61 @@ class ItemScreenStatesTest {
 
     @Test
     fun `정리 실패면 재분류 버튼이 없다`() {
-        assertEquals(ItemReclassifyState.HIDDEN, ItemReclassifyState.of(ProcessStatus.FAILED, category = null))
+        assertEquals(ItemReclassifyState.HIDDEN, reclassifyState(ProcessStatus.FAILED, category = null))
     }
 
     @Test
     fun `카테고리가 있으면 재분류 버튼이 없다`() {
-        assertEquals(ItemReclassifyState.HIDDEN, ItemReclassifyState.of(ProcessStatus.DONE, Category.PLACE))
+        assertEquals(ItemReclassifyState.HIDDEN, reclassifyState(ProcessStatus.DONE, Category.PLACE))
     }
 
     @Test
     fun `정리 전이나 정리 중이면 재분류할 준비가 안 됐다`() {
-        assertEquals(ItemReclassifyState.NOT_READY, ItemReclassifyState.of(ProcessStatus.PENDING, category = null))
-        assertEquals(ItemReclassifyState.NOT_READY, ItemReclassifyState.of(ProcessStatus.PROCESSING, category = null))
+        assertEquals(ItemReclassifyState.NOT_READY, reclassifyState(ProcessStatus.PENDING, category = null))
+        assertEquals(ItemReclassifyState.NOT_READY, reclassifyState(ProcessStatus.PROCESSING, category = null))
     }
 
     @Test
     fun `정리가 끝난 미분류 저장물은 재분류할 수 있다`() {
-        assertEquals(ItemReclassifyState.AVAILABLE, ItemReclassifyState.of(ProcessStatus.DONE, category = null))
+        assertEquals(ItemReclassifyState.AVAILABLE, reclassifyState(ProcessStatus.DONE, category = null))
     }
+
+    @Test
+    fun `재분류 중이면 다시 누를 수 없고 분류 중으로 보인다`() {
+        assertEquals(
+            ItemReclassifyState.IN_PROGRESS,
+            reclassifyState(ProcessStatus.DONE, category = null, reclassifying = true, limitReached = true),
+        )
+    }
+
+    @Test
+    fun `재분류 중에 카테고리를 직접 고르면 재분류 버튼이 없다`() {
+        assertEquals(
+            ItemReclassifyState.HIDDEN,
+            reclassifyState(ProcessStatus.DONE, Category.PLACE, reclassifying = true),
+        )
+    }
+
+    @Test
+    fun `오늘 재분류를 다 썼으면 미분류 저장물도 누를 수 없다`() {
+        assertEquals(
+            ItemReclassifyState.LIMIT_REACHED,
+            reclassifyState(ProcessStatus.DONE, category = null, limitReached = true),
+        )
+    }
+
+    @Test
+    fun `오늘 재분류를 다 써도 정리 전이면 준비가 안 된 것으로 보인다`() {
+        assertEquals(
+            ItemReclassifyState.NOT_READY,
+            reclassifyState(ProcessStatus.PENDING, category = null, limitReached = true),
+        )
+    }
+
+    private fun reclassifyState(
+        processStatus: ProcessStatus,
+        category: Category?,
+        reclassifying: Boolean = false,
+        limitReached: Boolean = false,
+    ) = ItemReclassifyState.of(processStatus, category, reclassifying, limitReached)
 }

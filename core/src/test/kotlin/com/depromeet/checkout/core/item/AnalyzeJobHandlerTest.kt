@@ -168,7 +168,7 @@ class AnalyzeJobHandlerTest {
     }
 
     @Test
-    fun `수집한 텍스트도 메모도 없으면 분석기를 부르지 않고 기타로 둔다`() {
+    fun `수집한 텍스트도 메모도 없으면 분석기를 부르지 않고 미분류로 둔다`() {
         val item = pendingItem(memo = null)
         fetcher.result =
             { fetchedLink(it, title = null, description = null, body = null, miss = FetchMiss.NOT_REQUESTED) }
@@ -177,10 +177,31 @@ class AnalyzeJobHandlerTest {
 
         assertTrue(analyzer.requests.isEmpty())
         val saved = items.findById(item.id!!)!!
-        assertEquals(Category.ETC, saved.category)
-        assertEquals(CategorySource.AI, saved.categorySource)
+        assertNull(saved.category)
+        assertNull(saved.categorySource)
+        assertNull(saved.categoryData)
         assertNull(saved.summary)
         assertTrue(items.findKeywords(item.id).isEmpty())
+    }
+
+    @Test
+    fun `재분류에서 분석기를 부르지 않으면 직접 고른 카테고리를 그대로 둔다`() {
+        val item = items.put(
+            savedItem(
+                processStatus = ProcessStatus.DONE,
+                memo = null,
+                category = Category.SHOPPING,
+                categorySource = CategorySource.USER,
+            ),
+        )
+        fetcher.result =
+            { fetchedLink(it, title = null, description = null, body = null, miss = FetchMiss.NOT_REQUESTED) }
+
+        handler.handle(jobFor(item, JobReason.CATEGORY_CHANGED)).save()
+
+        val saved = items.findById(item.id!!)!!
+        assertEquals(Category.SHOPPING, saved.category)
+        assertEquals(CategorySource.USER, saved.categorySource)
     }
 
     @Test

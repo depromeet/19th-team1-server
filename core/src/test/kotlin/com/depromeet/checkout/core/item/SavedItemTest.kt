@@ -60,6 +60,24 @@ class SavedItemTest {
     }
 
     @Test
+    fun `정리가 끝난 미분류 저장물만 재분류할 수 있다`() {
+        val reclassifiable = ProcessStatus.entries.filter { newItem().copy(processStatus = it).canReclassify() }
+
+        assertEquals(listOf(ProcessStatus.DONE), reclassifiable)
+    }
+
+    @Test
+    fun `카테고리가 있으면 재분류할 수 없다`() {
+        val item = newItem().copy(
+            processStatus = ProcessStatus.DONE,
+            category = Category.PLACE,
+            categorySource = CategorySource.USER,
+        )
+
+        assertFalse(item.canReclassify())
+    }
+
+    @Test
     fun `정리 완료 · 정리 실패 저장물만 메모를 쓸 수 있다`() {
         val editable = ProcessStatus.entries.filter { newItem().copy(processStatus = it).canEditMemo() }
 

@@ -114,9 +114,10 @@ core        com.depromeet.checkout.core
 │   ├── SavedItemRepository.kt             경계 인터페이스
 │   ├── LinkContentFetcher.kt              경계 인터페이스 (링크 수집)
 │   ├── RegistrableDomains.kt              경계 인터페이스 (등록 도메인, 화면 이름에 씀)
-│   ├── ItemService.kt                     가져오기(저장 · 정리 상태 목록 · 확인 · 오늘 남은 한도) · 컬렉션 · 저장물 상세 서비스
-│   ├── ItemWriteService.kt                저장물과 첫 정리 작업을 함께 만드는 트랜잭션
+│   ├── ItemService.kt                     가져오기(저장 · 정리 상태 목록 · 확인 · 오늘 남은 한도) · 컬렉션 · 저장물 상세 · 재분류 서비스
+│   ├── ItemWriteService.kt                저장물과 첫 정리 작업, 메모와 임베딩 작업, 재분류 작업을 함께 만드는 트랜잭션
 │   ├── ItemCollection.kt, ItemDetail.kt   조회 모델 (카드, 현황, 목록 페이지, 상세)
+│   ├── ItemReclassify.kt                  재분류 요청 결과
 │   ├── ImportCard.kt, ItemLimitSettings.kt 정리 상태 카드 · 목록 페이지 · 확인 결과, 하루 한도
 │   ├── ItemScreenStates.kt, ItemCursor.kt 화면 상태 값과 정하는 규칙(목록 필터, 카드 유형, 실패 원인, 버튼 상태), 목록 커서
 │   ├── SaveInput.kt, SavedLink.kt         저장 입력값(링크 뽑기, 메모), 링크 정규화 · 저장 때 정하는 값
@@ -581,6 +582,8 @@ stateDiagram-v2
 - 가시성 제한 시간 > 링크 수집 타임아웃 + LLM 타임아웃 × 2(Claude 소진 시 Gemini 재호출) + 여유. 구체적인 값은 남은 질문 5.
 - 카테고리 직접 고르기는 `process_status`가 DONE · FAILED일 때만 허용한다(정리 전 · 정리 중이면 409). 처리 작업을 만들지 않는다. UPDATE는 `category` · `category_source = USER`를 바꾸고 `category_data`를 비우고 `version`을 올린다. 재분류 중에 고르면 고른 값을 따르고 재분류 결과는 버린다(아래 `version` 규칙).
 - 다시 정리 API는 `process_status`가 DONE · FAILED이고 진행 중 ANALYZE 작업이 없을 때만 허용한다(아니면 409).
+- 재분류 요청(S-9)은 `process_status`가 DONE이고 카테고리가 없는 저장물('링크만' 포함)만 받는다(`SavedItem.canReclassify`, 아니면 409). 재분류 작업은 ANALYZE · `CATEGORY_CHANGED`이고, 이 사유의 작업은 재분류 요청만 만든다. INITIAL · RETRY가 아니라 화면 상태를 바꾸지 않아, 재분류 중에도 `process_status`는 DONE이다. 분석이 끝나면 다른 ANALYZE처럼 EMBED 작업이 이어진다. 카테고리를 찾지 못하면(분석기를 부르지 않음) 지금 카테고리를 그대로 둔다.
+- 재분류 중인지는 저장물에 진행 중(PENDING · QUEUED · RUNNING)인 재분류 작업이 있는지로 본다. 컬럼을 두지 않고 `uk_processing_job_active_analyze`를 탄다. 하루 재분류 수는 그 회원의 저장물에 한국 시간 오늘 만든 재분류 작업 수다. 받아들인 요청을 세므로 카테고리를 찾았는지, 저장물을 지웠는지와 관계없다.
 - 결과 저장은 작업 시작 때 읽은 `version`으로 하는 조건부 UPDATE(`WHERE id = ? AND version = ? AND deleted_at IS NULL`, `version + 1`, `updated_at` 갱신). 삭제는 `version`을 올리지 않으므로 `deleted_at` 조건을 함께 건다. 저장할 때 엔티티를 새로 읽어 필드를 복사하지 않는다.
 - `version`이 어긋나면 다시 읽어, 삭제됐으면 `ITEM_DELETED`로 끝내고, 아니면 다시 시도할 실패(`ITEM_VERSION_CONFLICT`)로 돌려 다음 실행이 새로 읽은 저장물로 다시 분석한다. 분석 결과는 사용자가 정한 값(`category_source = USER`인 `category`, `memo`)을 덮지 않는다.
 - 정리가 끝난 저장물의 임베딩 실패는 화면 상태를 바꾸지 않는다. 처음 정리 중(`PROCESSING`)에 벡터를 끝내 만들지 못하면 정리 실패로 끝낸다. 그대로 두면 정리 중에서 멈추기 때문이다.
@@ -634,13 +637,15 @@ stateDiagram-v2
 - 임베딩 작업은 만든 시점이 아니라 실행하는 시점의 저장물을 읽는다.
 - 확인 · 북마크 · 삭제는 그 컬럼만 바꾸는 UPDATE로 하고 `version`을 건드리지 않는다. `version`은 분석 결과 · 메모 · 카테고리가 바뀔 때만 올린다.
 - 원문 열기(S-4) · 조회 기록(S-11)의 행동 이벤트는 `BehaviorEventService`로 남긴다. 기록이 실패하면 로그만 남기고 응답은 그대로 성공한다. 트랜잭션 밖에서 불러, 기록 실패가 확인을 되돌리지 않는다.
-- 메모가 바뀌면 메모와 같은 트랜잭션에서 임베딩 작업만 등록하고(`MEMO_CHANGED`), 커밋 뒤 발행한다. 대기 중인 임베딩 작업이 있으면 새로 만들지 않는다. 정리 실패 저장물도 같다. 정리 실패 저장물에 메모를 쓰면 분류할지는 E4-7에서 정한다(PRD PROCESS-02 논의, OQ-51).
+- 메모가 바뀌면 메모와 같은 트랜잭션에서 임베딩 작업만 등록하고(`MEMO_CHANGED`), 커밋 뒤 발행한다. 대기 중인 임베딩 작업이 있으면 새로 만들지 않는다. 정리 실패 저장물도 같다. 정리 실패 저장물에 메모를 써도 분류하지 않는다. 분류할지는 OQ-51이 닫히면 정한다(PRD PROCESS-02 논의).
 - 컬렉션 조회(S-1 · S-2)는 정리가 끝났고(`DONE`) 지우지 않은 그 회원의 저장물만 본다. 현황 개수 · 최근 저장물 · 미확인 썸네일과 목록 세 개가 같은 조건을 쓴다(`SavedItemRepository`의 컬렉션 조회 메서드).
 - 현황(S-1)은 저장소 메서드 하나가 REPEATABLE READ 읽기 전용 트랜잭션에서 읽는다. 개수와 최근 저장물이 같은 스냅샷이라 서로 어긋나지 않는다.
 - 목록(S-2)은 (`created_at`, `id`) 내림차순 키셋으로 이어 받는다. 커서는 마지막 카드의 두 값을 서버가 문자열로 만든 것이다. 오프셋을 쓰지 않아, 스크롤하는 사이 저장 · 삭제 · 확인 · 북마크 해제가 있어도 카드가 겹치거나 빠지지 않는다. `idx_saved_item_member_created`를 탄다.
 - 카드 유형, '링크만', 버튼 상태(`retry` · `reclassify`)를 정하는 규칙은 `core/item`에 둔다(`ItemScreenStates.kt`).
-- 정리 상태 목록(I-2)에 들어가는 기준은 `SavedItem.isInImportList`다. 전체는 정리가 끝났고 카테고리가 있는 것을 뺀 나머지, 미분류는 정리가 끝났고 카테고리가 없는 것이다. 정리가 끝난 뒤 카테고리가 생기면(AI 분류, 미분류에서 직접 고르기) 두 목록에서 빠진다. 정리 실패 저장물은 카테고리를 골라도 전체 목록에 남고, 재분류 중(`PROCESSING`)인 저장물도 카테고리가 있어도 남는다. 순서와 커서는 S-2와 같고 같은 인덱스를 탄다.
+- 정리 상태 목록(I-2)에 들어가는 기준은 `SavedItem.isInImportList`다. 전체는 정리가 끝났고 카테고리가 있는 것을 뺀 나머지, 미분류는 정리가 끝났고 카테고리가 없는 것이다. 정리가 끝난 뒤 카테고리가 생기면(AI 분류, 미분류에서 직접 고르기) 두 목록에서 빠진다. 정리 실패 저장물은 카테고리를 골라도 전체 목록에 남는다. 재분류 중인 저장물은 정리가 끝난 미분류라 두 목록에 남고, 재분류로 카테고리를 찾거나 재분류 중에 직접 고르면 빠진다. 순서와 커서는 S-2와 같고 같은 인덱스를 탄다.
 - 정리 상태 확인(I-5)은 요청한 ID 중 지우지 않은 내 저장물을 한 번에 읽어, 전체 목록 기준에 들면 카드로, 아니면 완료로 나눈다. 지운 · 다른 회원의 · 없는 ID는 응답에서 뺀다.
+- 정리 상태 카드(I-1 · I-2 · I-5)의 재분류 중 표시(칩 `PROCESSING`, `reclassifying`)와 `requestedAt`은 서비스가 카드들의 처리 작업을 한 번에 읽어 `ImportCard.of`에 넘긴다. `requestedAt`은 저장물의 가장 최근 정리(ANALYZE) 작업을 만든 시각이다. 저장 · 다시 정리 · 재분류 · 다시 동의 이어 가기가 모두 정리 작업을 만들므로 spec의 "그중 가장 최근"과 같다. 끝난 작업도 보고, 임베딩(EMBED) 작업은 보지 않는다. 정리 작업이 없으면 저장한 시각이다. I-1에서 이미 저장한 링크의 카드도 같은 기준이다. 상세(S-3)의 재분류 버튼(`IN_PROGRESS` · `LIMIT_REACHED`)도 같은 작업과 하루 재분류 수로 정하고, 정리가 끝난 미분류 저장물일 때만 읽는다.
+- 재분류 요청(S-9)은 저장(I-1)과 같이 서비스 둘로 한다. `ItemWriteService`가 회원 행을 잠그고 약관 동의(403) → 내 저장물(404) → 정리 완료 · 미분류(409) → 이미 재분류 중(409) → 하루 한도(429) 순으로 판정한 뒤 재분류 작업을 넣고, `ItemService`가 커밋 뒤에 발행한다. 회원 행을 잠가 동시에 와도 하루 한도를 넘지 않는다.
 - I-2 · I-5의 저장소 메서드는 조회 모델이 아니라 `SavedItem`을 돌려주고, 서비스가 링크 저장(I-1)과 같은 `ImportCard.of`로 카드를 만든다. 칩 · 실패 원인 · `retryable` · `memoNeeded`를 정하는 규칙이 이 변환에 있어서, 저장소 변환 함수로 옮기거나 두 곳에 두지 않으려는 것이다.
 
 ### 결정
@@ -710,7 +715,7 @@ stateDiagram-v2
 | `XxxRepository` | 도메인 모델 저장·조회 | PostgreSQL 구현. 필요하면 다른 DB 구현을 더한다 |
 | `OAuthClient` | 소셜 로그인 인가 코드 + 웹 콜백 주소 → 제공자 사용자 정보 | 제공자별 구현. 지금은 카카오만 (구글은 결정 대기 5) |
 | `AccessTokenIssuer` | 액세스 토큰 발급 | HS256 JWT. 검증은 같은 키의 `JwtDecoder` 빈으로 api 의 Resource Server 가 한다 |
-| `ItemAnalyzer` | 수집한 내용 · 메모 → 카테고리 · 요약 · 주제어 · 상세 정보. 수집한 텍스트가 없으면 메모로만 분석하고 요약은 비운다. 텍스트도 메모도 없으면 부르지 않고 기타(출처 AI)로 둔다(`AnalyzeJobHandler`) | `external/llm`의 `LlmItemAnalyzer`. 프롬프트는 실험(`scripts/llm-eval/eval.py`)을 옮긴 것이고 JSON으로 받는다. `LlmService`를 거친다 |
+| `ItemAnalyzer` | 수집한 내용 · 메모 → 카테고리 · 요약 · 주제어 · 상세 정보. 수집한 텍스트가 없으면 메모로만 분석하고 요약은 비운다. 텍스트도 메모도 없으면 부르지 않고 카테고리를 정하지 않는다. 처음 정리면 미분류로 정리 완료가 되고, 재분류면 지금 카테고리를 그대로 둔다(`AnalyzeJobHandler`) | `external/llm`의 `LlmItemAnalyzer`. 프롬프트는 실험(`scripts/llm-eval/eval.py`)을 옮긴 것이고 JSON으로 받는다. `LlmService`를 거친다 |
 | `LlmClient` | LLM 텍스트 생성 | 기본 Claude(`external/llm/claude`), Claude 크레딧이 소진되면 Gemini(`external/llm/gemini`)로 넘어간다. 넘기는 처리는 두 클라이언트를 감싼 `FallbackLlmClient`(`external/llm`)가 한다. 빈은 키로 정해 하나만 띄운다(`LlmClientConfiguration`). 둘 다 있으면 `FallbackLlmClient`, 하나만 있으면 그 벤더만 쓰고(Claude만이면 소진돼도 넘기지 않고 `LLM_UNAVAILABLE`) 비어 있는 키 이름을 경고로 남긴다. 둘 다 없으면 `dev`·`prod`는 기동하지 않는다 |
 | `EmbeddingClient` | 문장 → 검색 벡터. 저장물(`DOCUMENT`)과 질문(`QUERY`)을 나눠 모델에 맞는 형식으로 보낸다. `LlmService.embed`를 거쳐 상한 검사와 사용량 기록(EMBED)을 한다 | `external/llm/gemini`의 `GeminiEmbeddingClient`(`gemini-embedding-2`, 768차원). 받은 벡터 차원이 다르면 실패다. 응답에 토큰 수가 없으면 0으로 기록한다 |
 | `JobQueue` | 작업 발행·받기·메시지 삭제 | SQS |
@@ -779,7 +784,7 @@ sequenceDiagram
 - **실패 판정은 DB의 시도 횟수**: 다시 발행한 메시지는 SQS 수신 횟수가 0부터 시작하므로 기준으로 쓰지 않는다. SQS 최대 수신 횟수는 DB 재시도 상한보다 크게 두고, DLQ는 경보용 안전망으로 쓴다. DLQ로 간 작업은 실패로 기록한다.
 - **재발행**: 커밋 뒤 발행이 빠졌거나(발행 실패, 재시작) 메시지를 잃은 작업은 스케줄러가 DB 상태를 보고 다시 발행한다. 메시지가 겹쳐도 실행을 잡는 조건이 하나만 통과시킨다.
 - **결과 저장**: 작업을 시작할 때 읽은 저장물의 버전으로 조건부 UPDATE를 한다. 버전이 어긋나면 다시 읽어, 삭제됐으면 버리고, 아니면 다시 시도해 새로 읽은 저장물로 분석한다. 분석 결과는 사용자가 정한 값(직접 고른 카테고리, 메모)을 덮지 않는다. 정리 전 · 정리 중 저장물의 카테고리 고르기와 다시 정리 요청은 거절한다(409). 카테고리 고르기는 처리 작업을 만들지 않는다.
-- **메모**: 메모가 바뀌면 메모 서비스는 임베딩 작업만 등록한다. 정리 실패 저장물도 같고, 분류할지는 E4-7에서 정한다(PRD PROCESS-02 논의, OQ-51).
+- **메모**: 메모가 바뀌면 메모 서비스는 임베딩 작업만 등록한다. 정리 실패 저장물도 같고, 분류하지 않는다(OQ-51이 닫히면 정한다).
 - **삭제**: 저장물 삭제 API는 소프트 딜리트만 하고 `version`을 올리지 않는다. 진행 중인 처리 작업은 워커가 작업을 수행하거나 결과를 저장할 때 삭제를 보고 `ITEM_DELETED`로 끝낸다.
 - **임베딩**: 분석이 끝나면 같은 트랜잭션에서 임베딩 작업을 만들고 커밋 뒤 발행한다. 벡터는 제목 + 요약 + 주제어 + 메모로 만들고(Gemini `gemini-embedding-2`, 768차원), 요약도 메모도 없으면 만들지 않는다. 처음 정리는 벡터를 저장하는 트랜잭션에서 정리 완료가 된다. 처음 정리 중에 벡터를 끝내 만들지 못하면 정리 실패다. 정리가 끝난 저장물의 임베딩 실패는 화면 상태를 바꾸지 않는다.
 - **외부 AI 전송 동의**: 분석 · 임베딩 작업은 링크 수집 · LLM · 임베딩을 부르기 전에 회원이 외부 AI 로 보낼 수 있는지(`MemberConsentService.canSendToExternalAi`) 확인한다. 보낼 수 없으면 아무것도 부르지 않고 저장하지 않은 채 작업을 끝낸다. 분석 작업은 시작할 때도 확인해, 처음 정리면 저장물을 정리 중으로 바꾸지 않고 정리 전에 둔다. 정리 실패로도 바꾸지 않는다. 약관 동의로 다시 보낼 수 있게 되면 `AuthService.agreeToTerms`가 동의 기록을 커밋한 뒤 `ItemService.resumePendingItems`로 지우지 않은 정리 전 저장물마다 처음 정리 작업(ANALYZE · INITIAL)을 넣고 발행한다. 다시 동의로 정리 작업을 넣는 경로는 둘이다. 하나는 이어 가기로, `ItemService.enqueueAnalyze`가 작업을 넣고(저장소가 커밋) 바로 발행한다. 다른 하나는 철회로 건너뛴 분석 작업의 완료다. 그 작업이 아직 실행 중일 때 다시 동의하면 이어 가기가 작업을 넣지 못하므로, `AnalyzeJobHandler`가 완료 트랜잭션(DONE으로 바꾼 뒤)에서 동의를 다시 확인해 보낼 수 있으면 같은 사유로 정리 작업을 저장소에 직접 넣고(처음 정리 · 다시 정리만), 처리 작업 서비스가 커밋 뒤 이어지는 작업으로 발행한다. 다시 동의가 이 확인보다 늦게 커밋되면 이어 가기가 넣는다. 두 경로 모두 같은 저장물에 진행 중인 정리 작업이 있으면 넣지 않는다(정리 작업 유일 인덱스). 임베딩 단계에서 철회했거나 분석 작업이 시작된 뒤 실행 전에 철회해 정리 중으로 남은 저장물은 이어 가기 대상이 아니다(#80). 채팅 답변은 질문 벡터를 만들기 전에 같은 기준으로 확인하고, 보낼 수 없으면 `ERROR`로 끝낸다.
@@ -814,7 +819,7 @@ sequenceDiagram
   - 응답 메시지는 에러 코드에 정의된 문구만 쓴다. 상세 사유는 로그에만 남긴다.
   - 변환은 `api`의 `GlobalExceptionHandler` 한 곳에서 한다. 500대 응답은 ERROR, 나머지는 WARN으로 기록한다. 501은 계약만 열어 둔 API의 정해진 응답이라 WARN으로 기록한다. 모니터링을 붙이면 ERROR를 알림 기준으로 삼는다.
 - **API 문서**: API 규격의 원본은 spec 레포(`depromeet/checkout-spec`)의 `be/` 폴더다. springdoc이 `/swagger-ui.html`에 만드는 문서는 참고용이고, `prod` 프로필에서는 꺼 둔다.
-  - 계약 먼저 공개: 웹이 동작 전에 붙어야 하는 API는 컨트롤러와 요청·응답 DTO만 먼저 만들어 Swagger에 올린다. 이 API는 서비스를 거치지 않고 501 `NOT_IMPLEMENTED`를 던지며(`api`의 `web/item/NotImplemented.kt`), 설명 앞에 501임을 적는다. 스토리에서 동작을 채울 때 서비스 호출로 바꾼다. 모두 바뀌면 `NotImplemented.kt`, `CommonError`와 `ErrorCategory`의 `NOT_IMPLEMENTED`, `GlobalExceptionHandler`의 501 분기를 지운다. 지금 해당하는 API는 가져오기 I-3, 컬렉션 S-9이다
+  - 계약 먼저 공개: 웹이 동작 전에 붙어야 하는 API는 컨트롤러와 요청·응답 DTO만 먼저 만들어 Swagger에 올린다. 이 API는 서비스를 거치지 않고 501 `NOT_IMPLEMENTED`를 던지며(`api`의 `web/item/NotImplemented.kt`), 설명 앞에 501임을 적는다. 스토리에서 동작을 채울 때 서비스 호출로 바꾼다. 모두 바뀌면 `NotImplemented.kt`, `CommonError`와 `ErrorCategory`의 `NOT_IMPLEMENTED`, `GlobalExceptionHandler`의 501 분기를 지운다. 지금 해당하는 API는 가져오기 I-3이다
 - **상태 확인**: actuator의 `/actuator/health`만 연다. 배포 후 확인과 외부 상태 점검에 쓴다. 힙 덤프·환경변수 같은 엔드포인트는 비밀값이 드러날 수 있어 열지 않는다.
 - **로그**: LLM에 보낸 내용, 받은 응답 원문, 사용자가 저장한 내용은 로그에 남기지 않는다. 저장물·작업 번호와 외부 호출의 상태 코드·오류 종류·오류 코드는 남길 수 있다.
 - **테스트**: 계층별 방식과 규칙은 [docs/testing.md](testing.md)에 둔다.

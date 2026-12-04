@@ -253,6 +253,29 @@ class JpaProcessingJobRepositoryTest : StorageTest() {
         assertEquals(setOf(stalePending, staleRunning), stale.map { it.id }.toSet())
     }
 
+    @Test
+    fun `저장물마다 가장 최근에 만든 정리 작업의 시각을 준다`() {
+        val first = jobRepository.create(analyze(now = NOW))!!.id!!
+        jobRepository.failUnfinished(first, "TEST", null, NOW)
+        jobRepository.create(analyze(JobReason.RETRY, now = NOW.plusSeconds(60)))
+        jobRepository.create(
+            ProcessingJob.create(SAVED_ITEM_ID, JobType.EMBED, JobReason.MEMO_CHANGED, NOW.plusSeconds(120)),
+        )
+        jobRepository.create(analyze(savedItemId = SAVED_ITEM_ID + 1, now = NOW.plusSeconds(30)))
+        jobRepository.create(analyze(savedItemId = SAVED_ITEM_ID + 2, now = NOW.plusSeconds(90)))
+
+        val latest = jobRepository.findLatestAnalyzeCreatedAt(
+            listOf(SAVED_ITEM_ID, SAVED_ITEM_ID + 1, SAVED_ITEM_ID + 3),
+        )
+
+        assertEquals(mapOf(SAVED_ITEM_ID to NOW.plusSeconds(60), SAVED_ITEM_ID + 1 to NOW.plusSeconds(30)), latest)
+    }
+
+    @Test
+    fun `저장물을 하나도 주지 않으면 정리 작업 시각도 없다`() {
+        assertEquals(emptyMap(), jobRepository.findLatestAnalyzeCreatedAt(emptyList()))
+    }
+
     private fun analyze(reason: JobReason = JobReason.INITIAL, savedItemId: Long = SAVED_ITEM_ID, now: Instant = NOW) =
         ProcessingJob.create(savedItemId, JobType.ANALYZE, reason, now)
 

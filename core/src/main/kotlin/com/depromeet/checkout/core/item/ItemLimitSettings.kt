@@ -10,7 +10,7 @@ data class ItemLimitSettings(
     val saveDaily: Int,
     /** 다시 정리(I-3). E3-7 에서 센다. */
     val retryDaily: Int,
-    /** 재분류(S-9). E4-7 에서 센다. */
+    /** 재분류(S-9). 받아들인 요청을 센다. */
     val reclassifyDaily: Int,
 ) {
     init {

@@ -26,7 +26,7 @@
   - [x] 채팅 LLM 타임아웃 설정(기본 25초)
   - [x] 동의 확인 자리 TODO (`AuthService.canSendToExternalAi`, feat/79 머지 뒤 붙임)
 - [x] 문서: architecture.md(경계 인터페이스, 상태 전이, 꺼내기), deployment.md 환경변수
-- [ ] .env.example에 새 환경변수 이름 추가(에이전트 권한으로 읽기 · 쓰기가 막혀 있음)
+- [x] .env.example에 새 환경변수 이름 추가
 - [ ] 마무리: #32 · #76 · #80 · #77 코멘트, 개발 서버 확인 방법
 
 ## 참고

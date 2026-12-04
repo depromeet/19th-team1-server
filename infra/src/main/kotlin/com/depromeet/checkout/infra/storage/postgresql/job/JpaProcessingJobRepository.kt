@@ -50,6 +50,13 @@ class JpaProcessingJobRepository(private val jobJpaRepository: ProcessingJobJpaR
     override fun findStale(queuedBefore: Instant, runningBefore: Instant, limit: Int): List<ProcessingJob> =
         jobJpaRepository.findStale(queuedBefore, runningBefore, Limit.of(limit)).map { it.toDomain() }
 
+    override fun findLatestAnalyzeCreatedAt(savedItemIds: Collection<Long>): Map<Long, Instant> =
+        if (savedItemIds.isEmpty()) {
+            emptyMap()
+        } else {
+            jobJpaRepository.findLatestAnalyzeCreatedAt(savedItemIds).associate { it.savedItemId to it.createdAt }
+        }
+
     override fun findActiveReclassify(savedItemIds: Collection<Long>): List<ProcessingJob> =
         if (savedItemIds.isEmpty()) {
             emptyList()

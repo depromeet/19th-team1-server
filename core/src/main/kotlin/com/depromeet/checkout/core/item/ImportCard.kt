@@ -35,14 +35,24 @@ data class ImportCard(
     val retryable: Boolean,
     val memoNeeded: Boolean,
     val reclassifying: Boolean,
-    /** 정리 시작 시점의 기준. 재분류 중이면 재분류를 요청한 시각, 다시 정리(E3-7) 전까지 그 밖은 저장한 시각이다. */
+    /**
+     * 정리 시작 시점("방금 전")의 기준. 저장 · 다시 정리 · 재분류를 요청한 시각과 멈춘 정리가 다시 이어진 시각 중 가장 최근이다
+     * (spec `be/api-import.md` 2절).
+     */
     val requestedAt: Instant,
     val savedAt: Instant,
 ) {
     companion object {
-        /** [reclassifyRequestedAt] 은 진행 중인 재분류 작업을 만든 시각이다. 재분류 중이 아니면 null. */
-        fun of(item: SavedItem, domains: RegistrableDomains, reclassifyRequestedAt: Instant?): ImportCard {
-            val reclassifying = reclassifyRequestedAt != null
+        /**
+         * [reclassifying] 은 진행 중인 재분류 작업이 있는지, [lastRequestedAt] 은 가장 최근 정리 작업을 만든 시각이다.
+         * 정리 작업이 없으면 null 이고 저장한 시각을 쓴다.
+         */
+        fun of(
+            item: SavedItem,
+            domains: RegistrableDomains,
+            reclassifying: Boolean,
+            lastRequestedAt: Instant?,
+        ): ImportCard {
             val chip = ImportChip.of(item.processStatus, reclassifying)
             val failReason = item.failCode.takeIf { chip == ImportChip.FAILED }
             return ImportCard(
@@ -56,7 +66,7 @@ data class ImportCard(
                 retryable = chip == ImportChip.FAILED && ItemRetryState.of(failReason) == ItemRetryState.AVAILABLE,
                 memoNeeded = isLinkOnly(item.processStatus, item.collectLevel) && item.memo == null,
                 reclassifying = reclassifying,
-                requestedAt = reclassifyRequestedAt ?: item.createdAt,
+                requestedAt = lastRequestedAt ?: item.createdAt,
                 savedAt = item.createdAt,
             )
         }

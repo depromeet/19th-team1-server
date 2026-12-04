@@ -99,6 +99,12 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
         .take(limit)
 
     @Synchronized
+    override fun findLatestAnalyzeCreatedAt(savedItemIds: Collection<Long>): Map<Long, Instant> = jobs.values
+        .filter { it.savedItemId in savedItemIds && it.jobType == JobType.ANALYZE }
+        .groupBy { it.savedItemId }
+        .mapValues { (_, jobs) -> jobs.maxOf { it.createdAt } }
+
+    @Synchronized
     override fun findActiveReclassify(savedItemIds: Collection<Long>): List<ProcessingJob> =
         jobs.values.filter { it.savedItemId in savedItemIds && it.isReclassify() && it.status in ACTIVE }
 

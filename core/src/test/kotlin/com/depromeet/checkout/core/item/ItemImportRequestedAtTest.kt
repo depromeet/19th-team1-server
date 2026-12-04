@@ -1,0 +1,125 @@
+package com.depromeet.checkout.core.item
+
+import com.depromeet.checkout.core.common.FixedClock
+import com.depromeet.checkout.core.job.FakeProcessingJobRepository
+import com.depromeet.checkout.core.job.JobReason
+import com.depromeet.checkout.core.job.JobType
+import com.depromeet.checkout.core.job.ProcessingJob
+import com.depromeet.checkout.core.member.FakeMemberRepository
+import com.depromeet.checkout.core.member.agreedMember
+import org.junit.jupiter.api.Test
+import java.time.Duration
+import java.time.Instant
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/**
+ * 정리 상태 카드의 `requestedAt`(spec `be/api-import.md` 2절). 저장 · 다시 정리 · 재분류를 요청한 시각과
+ * 멈춘 정리가 다시 이어진 시각 중 가장 최근이다. 넷 모두 정리(ANALYZE) 작업을 만들므로 가장 최근 정리 작업을 만든 시각이다.
+ */
+class ItemImportRequestedAtTest {
+    private val clock = FixedClock(SAVED_AT)
+    private val items = FakeSavedItemRepository()
+    private val members = FakeMemberRepository()
+    private val jobs = FakeProcessingJobRepository { items.findById(it)?.memberId }
+    private val service = itemService(items, members, jobs, clock = clock)
+    private val memberId = members.save(agreedMember()).id!!
+
+    @Test
+    fun `저장만 한 저장물은 저장한 시각이다`() {
+        val itemId = service.save(memberId, "https://example.com/a", null).card.itemId
+
+        assertEquals(SAVED_AT, cardOf(itemId).requestedAt)
+    }
+
+    @Test
+    fun `정리 작업이 없는 저장물은 저장한 시각이다`() {
+        val itemId = items.put(
+            savedItem(memberId = memberId, processStatus = ProcessStatus.PENDING, createdAt = SAVED_AT),
+        ).id!!
+
+        assertEquals(SAVED_AT, cardOf(itemId).requestedAt)
+    }
+
+    @Test
+    fun `다시 동의해 멈춘 정리가 이어지면 이어진 시각이다`() {
+        val itemId = items.put(
+            savedItem(memberId = memberId, processStatus = ProcessStatus.PENDING, createdAt = SAVED_AT),
+        ).id!!
+        jobs.create(ProcessingJob.create(itemId, JobType.ANALYZE, JobReason.INITIAL, SAVED_AT))
+            .also { jobs.failUnfinished(it!!.id!!, "TEST", null, SAVED_AT) }
+        clock.advance(Duration.ofHours(1))
+
+        service.resumePendingItems(memberId)
+
+        assertEquals(SAVED_AT.plus(Duration.ofHours(1)), cardOf(itemId).requestedAt)
+    }
+
+    @Test
+    fun `다시 정리를 요청하면 요청한 시각이다`() {
+        val itemId = items.put(
+            savedItem(memberId = memberId, processStatus = ProcessStatus.FAILED, createdAt = SAVED_AT),
+        ).id!!
+        clock.advance(Duration.ofMinutes(30))
+
+        service.enqueueAnalyze(itemId, JobReason.RETRY)
+
+        assertEquals(SAVED_AT.plus(Duration.ofMinutes(30)), cardOf(itemId).requestedAt)
+    }
+
+    @Test
+    fun `재분류가 끝나 미분류로 남아도 마지막 재분류를 요청한 시각이다`() {
+        val itemId = items.put(savedItem(memberId = memberId, category = null, createdAt = SAVED_AT)).id!!
+        clock.advance(Duration.ofMinutes(10))
+        service.reclassify(memberId, itemId)
+        jobs.failUnfinished(jobs.all().single().id!!, "TEST", null, clock.instant())
+
+        val card = cardOf(itemId)
+
+        assertFalse(card.reclassifying)
+        assertEquals(SAVED_AT.plus(Duration.ofMinutes(10)), card.requestedAt)
+    }
+
+    @Test
+    fun `메모를 바꿔 만든 임베딩 작업은 정리 요청으로 세지 않는다`() {
+        val itemId = items.put(savedItem(memberId = memberId, category = null, createdAt = SAVED_AT)).id!!
+        clock.advance(Duration.ofMinutes(5))
+
+        service.writeMemo(memberId, itemId, "새 메모")
+
+        assertEquals(SAVED_AT, cardOf(itemId).requestedAt)
+    }
+
+    @Test
+    fun `정리 상태 확인도 같은 기준이다`() {
+        val itemId = items.put(savedItem(memberId = memberId, category = null, createdAt = SAVED_AT)).id!!
+        clock.advance(Duration.ofMinutes(10))
+        service.reclassify(memberId, itemId)
+
+        val card = service.importStatus(memberId, listOf(itemId)).items.single()
+
+        assertEquals(SAVED_AT.plus(Duration.ofMinutes(10)), card.requestedAt)
+    }
+
+    @Test
+    fun `이미 저장한 링크를 다시 보내면 기존 저장물의 재분류 중과 요청 시각을 준다`() {
+        val itemId = service.save(memberId, "https://example.com/a", null).card.itemId
+        jobs.all().forEach { jobs.failUnfinished(it.id!!, "TEST", null, SAVED_AT) }
+        items.updateProcessStatus(itemId, ProcessStatus.DONE, null, SAVED_AT)
+        clock.advance(Duration.ofMinutes(10))
+        service.reclassify(memberId, itemId)
+
+        val card = service.save(memberId, "https://example.com/a", null).card
+
+        assertTrue(card.reclassifying)
+        assertEquals(SAVED_AT.plus(Duration.ofMinutes(10)), card.requestedAt)
+    }
+
+    private fun cardOf(itemId: Long): ImportCard =
+        service.importList(memberId, ImportFilter.ALL, cursor = null, size = 50).items.single { it.itemId == itemId }
+
+    companion object {
+        private val SAVED_AT = Instant.parse("2026-12-12T03:00:00Z")
+    }
+}

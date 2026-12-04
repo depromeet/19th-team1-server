@@ -119,6 +119,16 @@ interface ProcessingJobJpaRepository : JpaRepository<ProcessingJobJpaEntity, Lon
         limit: Limit,
     ): List<ProcessingJobJpaEntity>
 
+    /** 저장물마다 가장 최근 정리 작업의 생성 시각. idx_processing_job_saved_item(saved_item_id, created_at desc)을 탄다. */
+    @Query(
+        """
+        select j.savedItemId as savedItemId, max(j.createdAt) as createdAt from ProcessingJobJpaEntity j
+        where j.savedItemId in :savedItemIds and j.jobType = 'ANALYZE'
+        group by j.savedItemId
+        """,
+    )
+    fun findLatestAnalyzeCreatedAt(@Param("savedItemIds") savedItemIds: Collection<Long>): List<LatestJobCreatedAt>
+
     /** 진행 중인 재분류 작업. uk_processing_job_active_analyze 를 탄다. */
     @Query(
         """
@@ -143,4 +153,10 @@ interface ProcessingJobJpaRepository : JpaRepository<ProcessingJobJpaEntity, Lon
         nativeQuery = true,
     )
     fun countReclassifySince(@Param("memberId") memberId: Long, @Param("since") since: Instant): Long
+}
+
+/** 저장물별 가장 최근 작업 생성 시각(조회 결과 모양). */
+interface LatestJobCreatedAt {
+    val savedItemId: Long
+    val createdAt: Instant
 }

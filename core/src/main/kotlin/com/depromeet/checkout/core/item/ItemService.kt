@@ -48,7 +48,8 @@ class ItemService(
         if (outcome is ItemSaveOutcome.Saved) publish(outcome.jobId)
         return ItemSaveResult(
             alreadySaved = outcome is ItemSaveOutcome.AlreadySaved,
-            card = ImportCard.of(outcome.item, domains, reclassifyRequestedAt = null),
+            // 이미 저장한 링크면 기존 저장물이 재분류 중이거나 다시 정리됐을 수 있어 목록과 같은 기준으로 만든다.
+            card = importCards(listOf(outcome.item)).single(),
             saveLimit = ItemDailyLimit(outcome.used, limitSettings.saveDaily, KoreanDay.nextStart(now)),
         )
     }
@@ -322,11 +323,14 @@ class ItemService(
         )
     }
 
-    /** 정리 상태 카드. 재분류 중인지는 저장물들의 진행 중인 재분류 작업을 한 번에 읽어 정한다. */
+    /**
+     * 정리 상태 카드. 재분류 중인지와 정리를 마지막으로 요청한 시각은 카드들의 처리 작업을 한 번에 읽어 정한다.
+     */
     private fun importCards(items: List<SavedItem>): List<ImportCard> {
-        val reclassifyRequestedAt = jobRepository.findActiveReclassify(items.mapNotNull { it.id })
-            .associate { it.savedItemId to it.createdAt }
-        return items.map { ImportCard.of(it, domains, reclassifyRequestedAt[it.id]) }
+        val ids = items.mapNotNull { it.id }
+        val reclassifying = jobRepository.findActiveReclassify(ids).map { it.savedItemId }.toSet()
+        val lastRequestedAt = jobRepository.findLatestAnalyzeCreatedAt(ids)
+        return items.map { ImportCard.of(it, domains, it.id in reclassifying, lastRequestedAt[it.id]) }
     }
 
     companion object {

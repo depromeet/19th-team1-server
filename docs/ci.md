@@ -1,6 +1,6 @@
 # CI
 
-GitHub Actions(`.github/workflows/ci.yml`)가 테스트를 돌리고 서버 이미지를 GHCR에 올린다. 변경을 문서·spec과 비교하는 검사(`.github/workflows/doc-review.yml`)는 5장에 있다. 이 문서는 무엇을 언제 돌리는지와 그렇게 정한 이유를 담는다.
+GitHub Actions(`.github/workflows/ci.yml`)가 테스트를 돌리고 서버 이미지를 GHCR에 올린다. 변경을 문서·spec과 비교하는 검사(`.github/workflows/doc-review.yml`)는 5장, PR을 Claude가 리뷰하는 검사(`.github/workflows/claude-review.yml`)는 6장에 있다. 이 문서는 무엇을 언제 돌리는지와 그렇게 정한 이유를 담는다.
 
 ## 1. 실행 범위
 
@@ -15,7 +15,7 @@ GitHub Actions(`.github/workflows/ci.yml`)가 테스트를 돌리고 서버 이�
 - 브랜치 보호의 필수 검사는 CI 워크플로의 `ci-result`와 Convention 워크플로의 `convention`이다. `ci-result`는 CI의 검사 잡(`test`, `docs`) 결과를 모은 잡이다. 검사 잡을 추가하면 이 잡과 `image` 잡의 `needs`에 더한다.
 - 이미지는 검사 잡이 모두 통과해야 올린다. CI가 실패한 커밋은 이미지도 개발 서버 반영도 나가지 않는다.
 - `ci-result`라는 이름은 `main` 대상 PR 실행(전체 테스트)에만 붙는다. 브랜치 푸시 실행은 `ci-result (push)`로 남아 필수 검사가 아니다. 같은 커밋에 두 실행이 같은 이름을 남기면 GitHub이 어느 결과로 머지를 허락할지 문서에 정해져 있지 않기 때문이다.
-- `docs` 잡은 이벤트와 바뀐 파일에 관계없이 항상 돈다. 문서 검사(`scripts/check-docs.sh`)와 Gradle 밖의 스크립트 테스트(`scripts/test-check-docs.sh`, `scripts/claude/test-next-story.sh`, `scripts/claude/test-fetch-prd.sh`, `scripts/ci/test-cleanup-images.sh`, `scripts/ci/test-doc-review-report.sh`)다. PR 본문 검사는 본문을 고칠 때도 다시 돌아야 해서 Convention 워크플로에 있다.
+- `docs` 잡은 이벤트와 바뀐 파일에 관계없이 항상 돈다. 문서 검사(`scripts/check-docs.sh`)와 Gradle 밖의 스크립트 테스트(`scripts/test-check-docs.sh`, `scripts/claude/test-next-story.sh`, `scripts/claude/test-fetch-prd.sh`, `scripts/ci/test-cleanup-images.sh`, `scripts/ci/test-doc-review-report.sh`, `scripts/ci/test-claude-review.sh`)다. PR 본문 검사는 본문을 고칠 때도 다시 돌아야 해서 Convention 워크플로에 있다.
 - `develop` 이미지를 올리면 `deploy-dev` 잡이 개발 서버에 반영하고 상태 확인(`/actuator/health`)이 UP인지 본다. 접속 정보와 서버에서 실행하는 명령은 [deployment.md](deployment.md) 7절에 있다.
 - PR이 열린 기능 브랜치에 푸시하면 선택 실행(푸시)과 전체 실행(PR)이 함께 돈다. 선택 실행은 빠른 확인, 전체 실행은 머지 관문이다.
 - 같은 PR이나 기능 브랜치에 새로 푸시하면 진행 중인 이전 실행을 취소한다. `main`·`develop` 푸시는 취소하지 않고 앞 실행이 끝나기를 기다린다. 이미지를 올리거나 개발 서버에 반영하는 도중에 끊기지 않게 하기 위해서다. 기다리는 실행이 여럿이면 GitHub이 가장 최신 것 하나만 남기고 나머지를 취소한다.
@@ -146,7 +146,84 @@ GitHub Actions(`.github/workflows/ci.yml`)가 테스트를 돌리고 서버 이�
 - 시크릿이 없거나 로그인이 만료돼 Codex가 돌지 못하면 "검사 못 함"을 남기고 통과한다. 시크릿 갱신을 놓쳐도 머지가 막히지 않는다.
 - OpenAI는 구독 로그인 파일을 공개 레포의 CI에 쓰지 말라고 안내한다. 레포에 쓰기 권한이 있는 사람은 브랜치에서 워크플로를 고쳐 시크릿을 꺼낼 수 있다. 쓰기 권한이 팀원에게만 있어 받아들였다.
 
-## 6. 검사를 추가할 자리
+## 6. Claude 리뷰
+
+`main`·`develop` 대상 PR을 Claude가 적대적으로 리뷰해 PR 댓글로 남긴다(`.github/workflows/claude-review.yml`). 변경이 맞다고 가정하지 않고, 틀린 입력·순서·상태를 만들어 바뀐 코드가 깨지는 경우를 찾는다. 문서와 코드가 어긋나는 것은 5장의 검사가 보므로 지적하지 않는다.
+
+**언제 도는가**
+
+| 때 | 동작 |
+| --- | --- |
+| PR이 열리거나 draft에서 ready로 바뀔 때 | 자동 리뷰. PR마다 한 번이다. 이미 리뷰 댓글이 있으면 건너뛴다. draft는 건너뛴다 |
+| 쓰기 권한이 있는 사람이 PR에 `/claude-review` 댓글을 쓸 때 | 다시 리뷰. 이전 리뷰에서 지적한 것은 고쳐졌든 아니든 빼고, 새로 생긴 문제만 찾는다 |
+
+- 외부 포크 PR은 리뷰하지 않는다.
+- 같은 PR의 리뷰는 하나씩 돈다. 앞 리뷰를 취소하지 않는다. 취소해도 이미 쓴 토큰 비용은 돌아오지 않는다.
+- 머지를 막지 않는다. 필수 검사가 아니다.
+
+**결과**
+
+- 리뷰마다 댓글을 하나 단다. 이전 댓글은 고치지 않는다. 다시 리뷰의 댓글은 새 문제만 담으므로, 아직 고치지 않은 이전 지적은 이전 댓글에 남아 있어야 한다.
+- 지적은 반드시 수정(머지 전에 고칠 것), 권장(고치면 좋은 것), 확인 필요(이 PR만으로 판단할 수 없는 것) 순서로 나눈다. 지적마다 제목 한 줄, 그 코드가 하는 일과 왜 문제인지, 깨지는 경우, 고치는 방향, 해당 코드 줄(PR head 커밋으로 링크)을 적는다.
+- 같은 지적을 되풀이하지 않는다. 원인이 같은 지적은 하나로 묶는다. 다시 리뷰할 때는 이 PR의 이전 리뷰 댓글을 모두 함께 보내, 거기서 지적한 문제는 고쳐졌든 아니든 빼고 새 문제만 적게 한다. 이전 지적을 고치면서 새로 생긴 문제는 새 문제로 본다.
+- 의미 있는 문제가 없으면 없다고 적는다. 다시 리뷰에서 새 문제가 없으면 그렇게 적는다.
+- 리뷰하지 못하면(인증 실패, diff가 80만 자를 넘음, 거절 등) 이유를 댓글에 적는다. 다시 리뷰는 `/claude-review` 댓글로 한다.
+- 댓글을 남기지 않고 끝나는 경우: 리뷰 대상이 아닐 때(포크 PR, draft, 이미 리뷰함, 댓글 쓴 사람에게 쓰기 권한이 없음)와 대상 PR을 확인하는 GitHub API 호출이 실패할 때다. 이유는 Actions의 `Claude review` 실행 요약과 로그에만 남는다.
+- 댓글이 PR 댓글 길이 한도(65536자)를 넘으면 지적마다 제목과 위치만 담아 달고, 전체 내용은 실행 요약에 둔다. 댓글에 실행 요약 주소를 적는다.
+- 이 PR에서 지운 파일을 지적하면 PR head에 그 파일이 없으므로 링크 없이 이름만 적는다.
+- Claude가 쓴 글의 `@`는 사람을 호출하지 않게 바꿔 적는다. 리뷰 대상 PR에 든 글이 Claude의 답에 섞일 수 있기 때문이다.
+
+**Claude에게 보내는 것**
+
+| 무엇 | 어디서 |
+| --- | --- |
+| 리뷰 지시문 | `.github/claude/review.md`. 결과 형식은 `.github/claude/review.schema.json` |
+| 레포 규칙 | `main`의 `CLAUDE.md`, `.claude/rules/*.md` |
+| PR 제목·본문, diff, 바뀐 파일의 PR head 내용(줄 번호를 붙임) | PR head 커밋. 지운 파일은 diff만 보낸다. 바이너리, 10만 자를 넘는 파일, 합쳐서 80만 자를 넘는 나머지 파일은 diff만 보내고 댓글에 그 파일을 적는다 |
+| 이 PR의 이전 리뷰 댓글 전부 | 다시 리뷰할 때만 |
+
+- 모델은 `claude-opus-5-5`, effort는 `high`다. 워크플로 맨 위의 `CLAUDE_MODEL`, `CLAUDE_EFFORT`에서 바꾼다. 안전 분류기가 거절하면 서버가 다른 모델로 다시 돌린다(server-side fallback). 실제로 답한 모델과 토큰 수는 댓글 머리에 적는다.
+- 요청 한 번에 답 한 번이다. Claude에게 도구를 주지 않는다.
+
+**인증과 보안**
+
+레포가 public이라 인증 정보가 새지 않는 것을 먼저 정했다.
+
+- **저장한 키가 없다**: API 키 대신 Anthropic Workload Identity Federation(WIF)을 쓴다. 실행마다 GitHub OIDC 토큰을 받아 10분짜리 Anthropic 토큰으로 바꾼다. 레포·환경 시크릿에 Claude 인증 정보가 없다.
+- **토큰은 `main`의 이 워크플로만 받는다**: Console의 federation rule이 GitHub 토큰의 claim을 이렇게 고정한다.
+
+  | claim | 값 |
+  | --- | --- |
+  | `sub` | `repo:depromeet/checkout-server:ref:refs/heads/main` |
+  | `ref` | `refs/heads/main` |
+  | `job_workflow_ref` | `depromeet/checkout-server/.github/workflows/claude-review.yml@refs/heads/main` |
+  | `repository_id`, `repository_owner_id` | 레포·조직의 숫자 ID. 이름이 바뀌어도 그대로고, 같은 이름의 다른 레포가 생겨도 맞지 않는다 |
+  | `event_name` | `workflow_run`, `issue_comment` 중 하나 (CEL 조건) |
+
+- **리뷰는 PR 브랜치의 워크플로로 돌지 않는다**: `pull_request` 실행은 PR 브랜치의 워크플로 파일로 돌아 PR 작성자가 고칠 수 있다. 그래서 PR 이벤트는 신호만 남기고(`.github/workflows/claude-review-trigger.yml`, 권한 없음), 리뷰는 그 실행이 끝났을 때의 `workflow_run`과 댓글의 `issue_comment`로 돈다. 두 이벤트는 항상 기본 브랜치(`main`)의 워크플로로 돈다. `pull_request_target`을 쓰지 않는 이유는 PR이 향하는 브랜치의 워크플로로 돌기 때문이다. `develop`은 보호되지 않은 브랜치라, 그러면 `develop`에 푸시할 수 있는 사람이 워크플로를 고쳐 토큰을 얻을 수 있다.
+- **PR 코드를 실행하지 않는다**: PR head는 `refs/pull/<번호>/head`를 git 객체로만 받는다. 체크아웃하거나 빌드하지 않는다. 지시문, 규칙, 스크립트는 `main`의 것을 쓴다.
+- **diff 속 지시문으로 인증 정보를 얻을 수 없다**: Claude에게 도구가 없어 명령을 실행하거나 환경을 읽지 못한다. 토큰은 SDK 메모리에만 있고 프롬프트에 들어가지 않는다.
+- **리뷰 결과는 조작될 수 있다**: PR에 든 글(본문, 주석, 코드)이 Claude의 판단에 영향을 주는 것은 막지 못한다. 지시문은 PR에 든 글을 데이터로만 다루고 결과를 바꾸려는 지시문이 있으면 지적하게 하지만, 이것으로 보장되지는 않는다. 그래서 이 리뷰는 머지를 막지 않는 참고 의견이고, "문제 없음"이 사람 리뷰를 대신하지 않는다. 할 수 있는 최대 피해는 엉뚱한 댓글 하나다. 댓글의 `@`는 바꿔 적어 사람을 호출하지 못한다.
+- **잡을 나눈다**: Claude를 부르는 `review` 잡은 읽기 권한과 `id-token: write`만 갖는다. 댓글은 `pull-requests: write`만 가진 `comment` 잡이 쓴다.
+- **비용 한도**: rule은 리뷰 전용 workspace 하나에만 묶이고, 그 workspace에 지출 한도를 건다.
+- 남는 위험: `main`에 머지할 수 있는 사람은 워크플로를 바꿀 수 있다. `main`의 브랜치 규칙(PR과 검사 필수)으로 막는다.
+
+**설정 (Anthropic Console, 조직 관리자)**
+
+1. 리뷰 전용 workspace를 만들고 지출 한도를 건다.
+2. Workload identity(`platform.claude.com/keys/workload-identity`) → Connect workload → GitHub Actions. issuer는 `https://token.actions.githubusercontent.com`, 서비스 계정은 리뷰 전용으로 새로 만들어 1번 workspace에 넣는다. rule은 위 표대로 고급 일치 옵션에 넣는다.
+3. 나온 ID를 레포 Variables에 넣는다. 비밀값이 아니다. rule을 통과하지 못하면 ID를 알아도 쓸 수 없다.
+   ```bash
+   gh variable set ANTHROPIC_FEDERATION_RULE_ID -R depromeet/checkout-server -b "fdrl_..."
+   gh variable set ANTHROPIC_ORGANIZATION_ID    -R depromeet/checkout-server -b "..."
+   gh variable set ANTHROPIC_SERVICE_ACCOUNT_ID -R depromeet/checkout-server -b "svac_..."
+   gh variable set ANTHROPIC_WORKSPACE_ID       -R depromeet/checkout-server -b "wrkspc_..."
+   ```
+
+- rule이 맞지 않아 인증이 실패하면 `review` 잡의 "OIDC 토큰" 단계 로그에서 실제 claim 값(서명 제외)을 보고 rule을 고친다.
+- 워크플로 파일 이름이나 레포를 옮기면 rule의 `job_workflow_ref`·`sub`도 고친다.
+
+## 7. 검사를 추가할 자리
 
 머지를 막는 새 검사는 `ci.yml`에 잡으로 추가하고 `ci-result`와 `image`의 `needs`에 더한다. 브랜치 보호 설정은 바꾸지 않아도 된다.
 

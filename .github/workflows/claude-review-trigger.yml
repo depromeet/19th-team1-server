@@ -1,0 +1,20 @@
+name: Claude review trigger
+
+# PR 이 열리거나 draft 에서 ready 로 바뀌었다는 신호만 남긴다. 권한도 인증 정보도 쓰지 않는다.
+# 이 워크플로가 끝나면 기본 브랜치(main)의 claude-review.yml 이 workflow_run 으로 받아 리뷰한다.
+# 리뷰를 여기서 바로 하지 않는 이유: pull_request 실행은 PR 브랜치의 워크플로 파일로 돌아 PR 작성자가 고칠 수 있다. 규칙과 이유: docs/ci.md 6장
+on:
+  pull_request:
+    types: [opened, ready_for_review]
+    branches: [main, develop]
+
+permissions: {}
+
+jobs:
+  signal:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          echo "PR #$PR 리뷰 요청"

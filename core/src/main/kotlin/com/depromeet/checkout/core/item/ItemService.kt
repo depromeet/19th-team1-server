@@ -54,14 +54,14 @@ class ItemService(
         )
     }
 
-    /** I-4 오늘 남은 한도. 다시 정리(E3-7)가 생기기 전에는 그 `used` 가 0 이다. */
+    /** I-4 오늘 남은 한도. */
     fun limits(memberId: Long): ImportLimits {
         val now = clock.instant()
         val resetAt = KoreanDay.nextStart(now)
         val saved = savedItemRepository.countCreatedSince(memberId, KoreanDay.start(now)).toInt()
         return ImportLimits(
             save = ItemDailyLimit(saved, limitSettings.saveDaily, resetAt),
-            retry = ItemDailyLimit(0, limitSettings.retryDaily, resetAt),
+            retry = ItemDailyLimit(retriedToday(memberId, now), limitSettings.retryDaily, resetAt),
             reclassify = ItemDailyLimit(reclassifiedToday(memberId, now), limitSettings.reclassifyDaily, resetAt),
         )
     }
@@ -86,6 +86,26 @@ class ItemService(
 
     private fun reclassifiedToday(memberId: Long, now: Instant): Int =
         jobRepository.countReclassifySince(memberId, KoreanDay.start(now)).toInt()
+
+    private fun retriedToday(memberId: Long, now: Instant): Int =
+        jobRepository.countRetrySince(memberId, KoreanDay.start(now)).toInt()
+
+    /**
+     * I-3 다시 정리. 저장물을 정리 전으로 되돌리고 다시 정리 작업을 커밋한 뒤 발행한다. 발행이 실패해도 요청은 받아들인 것이고
+     * 재발행에 맡긴다. 직접 고른 카테고리 · 메모 · version 은 그대로다.
+     */
+    fun retry(memberId: Long, itemId: Long): ItemRetryResult {
+        val now = clock.instant()
+        val outcome = writeService.retry(memberId, itemId, now)
+        // 발행하면 워커가 바로 정리를 시작할 수 있어, 응답 카드(정리 전)를 먼저 만든다.
+        val item = checkNotNull(savedItemRepository.findById(itemId)) { "다시 정리한 저장물이 없다 itemId=$itemId" }
+        val card = importCards(listOf(item)).single()
+        publish(outcome.jobId)
+        return ItemRetryResult(
+            card = card,
+            retryLimit = ItemDailyLimit(outcome.used, limitSettings.retryDaily, KoreanDay.nextStart(now)),
+        )
+    }
 
     private fun publish(jobId: Long) {
         try {
@@ -122,20 +142,19 @@ class ItemService(
         val item = savedItemRepository.findById(itemId)
             ?.takeIf { it.memberId == memberId && it.deletedAt == null }
             ?: throw AppException(ItemError.ITEM_NOT_FOUND, "memberId=$memberId itemId=$itemId")
-        // 재분류 버튼은 정리가 끝난 미분류 저장물에서만 작업 · 횟수에 따라 갈린다. 그 밖은 조회하지 않는다.
-        if (!item.canReclassify()) {
-            return ItemDetail.of(
-                item,
-                domains,
-                reclassifying = false,
-                reclassifyLimitReached = false,
-            )
-        }
+        val now = clock.instant()
+        // 재분류 버튼은 정리가 끝난 미분류 저장물에서만, 다시 정리 버튼은 정리 실패 저장물에서만 작업 · 횟수에 따라 갈린다.
+        // 그 밖은 조회하지 않는다.
+        val reclassifiable = item.canReclassify()
+        val failed = item.failReason() != null
         return ItemDetail.of(
             item,
             domains,
-            reclassifying = jobRepository.findActiveReclassify(listOf(itemId)).isNotEmpty(),
-            reclassifyLimitReached = reclassifiedToday(memberId, clock.instant()) >= limitSettings.reclassifyDaily,
+            reclassifying = reclassifiable && jobRepository.findActiveReclassify(listOf(itemId)).isNotEmpty(),
+            reclassifyLimitReached = reclassifiable &&
+                reclassifiedToday(memberId, now) >= limitSettings.reclassifyDaily,
+            retryFailedToday = retryFailedToday(listOf(item), now).contains(itemId),
+            retryLimitReached = failed && retriedToday(memberId, now) >= limitSettings.retryDaily,
         )
     }
 
@@ -324,13 +343,37 @@ class ItemService(
     }
 
     /**
-     * 정리 상태 카드. 재분류 중인지와 정리를 마지막으로 요청한 시각은 카드들의 처리 작업을 한 번에 읽어 정한다.
+     * 정리 상태 카드. 재분류 중인지와 정리를 마지막으로 요청한 시각, 정리 한도로 실패한 날은 카드들의 처리 작업을 한 번에 읽어 정한다.
+     * 카드는 모두 한 회원의 것이다. 오늘 다시 정리 횟수는 정리 실패 카드가 있을 때만 센다.
      */
     private fun importCards(items: List<SavedItem>): List<ImportCard> {
+        val now = clock.instant()
         val ids = items.mapNotNull { it.id }
         val reclassifying = jobRepository.findActiveReclassify(ids).map { it.savedItemId }.toSet()
         val lastRequestedAt = jobRepository.findLatestAnalyzeCreatedAt(ids)
-        return items.map { ImportCard.of(it, domains, it.id in reclassifying, lastRequestedAt[it.id]) }
+        val failedToday = retryFailedToday(items, now)
+        val retryLimitReached = items.firstOrNull { it.failReason() != null }
+            ?.let { retriedToday(it.memberId, now) >= limitSettings.retryDaily }
+            ?: false
+        return items.map {
+            ImportCard.of(
+                it,
+                domains,
+                reclassifyJobActive = it.id in reclassifying,
+                lastRequestedAt = lastRequestedAt[it.id],
+                retryFailedToday = it.id in failedToday,
+                retryLimitReached = retryLimitReached,
+            )
+        }
+    }
+
+    /** [items] 중 정리 한도로 실패한 날이 오늘인 저장물의 ID. 정리 한도로 실패한 저장물만 처리 작업을 읽는다. */
+    private fun retryFailedToday(items: List<SavedItem>, now: Instant): Set<Long> {
+        val ids = items.filter { it.failReason() == ItemFailReason.DAILY_LIMIT }.mapNotNull { it.id }
+        if (ids.isEmpty()) return emptySet()
+        return jobRepository.findLatestLlmLimitFailedAt(ids)
+            .filterValues { ItemRetryState.failedToday(it, now) }
+            .keys
     }
 
     companion object {

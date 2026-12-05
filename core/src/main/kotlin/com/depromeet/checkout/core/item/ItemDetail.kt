@@ -24,18 +24,19 @@ data class ItemDetail(
     val reclassify: ItemReclassifyState,
 ) {
     companion object {
-        /** [reclassifying] 은 진행 중인 재분류 작업이 있는지, [reclassifyLimitReached] 는 오늘 재분류를 다 썼는지다. */
+        /**
+         * [reclassifying] 은 진행 중인 재분류 작업이 있는지, [reclassifyLimitReached] 는 오늘 재분류를 다 썼는지다.
+         * [retryFailedToday] 는 정리 한도로 실패한 날이 오늘인지, [retryLimitReached] 는 오늘 다시 정리를 다 썼는지다([ItemRetryState.of]).
+         */
         fun of(
             item: SavedItem,
             domains: RegistrableDomains,
             reclassifying: Boolean,
             reclassifyLimitReached: Boolean,
+            retryFailedToday: Boolean,
+            retryLimitReached: Boolean,
         ): ItemDetail {
-            val failReason = when (item.processStatus) {
-                // 원인이 기록되지 않은 정리 실패는 일시적 오류로 본다.
-                ProcessStatus.FAILED -> item.failCode ?: ItemFailReason.TEMPORARY
-                else -> null
-            }
+            val failReason = item.failReason()
             return ItemDetail(
                 itemId = checkNotNull(item.id) { "저장한 저장물만 상세를 만든다" },
                 title = item.title,
@@ -50,7 +51,7 @@ data class ItemDetail(
                 category = item.category,
                 processStatus = item.processStatus,
                 failReason = failReason,
-                retry = ItemRetryState.of(failReason),
+                retry = ItemRetryState.of(failReason, retryFailedToday, retryLimitReached),
                 linkOnly = isLinkOnly(item.processStatus, item.collectLevel),
                 reclassify = ItemReclassifyState.of(
                     item.processStatus,

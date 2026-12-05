@@ -524,6 +524,50 @@ class JpaSavedItemRepositoryTest : StorageTest() {
         assertNull(savedItemRepository.findById(id)?.memo)
     }
 
+    @Test
+    fun `다시 정리하면 정리 실패 저장물을 정리 전으로 되돌리고 실패 원인을 비운다`() {
+        val id = savedItemRepository.insert(newItem(memo = "메모")).id
+        savedItemRepository.updateProcessStatus(id, ProcessStatus.FAILED, ItemFailReason.TEMPORARY, NOW)
+        savedItemRepository.changeCategory(id, Category.PLACE, NOW)
+        val before = assertNotNull(savedItemRepository.findById(id))
+        val later = NOW.plusSeconds(60)
+
+        val updated = savedItemRepository.resetForRetry(id, later)
+
+        val item = assertNotNull(savedItemRepository.findById(id))
+        assertEquals(1, updated)
+        assertEquals(ProcessStatus.PENDING, item.processStatus)
+        assertNull(item.failCode)
+        assertEquals(later, item.updatedAt)
+        assertEquals(before.version, item.version)
+        assertEquals(Category.PLACE, item.category)
+        assertEquals(CategorySource.USER, item.categorySource)
+        assertEquals("메모", item.memo)
+    }
+
+    @Test
+    fun `정리 실패가 아닌 저장물은 다시 정리로 되돌리지 않는다`() {
+        val id = savedItemRepository.insert(newItem()).id
+        savedItemRepository.updateProcessStatus(id, ProcessStatus.DONE, null, NOW)
+
+        val updated = savedItemRepository.resetForRetry(id, NOW)
+
+        assertEquals(0, updated)
+        assertEquals(ProcessStatus.DONE, savedItemRepository.findById(id)?.processStatus)
+    }
+
+    @Test
+    fun `지운 저장물은 다시 정리로 되돌리지 않는다`() {
+        val id = savedItemRepository.insert(newItem()).id
+        savedItemRepository.updateProcessStatus(id, ProcessStatus.FAILED, ItemFailReason.TEMPORARY, NOW)
+        savedItemRepository.delete(id, NOW)
+
+        val updated = savedItemRepository.resetForRetry(id, NOW)
+
+        assertEquals(0, updated)
+        assertEquals(ProcessStatus.FAILED, savedItemRepository.findById(id)?.processStatus)
+    }
+
     private fun newItem(
         memberId: Long = 1,
         createdAt: Instant = NOW,

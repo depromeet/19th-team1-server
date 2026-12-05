@@ -62,6 +62,10 @@ data class SavedItem(
      */
     fun canReclassify(): Boolean = processStatus == ProcessStatus.DONE && category == null
 
+    /** 상세(S-3) · 다시 정리(I-3)가 보는 정리 실패 원인. 정리 실패가 아니면 null, 원인이 기록되지 않은 정리 실패는 일시적 오류로 본다. */
+    fun failReason(): ItemFailReason? =
+        if (processStatus == ProcessStatus.FAILED) failCode ?: ItemFailReason.TEMPORARY else null
+
     /** 사용자가 메모를 쓸 수 있는지. 정리 완료 · 정리 실패만 된다(PRD INSIGHT-05). 정리 전 · 정리 중 상세는 원문만 연다. */
     fun canEditMemo(): Boolean = processStatus == ProcessStatus.DONE || processStatus == ProcessStatus.FAILED
 

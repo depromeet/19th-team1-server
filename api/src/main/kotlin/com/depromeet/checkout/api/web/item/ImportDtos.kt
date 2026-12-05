@@ -7,12 +7,13 @@ import com.depromeet.checkout.core.item.ImportLimits
 import com.depromeet.checkout.core.item.ImportStatus
 import com.depromeet.checkout.core.item.ItemDailyLimit
 import com.depromeet.checkout.core.item.ItemFailReason
+import com.depromeet.checkout.core.item.ItemRetryResult
 import com.depromeet.checkout.core.item.ItemSaveResult
 import com.depromeet.checkout.core.item.Platform
 import io.swagger.v3.oas.annotations.media.Schema
 import java.time.Instant
 
-// 가져오기 API(spec `be/api-import.md`)의 요청 · 응답 모양. I-3 의 동작은 E3-8 에서 채운다.
+// 가져오기 API(spec `be/api-import.md`)의 요청 · 응답 모양.
 
 data class ItemSaveRequest(
     @Schema(
@@ -138,7 +139,14 @@ data class ItemRetryResponse(
     val item: ImportCardResponse,
     @Schema(description = "다시 정리 한도")
     val retryLimit: ItemDailyLimitResponse,
-)
+) {
+    companion object {
+        fun from(result: ItemRetryResult) = ItemRetryResponse(
+            item = ImportCardResponse.from(result.card),
+            retryLimit = ItemDailyLimitResponse.from(result.retryLimit),
+        )
+    }
+}
 
 data class ImportLimitsResponse(
     @Schema(description = "저장 한도. 하루 개수는 limit 이다. '오늘 N개 남음'은 save.limit - save.used")

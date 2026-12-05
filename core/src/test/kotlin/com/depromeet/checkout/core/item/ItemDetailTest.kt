@@ -8,8 +8,20 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ItemDetailTest {
-    private fun detailOf(item: SavedItem, reclassifying: Boolean = false, reclassifyLimitReached: Boolean = false) =
-        ItemDetail.of(item, FakeRegistrableDomains(), reclassifying, reclassifyLimitReached)
+    private fun detailOf(
+        item: SavedItem,
+        reclassifying: Boolean = false,
+        reclassifyLimitReached: Boolean = false,
+        retryFailedToday: Boolean = false,
+        retryLimitReached: Boolean = false,
+    ) = ItemDetail.of(
+        item,
+        FakeRegistrableDomains(),
+        reclassifying,
+        reclassifyLimitReached,
+        retryFailedToday,
+        retryLimitReached,
+    )
 
     @Test
     fun `원문 주소의 도메인으로 플랫폼 이름을 정한다`() {
@@ -73,6 +85,20 @@ class ItemDetailTest {
 
         assertEquals(ItemFailReason.TEMPORARY, detail.failReason)
         assertEquals(ItemRetryState.AVAILABLE, detail.retry)
+    }
+
+    @Test
+    fun `정리 한도로 실패한 날이면 다음 날을 기다린다`() {
+        val item = savedItem(id = 1, processStatus = ProcessStatus.FAILED, failCode = ItemFailReason.DAILY_LIMIT)
+
+        assertEquals(ItemRetryState.WAIT_NEXT_DAY, detailOf(item, retryFailedToday = true).retry)
+    }
+
+    @Test
+    fun `오늘 다시 정리를 다 썼으면 누를 수 없다`() {
+        val item = savedItem(id = 1, processStatus = ProcessStatus.FAILED, failCode = ItemFailReason.TEMPORARY)
+
+        assertEquals(ItemRetryState.LIMIT_REACHED, detailOf(item, retryLimitReached = true).retry)
     }
 
     @Test

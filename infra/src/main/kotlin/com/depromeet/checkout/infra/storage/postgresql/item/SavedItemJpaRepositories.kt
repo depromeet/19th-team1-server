@@ -182,6 +182,15 @@ interface SavedItemJpaRepository : JpaRepository<SavedItemJpaEntity, Long> {
         @Param("editable") editable: Collection<ProcessStatus>,
         @Param("now") now: Instant,
     ): Int
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(
+        """
+        update SavedItemJpaEntity e set e.processStatus = 'PENDING', e.failCode = null, e.updatedAt = :now
+        where e.id = :id and e.processStatus = 'FAILED' and e.deletedAt is null
+        """,
+    )
+    fun resetForRetry(@Param("id") id: Long, @Param("now") now: Instant): Int
 }
 
 /**

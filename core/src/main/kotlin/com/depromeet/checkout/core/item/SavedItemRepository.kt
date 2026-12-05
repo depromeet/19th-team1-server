@@ -108,4 +108,10 @@ interface SavedItemRepository {
 
     /** 정리 상태 확인(I-5). [ids] 중 지우지 않은 내 저장물을 처리 상태와 관계없이 준다. 순서는 정하지 않는다. */
     fun findMineByIds(memberId: Long, ids: Collection<Long>): List<SavedItem>
+
+    /**
+     * 다시 정리(I-3). 정리 실패이고 지우지 않은 저장물만 정리 전으로 되돌리고 실패 원인을 비운다. version · 카테고리 · 메모는 그대로다.
+     * 갱신한 행 수(0 또는 1)를 돌려준다.
+     */
+    fun resetForRetry(id: Long, now: Instant): Int
 }

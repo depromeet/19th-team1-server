@@ -1,5 +1,8 @@
 package com.depromeet.checkout.core.item
 
+import com.depromeet.checkout.core.common.KoreanDay
+import java.time.Instant
+
 // 컬렉션 · 가져오기 화면이 그리는 저장물 상태(spec `be/api-collection.md`, `be/api-import.md`). 값을 정하는 규칙은 core 에 둔다.
 
 /** S-2 목록의 필터. 세 목록 모두 저장한 시각 순이다. */
@@ -71,13 +74,19 @@ enum class ItemRetryState {
 
     companion object {
         /**
-         * [WAIT_NEXT_DAY] · [LIMIT_REACHED] 는 다시 정리(E3-7)를 만들 때 더한다. 그때까지 주지 않는다.
-         * 하루 한도 초과(DAILY_LIMIT)도 그때까지는 [AVAILABLE] 이다.
+         * [failReason] 은 정리 실패 원인(정리 실패가 아니면 null), [failedToday] 는 정리 한도로 실패한 날이 오늘인지,
+         * [limitReached] 는 오늘 다시 정리를 다 썼는지다. 다시 정리(I-3)의 409 · 429 판정도 이 순서를 따라, 둘 다 걸리면 409 다.
          */
-        fun of(failReason: ItemFailReason?): ItemRetryState = when (failReason) {
-            null, ItemFailReason.ACCESS_DENIED -> HIDDEN
-            ItemFailReason.TEMPORARY, ItemFailReason.DAILY_LIMIT -> AVAILABLE
+        fun of(failReason: ItemFailReason?, failedToday: Boolean, limitReached: Boolean): ItemRetryState = when {
+            failReason == null || failReason == ItemFailReason.ACCESS_DENIED -> HIDDEN
+            failReason == ItemFailReason.DAILY_LIMIT && failedToday -> WAIT_NEXT_DAY
+            limitReached -> LIMIT_REACHED
+            else -> AVAILABLE
         }
+
+        /** [failedAt](마지막으로 실패한 정리 작업이 끝난 시각)이 [now] 와 같은 한국 날짜인가. */
+        fun failedToday(failedAt: Instant?, now: Instant): Boolean =
+            failedAt != null && !failedAt.isBefore(KoreanDay.start(now))
     }
 }
 

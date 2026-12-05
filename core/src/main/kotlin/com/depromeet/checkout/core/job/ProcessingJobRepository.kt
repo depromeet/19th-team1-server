@@ -64,4 +64,16 @@ interface ProcessingJobRepository {
 
     /** 회원의 저장물에 [since] 이후 만든 재분류 작업 수. 끝난 작업과 지운 저장물의 작업도 센다(하루 재분류 한도). */
     fun countReclassifySince(memberId: Long, since: Instant): Long
+
+    // 다시 정리(I-3) 작업은 ANALYZE · RETRY 다. 이 사유의 작업은 다시 정리 요청만 만든다.
+
+    /** 회원의 저장물에 [since] 이후 만든 다시 정리 작업 수. 끝난 작업과 지운 저장물의 작업도 센다(하루 다시 정리 한도). */
+    fun countRetrySince(memberId: Long, since: Instant): Long
+
+    /**
+     * [savedItemIds] 마다 마지막으로 LLM 사용량 상한(`LLM_LIMIT_EXCEEDED`)으로 실패한 작업이 끝난 시각. 작업 종류 · 사유는 보지 않는다.
+     * 그런 작업이 없으면 빠진다. 정리 한도로 실패한 날을 정하는 데 쓴다. 정리를 마무리하는 작업이면 무엇이든(메모 변경 벡터 포함)
+     * 저장물을 정리 한도 실패로 만들 수 있기 때문이다.
+     */
+    fun findLatestLlmLimitFailedAt(savedItemIds: Collection<Long>): Map<Long, Instant>
 }

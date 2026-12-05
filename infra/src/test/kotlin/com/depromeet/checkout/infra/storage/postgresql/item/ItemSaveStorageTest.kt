@@ -3,8 +3,10 @@ package com.depromeet.checkout.infra.storage.postgresql.item
 import com.depromeet.checkout.core.common.error.AppException
 import com.depromeet.checkout.core.item.CollectLevel
 import com.depromeet.checkout.core.item.ItemError
+import com.depromeet.checkout.core.item.ItemFailReason
 import com.depromeet.checkout.core.item.ItemLimitSettings
 import com.depromeet.checkout.core.item.ItemReclassifyOutcome
+import com.depromeet.checkout.core.item.ItemRetryOutcome
 import com.depromeet.checkout.core.item.ItemSaveOutcome
 import com.depromeet.checkout.core.item.ItemWriteService
 import com.depromeet.checkout.core.item.Platform
@@ -29,7 +31,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 
 /**
- * 링크 저장(I-1) · 메모(S-6) · 재분류(S-9)가 실제 DB 에서 동시 요청을 막는지. 저장소 테스트에는 core 서비스가 올라오지 않아
+ * 링크 저장(I-1) · 메모(S-6) · 재분류(S-9) · 다시 정리(I-3)가 실제 DB 에서 동시 요청을 막는지. 저장소 테스트에는 core 서비스가 올라오지 않아
  * [ItemWriteService] 를 직접 만들고, 서비스의 `@Transactional` 대신 [TransactionTemplate] 으로 트랜잭션을 연다.
  */
 class ItemSaveStorageTest : StorageTest() {
@@ -50,7 +52,7 @@ class ItemSaveStorageTest : StorageTest() {
             memberRepository,
             savedItemRepository,
             jobRepository,
-            ItemLimitSettings(saveDaily = LIMIT, retryDaily = 5, reclassifyDaily = LIMIT),
+            ItemLimitSettings(saveDaily = LIMIT, retryDaily = LIMIT, reclassifyDaily = LIMIT),
         )
     }
 
@@ -114,6 +116,57 @@ class ItemSaveStorageTest : StorageTest() {
         assertEquals(1, results.count { it is ItemReclassifyOutcome })
         assertEquals(3, results.count { it == ItemError.ITEM_RECLASSIFY_NOT_ALLOWED })
         assertEquals(1, countJobs(memberId))
+    }
+
+    @Test
+    fun `같은 회원이 동시에 한도보다 많이 다시 정리를 요청해도 한도만큼만 받아들인다`() {
+        val memberId = agreedMember()
+        val itemIds = (1..LIMIT + 2).map { failedItem(memberId, it) }
+
+        val results = concurrently(itemIds.size) { i -> retry(memberId, itemIds[i - 1]) }
+
+        assertEquals(LIMIT, results.count { it is ItemRetryOutcome })
+        assertEquals(2, results.count { it == ItemError.ITEM_RETRY_LIMIT_EXCEEDED })
+        assertEquals(LIMIT.toLong(), countJobs(memberId))
+        assertEquals(2, itemIds.count { savedItemRepository.findById(it)!!.processStatus == ProcessStatus.FAILED })
+    }
+
+    @Test
+    fun `같은 저장물에 동시에 다시 정리를 요청해도 하나만 받아들이고 나머지는 409 다`() {
+        val memberId = agreedMember()
+        val itemId = failedItem(memberId, 1)
+
+        val results = concurrently(4) { retry(memberId, itemId) }
+
+        assertEquals(1, results.count { it is ItemRetryOutcome })
+        assertEquals(3, results.count { it == ItemError.ITEM_RETRY_NOT_ALLOWED })
+        assertEquals(1, countJobs(memberId))
+        assertEquals(ProcessStatus.PENDING, savedItemRepository.findById(itemId)!!.processStatus)
+    }
+
+    /** 다시 정리 결과나 에러 코드. */
+    private fun retry(memberId: Long, itemId: Long): Any = try {
+        transactionTemplate.execute { writeService.retry(memberId, itemId, NOW) }!!
+    } catch (e: AppException) {
+        e.errorCode
+    }
+
+    /** 일시적 오류로 정리 실패한 저장물. */
+    private fun failedItem(memberId: Long, number: Int): Long {
+        val id = savedItemRepository.insert(
+            SavedItem.create(
+                memberId = memberId,
+                originalUrl = "https://example.com/retry/$number",
+                normalizedUrl = "https://example.com/retry/$number",
+                normalizedUrlHash = number.toString(16).padStart(64, 'd'),
+                platform = Platform.OTHER,
+                collectLevel = CollectLevel.AUTO,
+                memo = null,
+                now = NOW,
+            ),
+        ).id
+        savedItemRepository.updateProcessStatus(id, ProcessStatus.FAILED, ItemFailReason.TEMPORARY, NOW)
+        return id
     }
 
     /** 재분류 결과나 에러 코드. */

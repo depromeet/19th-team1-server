@@ -14,6 +14,7 @@ import com.depromeet.checkout.core.item.ImportStatus
 import com.depromeet.checkout.core.item.ItemCursor
 import com.depromeet.checkout.core.item.ItemDailyLimit
 import com.depromeet.checkout.core.item.ItemError
+import com.depromeet.checkout.core.item.ItemRetryResult
 import com.depromeet.checkout.core.item.ItemSaveResult
 import com.depromeet.checkout.core.item.ItemService
 import com.depromeet.checkout.core.item.Platform
@@ -37,7 +38,6 @@ import java.time.Instant
 
 /**
  * 가져오기 API(spec `be/api-import.md`). 서비스를 목으로 두고 요청 · 응답 변환을 본다. 경로 · 응답 모양은 OpenApiDocsTest 가 본다.
- * I-3 은 E3-8 에서 동작을 채운다.
  */
 @WebMvcTest(controllers = [ImportController::class])
 @Import(SecurityConfig::class, AuthenticationErrorEntryPoint::class, TestJwt.DecoderConfig::class)
@@ -107,6 +107,38 @@ class ImportControllerTest {
             willThrow(AppException(error)).given(itemService).save(42, "x", null)
 
             mockMvc.perform(authorized(post("/api/v1/items")).json("""{"url":"x"}"""))
+                .andExpect(status().`is`(httpStatus))
+                .andExpect(jsonPath("$.code").value(error.name))
+        }
+    }
+
+    @Test
+    fun `I-3 다시 정리를 받아들이면 202 와 정리 전 카드와 다시 정리 한도를 준다`() {
+        given(itemService.retry(42, 41))
+            .willReturn(ItemRetryResult(card = card(), retryLimit = ItemDailyLimit(2, 5, RESET_AT)))
+
+        mockMvc.perform(authorized(post("/api/v1/items/41/retry")))
+            .andExpect(status().isAccepted)
+            .andExpect(jsonPath("$.data.item.itemId").value(41))
+            .andExpect(jsonPath("$.data.item.chip").value("PENDING"))
+            .andExpect(jsonPath("$.data.item.retryable").value(false))
+            .andExpect(jsonPath("$.data.item.requestedAt").value("2026-12-12T03:00:00Z"))
+            .andExpect(jsonPath("$.data.retryLimit.used").value(2))
+            .andExpect(jsonPath("$.data.retryLimit.limit").value(5))
+            .andExpect(jsonPath("$.data.retryLimit.resetAt").value("2026-12-12T15:00:00Z"))
+    }
+
+    @Test
+    fun `I-3 서비스가 거절하면 그 에러 코드의 상태로 응답한다`() {
+        listOf(
+            AuthError.AUTH_TERMS_AGREEMENT_REQUIRED to 403,
+            ItemError.ITEM_NOT_FOUND to 404,
+            ItemError.ITEM_RETRY_NOT_ALLOWED to 409,
+            ItemError.ITEM_RETRY_LIMIT_EXCEEDED to 429,
+        ).forEach { (error, httpStatus) ->
+            willThrow(AppException(error)).given(itemService).retry(42, 41)
+
+            mockMvc.perform(authorized(post("/api/v1/items/41/retry")))
                 .andExpect(status().`is`(httpStatus))
                 .andExpect(jsonPath("$.code").value(error.name))
         }

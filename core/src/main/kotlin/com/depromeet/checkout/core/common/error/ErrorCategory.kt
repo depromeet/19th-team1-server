@@ -18,7 +18,4 @@ enum class ErrorCategory {
     /** 하루 한도를 다 썼다(저장 · 다시 정리 · 재분류). */
     TOO_MANY_REQUESTS,
     INTERNAL,
-
-    /** 계약(경로 · 요청 · 응답 모양)만 열어 두고 동작은 아직 없다. */
-    NOT_IMPLEMENTED,
 }

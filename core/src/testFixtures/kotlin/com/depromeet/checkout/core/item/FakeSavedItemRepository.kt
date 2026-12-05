@@ -191,6 +191,11 @@ class FakeSavedItemRepository : SavedItemRepository {
     override fun findMineByIds(memberId: Long, ids: Collection<Long>): List<SavedItem> =
         ids.toSet().mapNotNull { items[it]?.takeIf { item -> item.memberId == memberId && item.deletedAt == null } }
 
+    override fun resetForRetry(id: Long, now: Instant): Int =
+        update(id, { it.deletedAt == null && it.processStatus == ProcessStatus.FAILED }) {
+            it.copy(processStatus = ProcessStatus.PENDING, failCode = null, updatedAt = now)
+        }
+
     companion object {
         private val MEMO_EDITABLE = setOf(ProcessStatus.DONE, ProcessStatus.FAILED)
         private val CATEGORY_CHANGEABLE = setOf(ProcessStatus.DONE, ProcessStatus.FAILED)

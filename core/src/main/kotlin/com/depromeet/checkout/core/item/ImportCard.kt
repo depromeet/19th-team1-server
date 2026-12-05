@@ -45,13 +45,15 @@ data class ImportCard(
     companion object {
         /**
          * [reclassifyJobActive] 는 진행 중인 재분류 작업이 있는지, [lastRequestedAt] 은 가장 최근 정리 작업을 만든 시각이다.
-         * 정리 작업이 없으면 null 이고 저장한 시각을 쓴다.
+         * 정리 작업이 없으면 null 이고 저장한 시각을 쓴다. [retryFailedToday] · [retryLimitReached] 는 [ItemRetryState.of] 에 넘긴다.
          */
         fun of(
             item: SavedItem,
             domains: RegistrableDomains,
             reclassifyJobActive: Boolean,
             lastRequestedAt: Instant?,
+            retryFailedToday: Boolean,
+            retryLimitReached: Boolean,
         ): ImportCard {
             // 재분류 중에 카테고리를 직접 고르면 작업이 남아 있어도 재분류 중이 아니다. S-3 `reclassify` 가 HIDDEN 인 것과 맞춘다.
             val reclassifying = reclassifyJobActive && item.canReclassify()
@@ -65,7 +67,8 @@ data class ImportCard(
                 platformName = LinkSites.platformName(item.originalUrl, domains),
                 chip = chip,
                 failReason = failReason,
-                retryable = chip == ImportChip.FAILED && ItemRetryState.of(failReason) == ItemRetryState.AVAILABLE,
+                retryable = chip == ImportChip.FAILED &&
+                    ItemRetryState.of(failReason, retryFailedToday, retryLimitReached) == ItemRetryState.AVAILABLE,
                 memoNeeded = isLinkOnly(item.processStatus, item.collectLevel) && item.memo == null,
                 reclassifying = reclassifying,
                 requestedAt = lastRequestedAt ?: item.createdAt,
@@ -106,3 +109,9 @@ data class ImportStatus(
     /** 정리 · 분류가 끝나 목록에서 빠진 저장물. 요청한 ID 순서다. */
     val completedItemIds: List<Long>,
 )
+
+/** 다시 정리(I-3) 결과. [card] 는 받아들여 정리 전이 된 저장물의 카드다. */
+data class ItemRetryResult(val card: ImportCard, val retryLimit: ItemDailyLimit)
+
+/** [ItemWriteService.retry] 가 만든 다시 정리 작업과 이 요청까지 센 오늘 다시 정리 횟수. */
+data class ItemRetryOutcome(val jobId: Long, val used: Int)

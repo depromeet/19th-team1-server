@@ -22,7 +22,6 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse as SwaggerResponse
 
 /**
  * 가져오기 API (spec `be/api-import.md` I-1 ~ I-5).
- * I-3 은 계약만 열어 두고 501 이다. E3-8 에서 서비스 호출로 바꾼다.
  */
 @Tag(name = "가져오기", description = "링크 저장, 정리 상태 목록 · 확인, 다시 정리, 오늘 남은 한도")
 @RestController
@@ -73,18 +72,19 @@ class ImportController(private val itemService: ItemService) {
 
     @Operation(
         summary = "I-3 다시 정리하기",
-        description = NOT_IMPLEMENTED_NOTE +
-            "요청 본문은 없다. 정리 실패 저장물을 처음부터 다시 정리한다. 직접 고른 카테고리와 메모는 바뀌지 않는다. " +
+        description =
+        "요청 본문은 없다. 정리 실패 저장물을 처음부터 다시 정리한다. 직접 고른 카테고리와 메모는 바뀌지 않는다. " +
             "받아들인 요청만 다시 정리 한도에 센다. 요청이 겹치면 하나만 받아들이고 나머지는 409 다. " +
             "403 AUTH_TERMS_AGREEMENT_REQUIRED, 404 ITEM_NOT_FOUND, " +
-            "409 ITEM_RETRY_NOT_ALLOWED(정리 실패가 아님 · 원문 접근 제한 · 정리 한도로 실패한 날), 429 ITEM_RETRY_LIMIT_EXCEEDED.",
+            "409 ITEM_RETRY_NOT_ALLOWED(정리 실패가 아님 · 원문 접근 제한 · 정리 한도로 실패한 날), 429 ITEM_RETRY_LIMIT_EXCEEDED. " +
+            "409 와 429 에 함께 걸리면 409 다.",
     )
     @PostMapping("/items/{itemId}/retry")
     @ResponseStatus(HttpStatus.ACCEPTED)
     fun retry(
         @Parameter(hidden = true) @CurrentMemberId memberId: Long,
         @PathVariable itemId: Long,
-    ): ApiResponse<ItemRetryResponse> = notImplemented("I-3")
+    ): ApiResponse<ItemRetryResponse> = ApiResponse(ItemRetryResponse.from(itemService.retry(memberId, itemId)))
 
     @Operation(
         summary = "I-4 오늘 남은 한도",

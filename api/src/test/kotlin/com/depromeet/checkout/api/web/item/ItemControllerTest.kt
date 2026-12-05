@@ -50,7 +50,7 @@ import kotlin.test.assertTrue
 
 /**
  * 컬렉션 · 저장물 상세 API(spec `be/api-collection.md`). 서비스는 목으로 두고 요청 변환 · 응답 모양 · 에러를 본다.
- * 경로 목록은 OpenApiDocsTest 가 본다. 동작이 아직 없는 API(501)는 요청 모양만 본다.
+ * 경로 목록은 OpenApiDocsTest 가 본다.
  */
 @WebMvcTest(controllers = [ItemController::class])
 @Import(SecurityConfig::class, AuthenticationErrorEntryPoint::class, TestJwt.DecoderConfig::class)
@@ -544,10 +544,10 @@ class ItemControllerTest {
 
     private fun MockHttpServletRequestBuilder.json(body: String) = contentType(MediaType.APPLICATION_JSON).content(body)
 
-    /** 요청을 받아들인다: 동작이 생기기 전에는 501, 생긴 뒤에는 그 API 의 성공 응답(2xx)이다. 4xx · 500 이면 실패한다. */
+    /** 요청을 받아들인다: 그 API 의 성공 응답(2xx)이다. 4xx · 500 이면 실패한다. */
     private fun ResultActions.andExpectAccepted() = andExpect {
         val status = HttpStatus.valueOf(it.response.status)
-        assertTrue(status.is2xxSuccessful || status == HttpStatus.NOT_IMPLEMENTED, "status=$status")
+        assertTrue(status.is2xxSuccessful, "status=$status")
     }
 
     companion object {

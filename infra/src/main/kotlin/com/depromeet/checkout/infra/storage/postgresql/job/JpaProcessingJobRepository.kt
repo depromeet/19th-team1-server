@@ -70,4 +70,14 @@ class JpaProcessingJobRepository(private val jobJpaRepository: ProcessingJobJpaR
 
     override fun countReclassifySince(memberId: Long, since: Instant): Long =
         jobJpaRepository.countReclassifySince(memberId, since)
+
+    override fun countRetrySince(memberId: Long, since: Instant): Long =
+        jobJpaRepository.countRetrySince(memberId, since)
+
+    override fun findLatestProcessingFailedAt(savedItemIds: Collection<Long>): Map<Long, Instant> =
+        if (savedItemIds.isEmpty()) {
+            emptyMap()
+        } else {
+            jobJpaRepository.findLatestProcessingFailedAt(savedItemIds).associate { it.savedItemId to it.completedAt }
+        }
 }

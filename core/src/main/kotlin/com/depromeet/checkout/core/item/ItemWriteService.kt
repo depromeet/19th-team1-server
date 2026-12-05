@@ -92,6 +92,49 @@ class ItemWriteService(
         return ItemReclassifyOutcome(jobId, used + 1)
     }
 
+    /**
+     * I-3 정리 실패 저장물을 정리 전으로 되돌리고 다시 정리 작업을 만든다. 판정 순서: 약관 동의(403) → 내 저장물(404)
+     * → 다시 정리할 수 없는 저장물(409) → 하루 한도(429). 409 · 429 는 [ItemRetryState] 의 순서를 따라 둘 다 걸리면 409 다.
+     * 회원 행을 잠가 같은 회원의 다시 정리 요청을 차례대로 처리해, 동시에 와도 하루 한도를 넘지 않고 같은 저장물은 하나만 받아들인다.
+     * 받아들인 요청만 센다. 워커의 자동 재시도는 같은 작업을 다시 시도하므로 세지 않는다.
+     */
+    @Transactional
+    fun retry(memberId: Long, itemId: Long, now: Instant): ItemRetryOutcome {
+        requireTermsAgreed(memberId)
+        val item = savedItemRepository.findById(itemId)
+            ?.takeIf { it.memberId == memberId && it.deletedAt == null }
+            ?: throw AppException(ItemError.ITEM_NOT_FOUND, "memberId=$memberId itemId=$itemId")
+        val failReason = item.failReason()
+        val failedAt = if (failReason == ItemFailReason.DAILY_LIMIT) {
+            jobRepository.findLatestProcessingFailedAt(listOf(itemId))[itemId]
+        } else {
+            null
+        }
+        val used = jobRepository.countRetrySince(memberId, KoreanDay.start(now)).toInt()
+        val state = ItemRetryState.of(
+            failReason,
+            ItemRetryState.failedToday(failedAt, now),
+            used >= settings.retryDaily,
+        )
+        if (state == ItemRetryState.HIDDEN || state == ItemRetryState.WAIT_NEXT_DAY) {
+            throw AppException(ItemError.ITEM_RETRY_NOT_ALLOWED, "itemId=$itemId state=$state failReason=$failReason")
+        }
+        // 5분이 지나 정리 실패가 됐지만 정리 작업이 아직 끝나지 않았다. 그 작업이 결과를 덮을 수 있어 받지 않는다.
+        if (jobRepository.existsActiveAnalyze(itemId)) {
+            throw AppException(ItemError.ITEM_RETRY_NOT_ALLOWED, "itemId=$itemId analyzing")
+        }
+        if (state == ItemRetryState.LIMIT_REACHED) {
+            throw AppException(ItemError.ITEM_RETRY_LIMIT_EXCEEDED, "memberId=$memberId used=$used")
+        }
+        if (savedItemRepository.resetForRetry(itemId, now) == 0) {
+            throw AppException(ItemError.ITEM_RETRY_NOT_ALLOWED, "itemId=$itemId not failed")
+        }
+        // 위에서 진행 중인 작업이 없음을 봤어도 유일 인덱스에 걸리면 409 이고, 되돌리기는 같은 트랜잭션이라 롤백된다.
+        val jobId = createAnalyzeJob(itemId, JobReason.RETRY, now)
+            ?: throw AppException(ItemError.ITEM_RETRY_NOT_ALLOWED, "itemId=$itemId analyzing")
+        return ItemRetryOutcome(jobId, used + 1)
+    }
+
     /** 필수 약관 동의가 남았거나 외부 AI 전송 동의를 철회한 회원은 외부 AI 로 보내는 저장을 할 수 없다(`Member.canSendToExternalAi`). */
     private fun requireTermsAgreed(memberId: Long) {
         val member = memberRepository.lockById(memberId)

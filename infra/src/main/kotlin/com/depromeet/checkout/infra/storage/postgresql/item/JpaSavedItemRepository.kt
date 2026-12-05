@@ -229,6 +229,9 @@ class JpaSavedItemRepository(
         return importJpaRepository.findMineByIds(memberId, ids).map { it.toDomain() }
     }
 
+    @Transactional
+    override fun resetForRetry(id: Long, now: Instant): Int = savedItemJpaRepository.resetForRetry(id, now)
+
     companion object {
         /** 정리 전 · 정리 중에는 메모를 쓸 수 없다(S-6 409). */
         private val MEMO_EDITABLE = listOf(ProcessStatus.DONE, ProcessStatus.FAILED)

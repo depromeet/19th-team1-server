@@ -19,7 +19,7 @@ import java.time.Instant
  *   진행 중인 같은 종류의 작업이 있어 넣지 못하면 그 작업이 마무리한다.
  * - 철회가 이어지면 정리를 마무리할 작업일 때만 저장물을 정리 전으로 둔다. 정리 작업은 처음 정리 · 다시 정리(INITIAL · RETRY)이고,
  *   벡터 작업은 [embedFinishesProcessing] 이 정한다(메모 변경 · 재분류 벡터도 진행 중인 정리 작업이 없으면 마무리한다).
- *   철회 때 정리 중이던 저장물은 정리 전으로 보이고(PRD COMMON-03), 다시 정리를 요청한 정리 실패 · 완료 저장물도 다시 동의하면 이어 간다.
+ *   철회 때 정리 중이던 저장물은 정리 전으로 보이고(PRD COMMON-03), 다시 동의하면 이어 간다. 다시 정리는 요청(I-3) 때 이미 정리 전이다.
  */
 internal fun pauseForExternalAiWithdrawal(
     job: ProcessingJob,
@@ -35,7 +35,7 @@ internal fun pauseForExternalAiWithdrawal(
     }
     val firstProcessing = job.reason == JobReason.INITIAL || job.reason == JobReason.RETRY
     val pause = when (job.jobType) {
-        // 정리 작업은 시작할 때 철회 상태면 상태를 바꾸지 않으므로, 다시 정리 대상이던 정리 실패 · 완료 저장물도 정리 전으로 둔다.
+        // 처음 정리 · 다시 정리 저장물은 시작 전에 정리 전이고, 시작할 때 철회 상태면 그대로 둔다. 정리 전이 아니면(정리 중) 정리 전으로 둔다.
         JobType.ANALYZE -> firstProcessing && item.processStatus != ProcessStatus.PENDING
         // 벡터 작업은 끝날 때 정리를 마무리할 작업만. 완료 · 실패 때와 같은 기준이다.
         JobType.EMBED -> embedFinishesProcessing(job, item, jobRepository)

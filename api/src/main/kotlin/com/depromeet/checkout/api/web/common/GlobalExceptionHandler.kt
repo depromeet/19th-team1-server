@@ -17,7 +17,7 @@ import org.springframework.web.ErrorResponse as SpringErrorResponse
 
 /**
  * 모든 예외를 실패 응답 형식으로 바꾸는 한 곳.
- * 응답 메시지는 에러 코드의 문구만 쓰고, 예외의 상세 내용은 로그에만 남긴다. 500대 응답(501 제외)은 ERROR, 나머지는 WARN 으로 기록한다.
+ * 응답 메시지는 에러 코드의 문구만 쓰고, 예외의 상세 내용은 로그에만 남긴다. 500대 응답은 ERROR, 나머지는 WARN 으로 기록한다.
  */
 @RestControllerAdvice
 class GlobalExceptionHandler {
@@ -53,8 +53,7 @@ class GlobalExceptionHandler {
     }
 
     private fun respond(errorCode: ErrorCode, status: HttpStatus, e: Exception): ResponseEntity<ErrorResponse> {
-        // 501 은 계약만 열어 둔 API 의 정해진 응답이라 장애가 아니다. 알림 기준인 ERROR 로 남기지 않는다.
-        if (status.is5xxServerError && status != HttpStatus.NOT_IMPLEMENTED) {
+        if (status.is5xxServerError) {
             log.error("[{}] {}", errorCode.name, e.message, e)
         } else {
             log.warn("[{}] {}", errorCode.name, e.message)
@@ -68,7 +67,6 @@ class GlobalExceptionHandler {
         ErrorCategory.CONFLICT -> HttpStatus.CONFLICT
         ErrorCategory.TOO_MANY_REQUESTS -> HttpStatus.TOO_MANY_REQUESTS
         ErrorCategory.INTERNAL -> HttpStatus.INTERNAL_SERVER_ERROR
-        ErrorCategory.NOT_IMPLEMENTED -> HttpStatus.NOT_IMPLEMENTED
         ErrorCategory.UNAUTHORIZED -> HttpStatus.UNAUTHORIZED
         ErrorCategory.FORBIDDEN -> HttpStatus.FORBIDDEN
     }

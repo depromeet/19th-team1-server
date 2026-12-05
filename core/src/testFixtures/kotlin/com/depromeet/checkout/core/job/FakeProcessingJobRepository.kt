@@ -121,6 +121,24 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
         it.isReclassify() && !it.createdAt.isBefore(since) && memberOf(it.savedItemId) == memberId
     }.toLong()
 
+    @Synchronized
+    override fun countRetrySince(memberId: Long, since: Instant): Long = jobs.values.count {
+        it.jobType == JobType.ANALYZE &&
+            it.reason == JobReason.RETRY &&
+            !it.createdAt.isBefore(since) &&
+            memberOf(it.savedItemId) == memberId
+    }.toLong()
+
+    @Synchronized
+    override fun findLatestProcessingFailedAt(savedItemIds: Collection<Long>): Map<Long, Instant> = jobs.values
+        .filter {
+            it.savedItemId in savedItemIds &&
+                it.status == JobStatus.FAILED &&
+                (it.reason == JobReason.INITIAL || it.reason == JobReason.RETRY)
+        }
+        .groupBy { it.savedItemId }
+        .mapValues { (_, jobs) -> jobs.maxOf { checkNotNull(it.completedAt) { "실패한 작업은 끝난 시각이 있다" } } }
+
     private fun ProcessingJob.isReclassify() = jobType == JobType.ANALYZE && reason == JobReason.CATEGORY_CHANGED
 
     private fun ProcessingJob.isRunningAttempt(attempt: Int) = status == JobStatus.RUNNING && attemptCount == attempt

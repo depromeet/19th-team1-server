@@ -175,16 +175,18 @@ interface ProcessingJobJpaRepository : JpaRepository<ProcessingJobJpaEntity, Lon
     )
     fun countRetrySince(@Param("memberId") memberId: Long, @Param("since") since: Instant): Long
 
-    /** 저장물마다 마지막으로 실패한 처음 정리 · 다시 정리 작업(정리 · 벡터)이 끝난 시각. idx_processing_job_saved_item 을 탄다. */
+    /** 저장물마다 마지막으로 [errorCode] 로 실패한 작업이 끝난 시각. idx_processing_job_saved_item 을 탄다. */
     @Query(
         """
         select j.savedItemId as savedItemId, max(j.completedAt) as completedAt from ProcessingJobJpaEntity j
-        where j.savedItemId in :savedItemIds and j.reason in ('INITIAL', 'RETRY')
-          and j.status = 'FAILED'
+        where j.savedItemId in :savedItemIds and j.status = 'FAILED' and j.lastErrorCode = :errorCode
         group by j.savedItemId
         """,
     )
-    fun findLatestProcessingFailedAt(@Param("savedItemIds") savedItemIds: Collection<Long>): List<LatestJobCompletedAt>
+    fun findLatestLlmLimitFailedAt(
+        @Param("savedItemIds") savedItemIds: Collection<Long>,
+        @Param("errorCode") errorCode: String,
+    ): List<LatestJobCompletedAt>
 }
 
 /** 저장물별 가장 최근 작업 생성 시각(조회 결과 모양). */

@@ -3,6 +3,7 @@ package com.depromeet.checkout.infra.storage.postgresql.job
 import com.depromeet.checkout.core.job.JobStatus
 import com.depromeet.checkout.core.job.ProcessingJob
 import com.depromeet.checkout.core.job.ProcessingJobRepository
+import com.depromeet.checkout.core.llm.LlmError
 import org.springframework.data.domain.Limit
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Transactional
@@ -74,10 +75,13 @@ class JpaProcessingJobRepository(private val jobJpaRepository: ProcessingJobJpaR
     override fun countRetrySince(memberId: Long, since: Instant): Long =
         jobJpaRepository.countRetrySince(memberId, since)
 
-    override fun findLatestProcessingFailedAt(savedItemIds: Collection<Long>): Map<Long, Instant> =
+    override fun findLatestLlmLimitFailedAt(savedItemIds: Collection<Long>): Map<Long, Instant> =
         if (savedItemIds.isEmpty()) {
             emptyMap()
         } else {
-            jobJpaRepository.findLatestProcessingFailedAt(savedItemIds).associate { it.savedItemId to it.completedAt }
+            jobJpaRepository.findLatestLlmLimitFailedAt(savedItemIds, LlmError.LLM_LIMIT_EXCEEDED.name).associate {
+                it.savedItemId to
+                    it.completedAt
+            }
         }
 }

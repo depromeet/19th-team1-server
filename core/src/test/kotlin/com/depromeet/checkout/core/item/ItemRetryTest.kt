@@ -8,6 +8,7 @@ import com.depromeet.checkout.core.job.JobReason
 import com.depromeet.checkout.core.job.JobStatus
 import com.depromeet.checkout.core.job.JobType
 import com.depromeet.checkout.core.job.ProcessingJob
+import com.depromeet.checkout.core.llm.LlmError
 import com.depromeet.checkout.core.member.AuthError
 import com.depromeet.checkout.core.member.FakeMemberRepository
 import com.depromeet.checkout.core.member.Member
@@ -109,6 +110,27 @@ class ItemRetryTest {
     }
 
     @Test
+    fun `정리 한도로 실패한 날에 다른 이유로 실패한 작업은 실패한 날로 보지 않는다`() {
+        val itemId = failed(ItemFailReason.DAILY_LIMIT, failedAt = TODAY_START.minusSeconds(1))
+        val other = jobs.create(ProcessingJob.create(itemId, JobType.EMBED, JobReason.MEMO_CHANGED, NOW))!!
+        jobs.failUnfinished(other.id!!, "LINK_TIMEOUT", null, NOW)
+
+        service.retry(memberId, itemId)
+
+        assertEquals(ProcessStatus.PENDING, items.findById(itemId)!!.processStatus)
+    }
+
+    @Test
+    fun `발행 직후 워커가 정리를 시작해도 응답 카드는 정리 전이다`() {
+        val itemId = failed(ItemFailReason.TEMPORARY)
+        queue.onPublish = { items.updateProcessStatus(itemId, ProcessStatus.PROCESSING, null, NOW) }
+
+        val card = service.retry(memberId, itemId).card
+
+        assertEquals(ImportChip.PENDING, card.chip)
+    }
+
+    @Test
     fun `정리 한도로 실패하고 날이 지났으면 받아들인다`() {
         val itemId = failed(ItemFailReason.DAILY_LIMIT, failedAt = TODAY_START.minusSeconds(1))
 
@@ -189,8 +211,13 @@ class ItemRetryTest {
     }
 
     @Test
-    fun `정리를 마무리할 벡터 작업이 정리 한도로 실패한 날이면 409 다`() {
-        val itemId = failed(ItemFailReason.DAILY_LIMIT, failedAt = TODAY_START, failedJobType = JobType.EMBED)
+    fun `정리를 마무리한 메모 변경 벡터 작업이 정리 한도로 실패한 날이면 409 다`() {
+        val itemId = failed(
+            ItemFailReason.DAILY_LIMIT,
+            failedAt = TODAY_START,
+            failedJobType = JobType.EMBED,
+            failedJobReason = JobReason.MEMO_CHANGED,
+        )
 
         assertError(ItemError.ITEM_RETRY_NOT_ALLOWED) { service.retry(memberId, itemId) }
         assertEquals(ProcessStatus.FAILED, items.findById(itemId)!!.processStatus)
@@ -319,19 +346,20 @@ class ItemRetryTest {
         assertFalse(card.retryable)
     }
 
-    /** 정리 실패 저장물. [failedAt] 이 있으면 그 시각에 실패로 끝난 처음 정리의 [failedJobType] 작업을 남긴다. */
+    /** 정리 실패 저장물. [failedAt] 이 있으면 그 시각에 LLM 사용량 상한으로 실패한 [failedJobType] 작업을 남긴다. */
     private fun failed(
         failCode: ItemFailReason?,
         owner: Long = memberId,
         failedAt: Instant? = null,
         failedJobType: JobType = JobType.ANALYZE,
+        failedJobReason: JobReason = JobReason.INITIAL,
     ): Long {
         val itemId = items.put(
             savedItem(memberId = owner, processStatus = ProcessStatus.FAILED, failCode = failCode, category = null),
         ).id!!
         if (failedAt != null) {
-            val job = jobs.create(ProcessingJob.create(itemId, failedJobType, JobReason.INITIAL, failedAt))!!
-            jobs.failUnfinished(job.id!!, "TEST", null, failedAt)
+            val job = jobs.create(ProcessingJob.create(itemId, failedJobType, failedJobReason, failedAt))!!
+            jobs.failUnfinished(job.id!!, LlmError.LLM_LIMIT_EXCEEDED.name, null, failedAt)
         }
         return itemId
     }

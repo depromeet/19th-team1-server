@@ -8,13 +8,14 @@ import com.depromeet.checkout.core.job.JobReason
 import com.depromeet.checkout.core.job.JobType
 import com.depromeet.checkout.core.job.ProcessingJob
 import com.depromeet.checkout.core.job.ProcessingJobRepository
+import com.depromeet.checkout.core.llm.LlmError
 import com.depromeet.checkout.infra.storage.postgresql.StorageTest
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import java.time.Instant
 import kotlin.test.assertEquals
 
-/** 다시 정리(I-3) 작업 조회: 오늘 다시 정리 요청 수, 마지막으로 실패한 처음 정리 · 다시 정리 작업(정리 · 벡터)이 끝난 시각. 다시 정리 작업은 `ANALYZE` · `RETRY` 다. */
+/** 다시 정리(I-3) 작업 조회: 오늘 다시 정리 요청 수, 마지막으로 LLM 사용량 상한으로 실패한 작업이 끝난 시각. 다시 정리 작업은 `ANALYZE` · `RETRY` 다. */
 class JpaProcessingJobRetryTest : StorageTest() {
     @Autowired
     private lateinit var jobRepository: ProcessingJobRepository
@@ -43,48 +44,31 @@ class JpaProcessingJobRetryTest : StorageTest() {
     }
 
     @Test
-    fun `저장물마다 마지막으로 실패한 처음 정리 · 다시 정리 작업이 끝난 시각을 준다`() {
+    fun `저장물마다 마지막으로 LLM 사용량 상한으로 실패한 작업이 끝난 시각을 준다`() {
         val retried = item()
         val once = item()
         failed(create(retried, JobReason.INITIAL), EARLIER)
-        failed(create(retried, JobReason.RETRY), NOW)
+        failed(create(retried, JobReason.MEMO_CHANGED, type = JobType.EMBED), NOW)
         failed(create(once, JobReason.INITIAL), EARLIER)
 
-        val failedAt = jobRepository.findLatestProcessingFailedAt(listOf(retried, once))
+        val failedAt = jobRepository.findLatestLlmLimitFailedAt(listOf(retried, once))
 
         assertEquals(mapOf(retried to NOW, once to EARLIER), failedAt)
     }
 
     @Test
-    fun `정리를 마무리할 벡터 작업의 실패도 실패한 시각이다`() {
-        val itemId = item()
-        failed(create(itemId, JobReason.INITIAL), EARLIER)
-        failed(create(itemId, JobReason.INITIAL, type = JobType.EMBED), NOW)
-
-        assertEquals(mapOf(itemId to NOW), jobRepository.findLatestProcessingFailedAt(listOf(itemId)))
-    }
-
-    @Test
-    fun `메모 변경 벡터 작업의 실패는 보지 않는다`() {
-        val itemId = item()
-        failed(create(itemId, JobReason.MEMO_CHANGED, type = JobType.EMBED), NOW)
-
-        assertEquals(emptyMap(), jobRepository.findLatestProcessingFailedAt(listOf(itemId)))
-    }
-
-    @Test
-    fun `실패하지 않은 작업과 재분류 작업의 실패는 보지 않는다`() {
+    fun `다른 이유로 실패한 작업과 끝나지 않은 작업은 보지 않는다`() {
+        val otherError = item()
         val running = item()
-        val reclassifyFailed = item()
+        failed(create(otherError, JobReason.RETRY), NOW, errorCode = "LINK_TIMEOUT")
         create(running, JobReason.INITIAL)
-        failed(create(reclassifyFailed, JobReason.CATEGORY_CHANGED), NOW)
 
-        assertEquals(emptyMap(), jobRepository.findLatestProcessingFailedAt(listOf(running, reclassifyFailed)))
+        assertEquals(emptyMap(), jobRepository.findLatestLlmLimitFailedAt(listOf(otherError, running)))
     }
 
     @Test
     fun `저장물을 하나도 주지 않으면 실패한 시각도 없다`() {
-        assertEquals(emptyMap(), jobRepository.findLatestProcessingFailedAt(emptyList()))
+        assertEquals(emptyMap(), jobRepository.findLatestLlmLimitFailedAt(emptyList()))
     }
 
     private fun create(
@@ -94,8 +78,8 @@ class JpaProcessingJobRetryTest : StorageTest() {
         type: JobType = JobType.ANALYZE,
     ): ProcessingJob = jobRepository.create(ProcessingJob.create(savedItemId, type, reason, at))!!
 
-    private fun failed(job: ProcessingJob, at: Instant) {
-        jobRepository.failUnfinished(job.id!!, "TEST", null, at)
+    private fun failed(job: ProcessingJob, at: Instant, errorCode: String = LlmError.LLM_LIMIT_EXCEEDED.name) {
+        jobRepository.failUnfinished(job.id!!, errorCode, null, at)
     }
 
     private fun item(memberId: Long = MEMBER): Long {

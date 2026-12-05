@@ -106,7 +106,7 @@ class ItemWriteService(
             ?: throw AppException(ItemError.ITEM_NOT_FOUND, "memberId=$memberId itemId=$itemId")
         val failReason = item.failReason()
         val failedAt = if (failReason == ItemFailReason.DAILY_LIMIT) {
-            jobRepository.findLatestProcessingFailedAt(listOf(itemId))[itemId]
+            jobRepository.findLatestLlmLimitFailedAt(listOf(itemId))[itemId]
         } else {
             null
         }

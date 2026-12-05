@@ -71,8 +71,9 @@ interface ProcessingJobRepository {
     fun countRetrySince(memberId: Long, since: Instant): Long
 
     /**
-     * [savedItemIds] 마다 마지막으로 실패한 처음 정리 · 다시 정리(INITIAL · RETRY) 작업이 끝난 시각. 정리(ANALYZE)와 그 벡터(EMBED)
-     * 작업을 모두 본다. 실패한 작업이 없으면 빠진다. 저장물을 정리 실패로 만드는 것은 주로 이 작업들이라, 정리 한도로 실패한 날을 정하는 데 쓴다.
+     * [savedItemIds] 마다 마지막으로 LLM 사용량 상한(`LLM_LIMIT_EXCEEDED`)으로 실패한 작업이 끝난 시각. 작업 종류 · 사유는 보지 않는다.
+     * 그런 작업이 없으면 빠진다. 정리 한도로 실패한 날을 정하는 데 쓴다. 정리를 마무리하는 작업이면 무엇이든(메모 변경 벡터 포함)
+     * 저장물을 정리 한도 실패로 만들 수 있기 때문이다.
      */
-    fun findLatestProcessingFailedAt(savedItemIds: Collection<Long>): Map<Long, Instant>
+    fun findLatestLlmLimitFailedAt(savedItemIds: Collection<Long>): Map<Long, Instant>
 }

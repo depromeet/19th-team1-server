@@ -29,11 +29,15 @@ class FakeJobQueue : JobQueue {
     /** 있으면 [publish] 가 이 예외를 던진다. 큐 장애를 흉내 낸다. */
     var publishFailure: RuntimeException? = null
 
+    /** 있으면 [publish] 가 메시지를 넣은 뒤 부른다. 발행 직후 워커가 작업을 집은 것을 흉내 낸다. */
+    var onPublish: ((Long) -> Unit)? = null
+
     @Synchronized
     override fun publish(jobId: Long) {
         publishFailure?.let { throw it }
         published += jobId
         waiting.addLast(JobMessage(jobId, "receipt-${nextReceipt++}"))
+        onPublish?.invoke(jobId)
     }
 
     @Synchronized

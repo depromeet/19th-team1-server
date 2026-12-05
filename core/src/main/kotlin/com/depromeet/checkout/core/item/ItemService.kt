@@ -97,10 +97,12 @@ class ItemService(
     fun retry(memberId: Long, itemId: Long): ItemRetryResult {
         val now = clock.instant()
         val outcome = writeService.retry(memberId, itemId, now)
-        publish(outcome.jobId)
+        // 발행하면 워커가 바로 정리를 시작할 수 있어, 응답 카드(정리 전)를 먼저 만든다.
         val item = checkNotNull(savedItemRepository.findById(itemId)) { "다시 정리한 저장물이 없다 itemId=$itemId" }
+        val card = importCards(listOf(item)).single()
+        publish(outcome.jobId)
         return ItemRetryResult(
-            card = importCards(listOf(item)).single(),
+            card = card,
             retryLimit = ItemDailyLimit(outcome.used, limitSettings.retryDaily, KoreanDay.nextStart(now)),
         )
     }
@@ -369,7 +371,7 @@ class ItemService(
     private fun retryFailedToday(items: List<SavedItem>, now: Instant): Set<Long> {
         val ids = items.filter { it.failReason() == ItemFailReason.DAILY_LIMIT }.mapNotNull { it.id }
         if (ids.isEmpty()) return emptySet()
-        return jobRepository.findLatestProcessingFailedAt(ids)
+        return jobRepository.findLatestLlmLimitFailedAt(ids)
             .filterValues { ItemRetryState.failedToday(it, now) }
             .keys
     }

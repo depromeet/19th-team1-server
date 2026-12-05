@@ -1,5 +1,6 @@
 package com.depromeet.checkout.core.job
 
+import com.depromeet.checkout.core.llm.LlmError
 import java.time.Instant
 
 /**
@@ -130,11 +131,11 @@ class FakeProcessingJobRepository(private val memberOf: (savedItemId: Long) -> L
     }.toLong()
 
     @Synchronized
-    override fun findLatestProcessingFailedAt(savedItemIds: Collection<Long>): Map<Long, Instant> = jobs.values
+    override fun findLatestLlmLimitFailedAt(savedItemIds: Collection<Long>): Map<Long, Instant> = jobs.values
         .filter {
             it.savedItemId in savedItemIds &&
                 it.status == JobStatus.FAILED &&
-                (it.reason == JobReason.INITIAL || it.reason == JobReason.RETRY)
+                it.lastErrorCode == LlmError.LLM_LIMIT_EXCEEDED.name
         }
         .groupBy { it.savedItemId }
         .mapValues { (_, jobs) -> jobs.maxOf { checkNotNull(it.completedAt) { "실패한 작업은 끝난 시각이 있다" } } }
